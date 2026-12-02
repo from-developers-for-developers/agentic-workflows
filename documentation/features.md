@@ -1378,20 +1378,28 @@ branch that mention the task ID. `ww status FOOBAR-12345` lists every entry
 with its short SHAs. See the
 [specification](specification.md#direct-work) for the storage.
 
-The agent decides how a request is carried out in this order:
+The agent decides how a request is carried out by the first rule that fits,
+without asking:
 
-1. The request names a ticket or clearly matches a configured workflow's
-   description, and is more than a small change: the agent proposes that
-   workflow and offers the alternative in the same choice, "run `<workflow>`"
-   or "just do it, register afterwards".
-2. Otherwise it works directly, asking nothing, and runs `record` when done.
-3. It judges each prompt on its own. A series of small requests stays a
-   series of direct-work entries; they are never promoted into a workflow
-   because they add up.
-4. It asks only when the choice is genuinely ambiguous, and never again on a
-   task once the operator chose direct work.
-5. If `record` fails or is forgotten, ww reconciles on the next manager page
-   (`instruction --role manager`), so the agent does not retry endlessly.
+1. Read-only work needs no task.
+2. The operator named a workflow, or said to just do it: the agent does that.
+3. Once this session has done direct work, every later change in it is
+   direct work too.
+4. A request on a task with an open run continues that run.
+5. A follow-up on a task whose workflow run has finished (a fix, adjustment or
+   addition to what it produced, asked for in the same conversation or naming
+   that task) is direct work on that task.
+6. A small change is direct work, even when it names a ticket or matches a
+   workflow.
+7. A new request that names a ticket or clearly matches a configured
+   workflow's description starts that workflow.
+8. Anything else is direct work.
+
+The agent asks only when the request is genuinely ambiguous between these
+rules. It judges each prompt on its own: a series of small requests stays a
+series of direct-work entries, never promoted into a workflow because they add
+up. If `record` fails or is forgotten, ww reconciles on the next manager page
+(`instruction --role manager`), so the agent does not retry endlessly.
 
 `discover` states these rules under "Direct work", and the agent instructions
 repeat them. Direct work is only for a change to files: questions,

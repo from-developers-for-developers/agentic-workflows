@@ -97,17 +97,26 @@ BUILTIN_POINTER = (
     "for what it does or a ww skill says to."
 )
 DIRECT_WORK_GUIDANCE = (
-    "A request that changes files and names a ticket, or clearly matches a "
-    "workflow above, and is more than a small change: propose that workflow, "
-    'and offer the alternative in the same choice, "run `<workflow>`" or '
-    '"just do it, register afterwards". Any other request: work directly, as '
-    "in a plain conversation, and ask nothing; when done, register it. Judge "
-    "each prompt on its own: a series of small requests stays a series of "
-    "direct-work entries, never a workflow because they add up. Ask only "
-    "when it is genuinely ambiguous, and never again on a task once the "
-    "operator chose direct work. Read-only work needs no task. If `record` "
-    "fails or is forgotten, ww records the commits it had not seen on the "
-    "next run; do not retry it endlessly."
+    "Follow the first rule that fits, without asking the operator:\n\n"
+    "1. Read-only work (a question, review or investigation) needs no task.\n"
+    "2. The operator named a workflow, or said to just do it: do that.\n"
+    "3. Once this session has done direct work, every later change in it "
+    "is direct work too.\n"
+    "4. A request on a task with an open run: continue that run.\n"
+    "5. A follow-up on a task whose workflow run has finished (a fix, "
+    "adjustment or addition to what it produced, asked for in the same "
+    "conversation or naming that task): direct work on that task.\n"
+    "6. A small change: direct work, even when it names a ticket or matches "
+    "a workflow.\n"
+    "7. A new request that names a ticket or clearly matches a workflow "
+    "above: start that workflow.\n"
+    "8. Anything else: direct work.\n\n"
+    "Ask only when the request is genuinely ambiguous between these rules. "
+    "Direct work: work as in a plain conversation, then register it with "
+    "`record`. Judge each prompt on its own: a series of small requests stays "
+    "a series of direct-work entries, never a workflow because they add up. "
+    "If `record` fails or is forgotten, ww records the commits it had not "
+    "seen on the next run; do not retry it endlessly."
 )
 PROJECTS_GUIDANCE = (
     "`--project <name>` works in that project's directory; without it the task "

@@ -780,12 +780,19 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
     assert "## Changes no workflow covers" not in output
     assert "`catchall`" not in workflows
     for rule in (
-        "more than a small change",
-        "just do it, register afterwards",
-        "work directly, as in a plain conversation, and ask nothing",
+        "Follow the first rule that fits, without asking the operator",
+        "1. Read-only work (a question, review or investigation) needs no task.",
+        "2. The operator named a workflow, or said to just do it: do that.",
+        "3. Once this session has done direct work, every later change in it "
+        "is direct work too.",
+        "4. A request on a task with an open run: continue that run.",
+        "5. A follow-up on a task whose workflow run has finished",
+        "6. A small change: direct work, even when it names a ticket",
+        "7. A new request that names a ticket or clearly matches a workflow "
+        "above: start that workflow.",
+        "8. Anything else: direct work.",
+        "Ask only when the request is genuinely ambiguous between these rules",
         "a series of small requests stays a series of direct-work entries",
-        "never again on a task once the operator chose direct work",
-        "Read-only work needs no task",
         "ww records the commits it had not seen on the next run",
         "./ww lookup [<task>] --agent <agent>",
         './ww record <task-id> --summary "<what was done>"',
@@ -793,6 +800,7 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
         assert rule in rest
     report = json.loads(_discover(tmp_path, capsys, "--json"))
     assert "catchall" not in report
+    assert "just do it, register afterwards" not in output
     assert report["direct_work"]["record"] == (
         './ww record <task-id> --summary "<what was done>"'
     )

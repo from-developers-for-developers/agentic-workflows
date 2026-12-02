@@ -15,31 +15,36 @@ change, start from step 1 then.
    do not use ww, and tell the user. If it says ww is used only on request
    and the user did not explicitly ask for ww (invoking this skill counts),
    carry out the request without ww and do not ask.
-2. To continue an existing task, run
+2. To continue a task with an open run, run
    `./ww instruction <task-id> --role manager` instead of starting a new one.
-3. Otherwise decide how the request is carried out, in this order:
-   a. It names a ticket or clearly matches a configured workflow's
-      description, and is more than a small change: propose that workflow, and
-      offer the alternative in the same choice, "run `<workflow>`" / "just do
-      it, register afterwards". A workflow the user named is started without
-      asking. When one is chosen, keep its default
-      modes unless the user's wording matches another mode, and start the task
+3. Otherwise decide how the request is carried out by the first rule that
+   fits, without asking the operator:
+   a. The operator named a workflow, or said to just do it: do that.
+   b. Once this session has done direct work, every later change in it is
+      direct work too.
+   c. A request on a task with an open run: continue that run (step 2).
+   d. A follow-up on a task whose workflow run has finished (a fix,
+      adjustment or addition to what it produced, asked for in the same
+      conversation or naming that task): direct work on that task.
+   e. A small change: direct work, even when it names a ticket or matches
+      a workflow.
+   f. A new request that names a ticket or clearly matches a configured
+      workflow's description: start that workflow. Keep its default modes
+      unless the user's wording matches another mode, and start the task
       with the start command `discover` shows. Pass the user's requirements,
       normalized, as `--requirements`. When the request names an external
       ticket, such as a Jira key, use that key as the task ID; omit the ID
       only when there is none or the workflow obtains its own.
-   b. Otherwise it is direct work: do it as you would in a plain conversation,
-      with no question asked, then run
-      `./ww record <task> --summary "..."`. `./ww lookup [<task>] --agent
-      <agent>` names the task and the command; pass the task the conversation
-      works on or the request names, as written. Read-only work needs no task.
-   c. Judge each prompt on its own. A series of small requests stays a series
-      of direct-work entries; never promote them into a workflow because they
-      add up.
-   d. Ask only when it is genuinely ambiguous, and never again on the same
-      task once the operator chose direct work.
-   e. If `record` fails or is forgotten, ww records the commits it had not
-      seen on the next run; say so, and do not retry it endlessly.
+   g. Anything else: direct work.
+   Direct work: do it as you would in a plain conversation, then run
+   `./ww record <task> --summary "..."`. `./ww lookup [<task>] --agent
+   <agent>` names the task and the command; pass the task the conversation
+   works on or the request names, as written. Read-only work needs no task.
+   Judge each prompt on its own: a series of small requests stays a series
+   of direct-work entries; never promote them into a workflow because they
+   add up. Ask only when the request is genuinely ambiguous between these
+   rules. If `record` fails or is forgotten, ww records the commits it had
+   not seen on the next run; say so, and do not retry it endlessly.
    When the first page of `start` says rules have no check
    yet, tell the user once and carry on: it never blocks the task, and the
    `ww-scriptize` skill builds those checks when they want it.

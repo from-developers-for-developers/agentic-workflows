@@ -301,9 +301,12 @@ would without ww, then registers it with `./ww record <task> --summary "..."`,
 and ww keeps the summary and the commits it finds for it. Questions and other
 read-only work never start a task. The agent first runs `./ww lookup` with the
 task you named, however you wrote it (`12345` finds `FOOBAR-12345`), and asks
-you nothing unless the request clearly matches a workflow, in which case it
-offers that workflow or "just do it, register afterwards". Say `/noww` when
-you want the agent to leave ww out.
+you nothing. A new request that names a ticket or clearly matches a workflow,
+and is more than a small change, starts that workflow; a follow-up on a task
+whose workflow has finished, any small change, and every change after the
+session's first direct work is direct work. Name a
+workflow or say "just do it" to choose yourself, and `/noww` when you want the
+agent to leave ww out.
 
 If you would rather open the task yourself — to pin an external ticket key, or
 to hand a prepared task to an agent — the same command works typed in.

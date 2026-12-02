@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-02
+
+- Changed: `discover` and the `ww` skill give the agent an ordered list of rules for choosing between a workflow and direct work, and it no longer offers "run `<workflow>`" or "just do it, register afterwards" as a choice. A follow-up on a task whose workflow run has finished, any small change, and every change after a session's first direct work is direct work; a new request that names a ticket or clearly matches a workflow starts that workflow; the agent asks only when the request is genuinely ambiguous. Existing projects keep their installed skills; `init --force` or copying the bundled one picks up the new wording.
+
 ## 2026-11-28
 
 - Added: `ww run <workflow>` checks every step and hook before executing a fully automated workflow to completion and prints the task ID and recovery command if it stops. `abef8c7`
