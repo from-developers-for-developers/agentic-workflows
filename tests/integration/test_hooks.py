@@ -13,7 +13,7 @@ import pytest
 
 from tests.workflow_helpers import start_after_init
 from ww.cli import main
-from ww.errors import StateError
+from ww.errors import UNREADABLE_TASK_ADVICE, StateError
 from ww.open_work import unreadable_tasks
 from ww.service import WorkflowService
 from ww.storage import Storage
@@ -252,7 +252,7 @@ def _unreadable(root: Path, task_id: str = "BAD") -> None:
     (directory / "state.json").write_text("{broken", encoding="utf-8")
 
 
-def test_an_unreadable_task_is_named_by_discover_and_nowhere_else(
+def test_an_unreadable_task_is_named_only_by_the_commands_addressing_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = _root(tmp_path)
@@ -261,14 +261,12 @@ def test_an_unreadable_task_is_named_by_discover_and_nowhere_else(
 
     assert main(["--root", str(root), "discover"]) == 0
     output = capsys.readouterr().out
-    assert "## Unreadable tasks" in output
-    assert "- `BAD` — invalid task state " in output
-    assert "Other tasks and new work are unaffected." in output
+    assert "Unreadable tasks" not in output
+    assert "BAD" not in output
     assert "Unfinished tasks" not in output
     assert main(["--root", str(root), "discover", "--json"]) == 0
     report = json.loads(capsys.readouterr().out)
-    assert [task["task_id"] for task in report["unreadable_tasks"]] == ["BAD"]
-    assert report["unreadable_tasks"][0]["reason"].startswith("invalid task state ")
+    assert "unreadable_tasks" not in report
     assert "unfinished_tasks" not in report
     assert "interrupted_recently" not in report
 
@@ -277,11 +275,12 @@ def test_an_unreadable_task_is_named_by_discover_and_nowhere_else(
     assert main(["--root", str(root), "lookup", "--agent", "claudecode"]) == 0
     assert "BAD" not in capsys.readouterr().out
 
-    # The task itself keeps failing with the exact error.
+    # The task itself keeps failing with the exact error, and says what to do.
     assert main(["--root", str(root), "status", "BAD"]) == 1
     error = capsys.readouterr().err
     assert "invalid task state " in error
     assert str(root / ".ww/tasks/BAD/state.json") in error
+    assert error.rstrip().endswith(UNREADABLE_TASK_ADVICE)
 
 
 def test_discover_without_unreadable_tasks_has_no_such_section(
@@ -295,7 +294,7 @@ def test_discover_without_unreadable_tasks_has_no_such_section(
     assert "Unreadable tasks" not in output
     assert "Unfinished tasks" not in output
     assert main(["--root", str(root), "discover", "--json"]) == 0
-    assert json.loads(capsys.readouterr().out)["unreadable_tasks"] == []
+    assert "unreadable_tasks" not in json.loads(capsys.readouterr().out)
 
 
 def test_an_unreadable_child_task_is_named_with_its_full_id(tmp_path: Path) -> None:

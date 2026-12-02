@@ -18,7 +18,7 @@ change, start from step 1 then.
 2. To continue a task with an open run, run
    `./ww instruction <task-id> --role manager` instead of starting a new one.
 3. Otherwise decide how the request is carried out by the first rule that
-   fits, without asking the operator:
+   fits; only rule f asks the operator:
    a. The operator named a workflow, or said to just do it: do that.
    b. Once this session has done direct work, every later change in it is
       direct work too.
@@ -29,7 +29,8 @@ change, start from step 1 then.
    e. A small change: direct work, even when it names a ticket or matches
       a workflow.
    f. A new request that names a ticket or clearly matches a configured
-      workflow's description: start that workflow. Keep its default modes
+      workflow's description: ask once, in one short question, whether to
+      run that workflow or just do it. For the workflow, keep its default modes
       unless the user's wording matches another mode, and start the task
       with the start command `discover` shows. Pass the user's requirements,
       normalized, as `--requirements`. When the request names an external

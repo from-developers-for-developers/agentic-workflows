@@ -15,7 +15,7 @@ from pathlib import Path
 from ww.amendments import Amendment
 from ww.contracts import BOOTSTRAP_REQUEST_PREFIX
 from ww.direct_work import DirectWork
-from ww.errors import StateError
+from ww.errors import StateError, UnreadableTaskError
 from ww.execution_models import TaskRunAggregate, validate_task_runs
 from ww.items import WorkItem
 from ww.locking import FileLocks
@@ -125,7 +125,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         try:
             index = decode_task_index(self._load_json(path), task_id)
         except (OSError, json.JSONDecodeError, ValueError) as error:
-            raise StateError(f"invalid task state {path}: {error}") from error
+            raise UnreadableTaskError(f"invalid task state {path}: {error}") from error
         runs: list[TaskRunAggregate] = []
         documents: dict[str, dict[str, object]] = {}
         for run_id, revision in index.run_revisions:
@@ -139,14 +139,16 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
                 # Its message names the task, the run and how to finish it.
                 raise
             except (OSError, json.JSONDecodeError, StateError, ValueError) as error:
-                raise StateError(f"invalid task state {run_path}: {error}") from error
+                raise UnreadableTaskError(
+                    f"invalid task state {run_path}: {error}"
+                ) from error
             documents[run_id] = document
         try:
             check_active_run(index, tuple(runs))
             ledger = self._validate_ledger(index.ledger)
             validate_task_runs(task_id, tuple(runs))
         except (StateError, ValueError) as error:
-            raise StateError(f"invalid task state {path}: {error}") from error
+            raise UnreadableTaskError(f"invalid task state {path}: {error}") from error
         return _StoredTask(
             tuple(runs), index.handoff, index.revision, ledger, documents
         )
@@ -163,7 +165,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         try:
             index = decode_task_index(self._load_json(path), task_id)
         except (OSError, json.JSONDecodeError, ValueError) as error:
-            raise StateError(f"invalid task state {path}: {error}") from error
+            raise UnreadableTaskError(f"invalid task state {path}: {error}") from error
         return (
             path,
             *(

@@ -8,6 +8,8 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-02
 
+- Changed: `discover` no longer lists the tasks this ww cannot read (nor `unreadable_tasks` in its JSON); a command addressing such a task adds to its error that other work is unaffected and that repairing, resetting or deleting the task is the operator's choice.
+- Changed: for a new request that names a ticket or clearly matches a workflow, and is more than a small change, the agent asks once whether to run that workflow or just do it, instead of starting the workflow.
 - Added: when direct work looks finished, the agent offers the workflows or handlers that could usefully follow it, in one question; `ww discover --handlers` lists the handlers one short line each, and `ww discover --handlers <name>` shows one in full. `b5254a7`
 - Changed: `discover` and the `ww` skill give the agent an ordered list of rules for choosing between a workflow and direct work, and it no longer offers "run `<workflow>`" or "just do it, register afterwards" as a choice. A follow-up on a task whose workflow run has finished, any small change, and every change after a session's first direct work is direct work; a new request that names a ticket or clearly matches a workflow starts that workflow; the agent asks only when the request is genuinely ambiguous. Existing projects keep their installed skills; `init --force` or copying the bundled one picks up the new wording. `1805f68`
 

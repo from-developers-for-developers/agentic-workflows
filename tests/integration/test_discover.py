@@ -780,7 +780,7 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
     assert "## Changes no workflow covers" not in output
     assert "`catchall`" not in workflows
     for rule in (
-        "Follow the first rule that fits, without asking the operator",
+        "Follow the first rule that fits; only rule 7 asks the operator",
         "1. Read-only work (a question, review or investigation) needs no task.",
         "2. The operator named a workflow, or said to just do it: do that.",
         "3. Once this session has done direct work, every later change in it "
@@ -789,7 +789,8 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
         "5. A follow-up on a task whose workflow run has finished",
         "6. A small change: direct work, even when it names a ticket",
         "7. A new request that names a ticket or clearly matches a workflow "
-        "above: start that workflow.",
+        "above: ask once, in one short question, whether to run that workflow "
+        "or just do it",
         "8. Anything else: direct work.",
         "Ask only when the request is genuinely ambiguous between these rules",
         "a series of small requests stays a series of direct-work entries",
@@ -906,7 +907,7 @@ def test_discover_lists_no_unfinished_tasks(
     assert "interrupted" not in page.lower()
     assert "unfinished_tasks" not in report
     assert "interrupted_recently" not in report
-    assert report["unreadable_tasks"] == []
+    assert "unreadable_tasks" not in report
 
 
 def _layered_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:

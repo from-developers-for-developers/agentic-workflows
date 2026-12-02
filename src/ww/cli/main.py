@@ -35,7 +35,12 @@ from ww.config_writes import FileWrite
 from ww.defaults import PROJECT_LAUNCHER
 from ww.design_docs import read_design_document
 from ww.direct_work import SHORT_SHA
-from ww.errors import StateError, WwError
+from ww.errors import (
+    UNREADABLE_TASK_ADVICE,
+    StateError,
+    UnreadableTaskError,
+    WwError,
+)
 from ww.executable import printed_executable, project_command, ww_command
 from ww.execution_models import ExecutionState
 from ww.extensions import ExtensionContext, ExtensionRegistry
@@ -2457,7 +2462,15 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.suppress(OSError, WwError):
                 log("error", str(error))
         _warn_extension_notices(args, extensions)
-        print(f"ww error: {error}{_worktree_root_hint(args, root)}", file=sys.stderr)
+        advice = (
+            f"\n{UNREADABLE_TASK_ADVICE}"
+            if isinstance(error, UnreadableTaskError)
+            else ""
+        )
+        print(
+            f"ww error: {error}{_worktree_root_hint(args, root)}{advice}",
+            file=sys.stderr,
+        )
         return 1
     _warn_extension_notices(args, extensions)
     if logged:

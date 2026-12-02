@@ -26,7 +26,6 @@ from ww.instructions.commands import (
     record_command,
 )
 from ww.onboarding import Onboarding, OnboardingState
-from ww.open_work import unreadable_tasks
 from ww.project_config import FILE_NAME, ON_REQUEST
 from ww.rule_conversion import scriptize_notice
 from ww.rule_store import RuleStore
@@ -76,12 +75,6 @@ ON_REQUEST_SETUP_NOTE = (
     "For information: ww has not been set up in this project yet; when the "
     "operator asks for ww, the `ww-setup` skill can set it up."
 )
-UNREADABLE_GUIDANCE = (
-    "Other tasks and new work are unaffected. Commands addressing these tasks "
-    "fail with the error shown; ask the operator, whose choice it is to repair, "
-    "reset, or delete each task directory."
-)
-
 ENABLED_SHORT = (
     "ww is enabled for this project: every file change goes through it, as a "
     "workflow or as direct work registered afterwards, unless the user asks "
@@ -101,7 +94,7 @@ BUILTIN_POINTER = (
     "for what it does or a ww skill says to."
 )
 DIRECT_WORK_GUIDANCE = (
-    "Follow the first rule that fits, without asking the operator:\n\n"
+    "Follow the first rule that fits; only rule 7 asks the operator:\n\n"
     "1. Read-only work (a question, review or investigation) needs no task.\n"
     "2. The operator named a workflow, or said to just do it: do that.\n"
     "3. Once this session has done direct work, every later change in it "
@@ -113,7 +106,8 @@ DIRECT_WORK_GUIDANCE = (
     "6. A small change: direct work, even when it names a ticket or matches "
     "a workflow.\n"
     "7. A new request that names a ticket or clearly matches a workflow "
-    "above: start that workflow.\n"
+    "above: ask once, in one short question, whether to run that workflow or "
+    "just do it, then do what the operator chose.\n"
     "8. Anything else: direct work.\n\n"
     "Ask only when the request is genuinely ambiguous between these rules. "
     "Direct work: work as in a plain conversation, then register it with "
@@ -298,10 +292,6 @@ def render_discover(
     storage: Storage, extensions: ExtensionRegistry, json_output: bool
 ) -> str:
     report = discover(storage, extensions)
-    if report["enabled"]:
-        report["unreadable_tasks"] = [
-            task.to_dict() for task in unreadable_tasks(storage.task_persistence)
-        ]
     if json_output:
         return json.dumps(report, indent=2)
     if not report["enabled"]:
@@ -354,7 +344,6 @@ def _markdown(report: dict[str, object]) -> list[str]:
             else [ENABLED_SHORT]
         ),
         "",
-        *_unreadable_lines(report),
         *_onboarding_lines(report),
         "## Workflows",
         "",
@@ -556,20 +545,6 @@ def _entries(value: object) -> list[dict[str, object]]:
 
 def _strings(value: object) -> list[str]:
     return [str(entry) for entry in value] if isinstance(value, list) else []
-
-
-def _unreadable_lines(report: dict[str, object]) -> list[str]:
-    tasks = _entries(report.get("unreadable_tasks", []))
-    if not tasks:
-        return []
-    return [
-        "## Unreadable tasks",
-        "",
-        *(f"- `{task['task_id']}` — {task['reason']}" for task in tasks),
-        "",
-        UNREADABLE_GUIDANCE,
-        "",
-    ]
 
 
 def _onboarding_guidance(state: OnboardingState, *, on_request: bool) -> list[str]:

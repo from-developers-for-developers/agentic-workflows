@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 from ww.amendments import Amendment
 from ww.direct_work import DirectWork
-from ww.errors import StateError
+from ww.errors import StateError, UnreadableTaskError
 from ww.execution_models import TaskRunAggregate, validate_task_runs
 from ww.items import WorkItem
 from ww.storage_adapters.base import (
@@ -74,7 +74,9 @@ class MemoryTaskStorageAdapter(TaskStorageAdapter):
         except (StateError, ValueError) as error:
             # The same error as the filesystem adapter's, so callers that
             # tolerate one unreadable task treat both adapters alike.
-            raise StateError(f"invalid task state {task_id}: {error}") from error
+            raise UnreadableTaskError(
+                f"invalid task state {task_id}: {error}"
+            ) from error
         return runs, handoff, self.aggregate_revisions.get(task_id, 0)
 
     def commit_task_aggregate(

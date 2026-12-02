@@ -452,9 +452,7 @@ session, `--description` takes the task in one short line, and the optional
 ww's own workflows are not listed there: it points at `ww workflows`, the
 catalog of every workflow. It lists no task itself: the operator names the
 task to continue, and `ww tasks` lists them (see [List tasks](#list-tasks)).
-Only a task whose state ww cannot read is named, under "Unreadable tasks"
-(`unreadable_tasks` in the JSON), so the operator sees state ww cannot work
-with. The Rules suggestion is not part of the Markdown; `rules_notice` in the JSON and the
+The Rules suggestion is not part of the Markdown; `rules_notice` in the JSON and the
 first page of `start` carry it, see
 [How a rule becomes a check](#how-a-rule-becomes-a-check). The JSON keeps every
 field, including the built-in catalogs, the roles and the guidance texts, which
@@ -469,18 +467,15 @@ configured definition, such as a built-in that no configuration file defines;
 one that a file does define reports that file.
 
 A task whose state ww cannot read, such as one a newer ww wrote at a schema
-this build does not read yet, does not break `discover`. It is listed
-under "Unreadable tasks" with the error, and `unreadable_tasks` in the JSON
-carries each `task_id` and `reason`. Other tasks and new work are unaffected;
-commands addressing that task keep failing with the same error, and whether to
-repair, reset, or delete its directory is the operator's decision.
+this build does not read yet, does not break `discover`, and `discover` does
+not mention it: other tasks and new work are unaffected, and `ww tasks` names
+it. A command addressing that task fails with the error and what to do about
+it:
 
-```markdown
-## Unreadable tasks
-
-- `TASK-20` — invalid task state .ww/tasks/TASK-20/state.json: task state written by ww 1.2.0 (schema 2); this ww reads up to schema 1: upgrade ww
-
-Other tasks and new work are unaffected. Commands addressing these tasks fail with the error shown; ask the operator, whose choice it is to repair, reset, or delete each task directory.
+```console
+$ ./ww status TASK-20
+ww error: invalid task state .ww/tasks/TASK-20/state.json: task state written by ww 1.2.0 (schema 2); this ww reads up to schema 1: upgrade ww
+ww cannot read this task; other tasks and new work are unaffected. Ask the operator, whose choice it is to repair, reset, or delete the task's directory; do not edit its state yourself.
 ```
 
 Set `"runtime": "auto"` in `ww.json` to make `auto` the runtime
@@ -1378,8 +1373,8 @@ branch that mention the task ID. `ww status FOOBAR-12345` lists every entry
 with its short SHAs. See the
 [specification](specification.md#direct-work) for the storage.
 
-The agent decides how a request is carried out by the first rule that fits,
-without asking:
+The agent decides how a request is carried out by the first rule that fits;
+only rule 7 asks you anything:
 
 1. Read-only work needs no task.
 2. The operator named a workflow, or said to just do it: the agent does that.
@@ -1392,7 +1387,8 @@ without asking:
 6. A small change is direct work, even when it names a ticket or matches a
    workflow.
 7. A new request that names a ticket or clearly matches a configured
-   workflow's description starts that workflow.
+   workflow's description: the agent asks once, in one short question,
+   whether to run that workflow or just do it.
 8. Anything else is direct work.
 
 The agent asks only when the request is genuinely ambiguous between these
