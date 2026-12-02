@@ -8,7 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-02
 
-- Added: with ww's hooks installed, the agent no longer registers direct work: a new `stop` hook registers the session's own commits after each turn as a `session` entry on the session's task, and `record` is only for naming a ticket or giving a better summary. Run `ww hook install --agent <agent>` to add the `Stop` hook to an existing installation. When offering what could follow finished direct work, the agent also considers its own skills.
+- Added: with ww's hooks installed, the agent no longer registers direct work: a new `stop` hook registers the session's own commits after each turn as a `session` entry on the session's task, and `record` is only for naming a ticket or giving a better summary. Run `ww hook install --agent <agent>` to add the `Stop` hook to an existing installation. When offering what could follow finished direct work, the agent also considers its own skills. `1bdf335`
 - Changed: `discover` no longer lists the tasks this ww cannot read (nor `unreadable_tasks` in its JSON); a command addressing such a task adds to its error that other work is unaffected and that repairing, resetting or deleting the task is the operator's choice. `c574351`
 - Changed: for a new request that names a ticket or clearly matches a workflow, and is more than a small change, the agent asks once whether to run that workflow or just do it, instead of starting the workflow. `c574351`
 - Added: when direct work looks finished, the agent offers the workflows or handlers that could usefully follow it, in one question; `ww discover --handlers` lists the handlers one short line each, and `ww discover --handlers <name>` shows one in full. `b5254a7`
