@@ -297,8 +297,10 @@ one:
   assignment uses `--role worker`.
 
 A request no workflow fits is direct work: the agent does it exactly as it
-would without ww, then registers it with `./ww record <task> --summary "..."`,
-and ww keeps the summary and the commits it finds for it. Questions and other
+would without ww and commits as usual. With ww's hooks installed, ww registers
+the session's commits as direct work by itself; otherwise the agent runs
+`./ww record <task> --summary "..."`, and ww keeps the summary and the commits
+it finds for it. Questions and other
 read-only work never start a task. The agent first runs `./ww lookup` with the
 task you named, however you wrote it (`12345` finds `FOOBAR-12345`). For a new
 request that names a ticket or clearly matches a workflow, and is more than a

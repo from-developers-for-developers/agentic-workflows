@@ -589,8 +589,9 @@ a workflow; registering it creates the task directory.
 ]
 ```
 
-`source` is `agent` for an entry made by `record` and `reconciled` for one ww
-made itself. `commits` may be empty. The storage adapter reads and appends
+`source` is `agent` for an entry made by `record`, `reconciled` for one ww
+made itself on a manager page, and `session` for one the `stop` hook made from
+the session's commits. `commits` may be empty. The storage adapter reads and appends
 entries (`read_direct_work`, `append_direct_work`); removing the task removes
 the file.
 
@@ -612,6 +613,22 @@ ww finds the commits itself; the agent never lists them:
   SHA is recorded twice. Anything git cannot answer, such as a deleted branch
   or a default base that is not a branch name, yields an empty list; the
   entry is still recorded.
+
+**Session registration.** With ww's hooks installed, `session-start` writes
+`.ww/sessions/<agent>/<session>.json` (`agent`, `session`, `directory`,
+`started_at`, `head`, `task_id`) when the agent sends a session ID
+(`session_id`; Cursor's `conversation_id`), and a resumed session keeps it.
+`stop` lists `git log --first-parent <head>..HEAD` in that directory and keeps
+the commits whose committer email is the local `user.email`, made at or after
+`started_at`, that are neither in `commits.jsonl` nor in any task's
+`direct-work.json`, and that no run whose working directory is that directory
+was open for. It appends them as one `session` entry on the record's task,
+assigning one from `task_format` on the first commit (none when it is
+`explicit`), then moves `head` on. A commit already in a task's
+`direct-work.json` makes that task the session's. A `stop` for a session
+without a record writes one and registers from there. The hooks do nothing of
+this where ww is disabled or `on_request`; each call's decision is in the
+audit log.
 
 **Reconciliation.** `instruction <task> --role manager` runs the same search
 before it builds the page. When it finds commits ww had not seen, it appends

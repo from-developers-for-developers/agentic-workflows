@@ -49,10 +49,13 @@ failure as a finding; ww repairs nothing there.
       external ticket, such as a Jira key, use that key as the task ID; omit
       the ID only when there is none or the workflow obtains its own.
    g. Anything else: direct work.
-   Direct work: do it as you would in a plain conversation, then run
-   `./ww record <task> --summary "..."`. `./ww lookup [<task>] --agent
-   <agent>` names the task and the command; pass the task the conversation
-   works on or the request names, as written. Read-only work needs no task.
+   Direct work: do it as you would in a plain conversation and commit as
+   usual. When the session began with ww saying it registers the session's
+   commits, ww does, and `./ww record <task> --summary "..."` is only for
+   naming a ticket or giving a better summary; otherwise run it when done.
+   `./ww lookup [<task>] --agent <agent>` names the task and the command;
+   pass the task the conversation works on or the request names, as
+   written. Read-only work needs no task.
    Judge each prompt on its own: a series of small requests stays a series
    of direct-work entries; never promote them into a workflow because they
    add up. Ask only when the request is genuinely ambiguous between these
@@ -60,8 +63,9 @@ failure as a finding; ww repairs nothing there.
    not seen on the next run; say so, and do not retry it endlessly.
    When direct work looks finished (the operator says so, moves on to
    commit or push, or changes topic), offer what could usefully follow it:
-   a workflow `discover` lists, or a handler `./ww discover --handlers`
-   lists. Run that command at most once per session. Offer in one question,
+   a workflow `discover` lists, a handler `./ww discover --handlers` lists,
+   or one of your own skills that fits; check your skills too. Run that
+   command at most once per session. Offer in one question,
    checks before publishing, nothing when nothing fits, and not again until
    there is new direct work. Carry a chosen handler out as direct work on
    the same task: `./ww discover --handlers <name>` shows it in full.

@@ -49,6 +49,7 @@ class CursorHooks(FlatHooks):
         return HookPayload(
             directory=directory,
             usage=_turn_usage(payload) if event == "stop" else None,
+            session=text_value(payload.get("conversation_id")),
         )
 
     def context_reply(self, text: str) -> str:

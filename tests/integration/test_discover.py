@@ -1074,6 +1074,8 @@ def test_discover_points_to_the_handler_list_once_per_session(
     assert "When direct work looks finished" in direct_work
     assert "`./ww discover --handlers` lists" in direct_work
     assert "Run that command at most once per session" in direct_work
+    assert "one of your own skills that fits; check your skills too" in direct_work
+    assert "ww does, and `record` is only for naming a ticket" in direct_work
     assert "do not offer again until there is new direct work" in direct_work
     assert "No handlers are configured." in _discover(
         _project(tmp_path), capsys, "--handlers"

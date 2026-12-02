@@ -21,7 +21,7 @@ from typing import cast
 
 from ww import rule_conversion, rule_writes, run_reports, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
-from ww.agents import HOOK_EVENTS, Agent, AgentRegistry
+from ww.agents import HOOK_EVENTS, Agent, AgentRegistry, HookPayload
 from ww.config import load_configuration
 from ww.config.composition import compose_configuration
 from ww.config_files import (
@@ -110,6 +110,7 @@ from ww.rule_views import (
 )
 from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
+from ww.session_work import begin_session, register_session_commits
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
 from ww.task_codenames import resolve_task
@@ -2647,6 +2648,7 @@ def _answer_hook(arguments: list[str]) -> int:
                 payload,
                 on_request=config.on_request,
                 on_turn=lambda turn: collector.record_turn(agent, turn),
+                **_session_work(storage, extensions, args.agent),
             )
     except BaseException as error:  # noqa: BLE001 - a hook must never break the agent
         if isinstance(error, KeyboardInterrupt):
@@ -2656,6 +2658,23 @@ def _answer_hook(arguments: list[str]) -> int:
     _log_hook(storage, args, "ok", answer.decision, agents)
     sys.stdout.write(answer.text)
     return 0
+
+
+def _session_work(
+    storage: Storage, extensions: ExtensionRegistry, agent: str
+) -> dict[str, Callable[[HookPayload], str]]:
+    """The hooks' session callbacks; none where ww is off or only on request."""
+    config = extensions.config
+    if config.disabled or config.on_request:
+        return {}
+    return {
+        "on_session_start": lambda payload: begin_session(
+            storage, agent, payload.session, payload.directory
+        ),
+        "on_stop": lambda payload: register_session_commits(
+            storage, extensions, agent, payload.session, payload.directory
+        ),
+    }
 
 
 def _log_hook(

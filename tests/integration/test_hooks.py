@@ -213,13 +213,9 @@ def test_every_hook_call_is_logged_with_ww_decision(
     ]
 
     assert decisions == [
-        ("session-start", "claudecode", "context"),
-        ("stop", "claudecode", "nothing to answer: stop and interrupt are retired"),
-        (
-            "interrupt",
-            "claudecode",
-            "nothing to answer: stop and interrupt are retired",
-        ),
+        ("session-start", "claudecode", "context; no session ID"),
+        ("stop", "claudecode", "no session ID"),
+        ("interrupt", "claudecode", "nothing to answer: interrupt is retired"),
     ]
 
 
@@ -457,7 +453,7 @@ def test_install_local_and_the_duplicate_notice(
     assert "cursor has no project-local hooks file" in capsys.readouterr().err
 
 
-def test_install_registers_only_session_start_and_uninstall_removes_older_entries(
+def test_install_registers_session_start_and_stop_and_uninstall_removes_older(
     tmp_path: Path,
 ) -> None:
     root = _root(tmp_path)
@@ -487,7 +483,7 @@ def test_install_registers_only_session_start_and_uninstall_removes_older_entrie
     path.write_text(json.dumps(older), encoding="utf-8")
 
     assert main(["--root", str(root), "hook", "install", "--agent", "claudecode"]) == 0
-    assert set(json.loads(path.read_text())["hooks"]) == {"SessionStart"}
+    assert set(json.loads(path.read_text())["hooks"]) == {"SessionStart", "Stop"}
     path.write_text(json.dumps(older), encoding="utf-8")
     assert (
         main(["--root", str(root), "hook", "uninstall", "--agent", "claudecode"]) == 0

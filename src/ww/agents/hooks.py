@@ -44,6 +44,9 @@ class HookPayload:
     # The tokens of the turn that just ended, from an agent whose stop hook
     # reports them.
     usage: TurnUsage | None = None
+    # The agent's own ID for the session (a conversation, a thread), when it
+    # sends one; ww keeps the session's direct work under it.
+    session: str | None = None
 
 
 @dataclass(frozen=True)

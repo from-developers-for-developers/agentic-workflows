@@ -5,10 +5,14 @@ The hooks are gentle by design: they add one line of context, and nothing is
 ever blocked.
 
 - ``session-start`` prints one line saying that ww coordinates work here and
-  how to list its workflows (or that ww is used only on request).
-- ``stop`` and ``interrupt`` are still accepted, so a hook file written by an
-  older ww keeps working, and answer with nothing.  A ``stop`` that reports
-  the turn's tokens, as Cursor's does, hands them to ``on_turn``.
+  how to list its workflows (or that ww is used only on request), and hands
+  the session to ``on_session_start``, which notes where it began.
+- ``stop``, after every turn, answers with nothing. It hands the session to
+  ``on_stop``, which registers the session's new commits as direct work (see
+  ``ww.session_work``), and a turn's tokens, when the agent reports them as
+  Cursor does, to ``on_turn``.
+- ``interrupt`` is still accepted, so a hook file written by an older ww keeps
+  working, and answers with nothing.
 
 An adapter reads the agent's payload and renders the answer; everything else
 is decided here.
@@ -21,11 +25,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from ww.agents import Agent, HookEvent, TurnUsage
+from ww.agents import Agent, HookEvent, HookPayload, TurnUsage
 from ww.config_files import WORKFLOWS_FILE
 from ww.storage import Storage
 
-from .install import hook_protocol
+from .install import hook_protocol, hooks_installed
 from .notices import session_context
 
 
@@ -48,24 +52,59 @@ def answer_hook(
     *,
     on_request: bool = False,
     on_turn: Callable[[TurnUsage], None] | None = None,
+    on_session_start: Callable[[HookPayload], str] | None = None,
+    on_stop: Callable[[HookPayload], str] | None = None,
 ) -> HookAnswer:
     """ww's answer to one hook call; the caller contains every error.
 
     ``on_request`` is the project's ``"enabled": "on_request"``: the session
     is told that ww is used only when the user asks for it.  ``on_turn``
-    records the tokens of a turn the payload reports.
+    records the tokens of a turn the payload reports; ``on_session_start``
+    and ``on_stop`` keep the session's direct work, each returning a word on
+    what it did. A failure there is only noted, so the session still gets its
+    context and the turn's tokens are still recorded.
     """
     hooks = hook_protocol(agent)
     payload = hooks.parse(event, _payload(raw_payload))
-    if payload.usage is not None and on_turn is not None:
-        on_turn(payload.usage)
-        return HookAnswer("", "turn usage recorded")
+    if event == "stop":
+        decisions = []
+        if payload.usage is not None and on_turn is not None:
+            on_turn(payload.usage)
+            decisions.append("turn usage recorded")
+        if on_stop is not None:
+            decisions.append(_contained(on_stop, payload))
+        return HookAnswer("", "; ".join(decisions) or "nothing to answer")
     if event != "session-start":
-        return HookAnswer("", "nothing to answer: stop and interrupt are retired")
+        return HookAnswer("", "nothing to answer: interrupt is retired")
+    noted = _contained(on_session_start, payload) if on_session_start else None
     if not payload.wants_context:
-        return HookAnswer("", "no context needed")
-    text = session_context(compacted=payload.source == "compact", on_request=on_request)
-    return HookAnswer(hooks.context_reply(text.rstrip("\n")) + "\n", "context")
+        return HookAnswer("", "; ".join(filter(None, ("no context needed", noted))))
+    text = session_context(
+        compacted=payload.source == "compact",
+        on_request=on_request,
+        registers_commits=on_stop is not None and _stop_installed(storage, agent),
+    )
+    return HookAnswer(
+        hooks.context_reply(text.rstrip("\n")) + "\n",
+        "; ".join(filter(None, ("context", noted))),
+    )
+
+
+def _stop_installed(storage: Storage, agent: Agent) -> bool:
+    """Whether the agent calls ww's current hooks, ``stop`` included."""
+    return any(
+        hooks_installed(storage, agent, local=local)
+        for local in (False, True)
+        if not local or hook_protocol(agent).local_settings_file is not None
+    )
+
+
+def _contained(callback: Callable[[HookPayload], str], payload: HookPayload) -> str:
+    """Run one session callback; a failure becomes its decision word."""
+    try:
+        return callback(payload)
+    except Exception as error:  # noqa: BLE001 - a hook must never break the agent
+        return f"session work failed: {type(error).__name__}"
 
 
 def _payload(raw: str) -> dict[str, object]:

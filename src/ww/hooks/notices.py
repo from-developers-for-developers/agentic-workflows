@@ -11,11 +11,15 @@ from __future__ import annotations
 from ww.executable import ww_command
 
 
-def session_context(*, compacted: bool, on_request: bool = False) -> str:
+def session_context(
+    *, compacted: bool, on_request: bool = False, registers_commits: bool = False
+) -> str:
     """What a session learns about ww when it starts, resumes, or compacts.
 
     One short line (two after a compaction): that ww coordinates file
-    changes here and when to run ``discover``. No task is listed.
+    changes here and when to run ``discover``, and, when the agent's ``stop``
+    hook is installed (``registers_commits``), that ww registers the
+    session's commits itself. No task is listed.
     """
     ww = ww_command()
     lines = []
@@ -28,5 +32,10 @@ def session_context(*, compacted: bool, on_request: bool = False) -> str:
         if on_request
         else "This project coordinates file changes through ww: before "
         f"changing files, run `{ww} discover` once."
+        + (
+            " ww registers this session's commits as direct work by itself."
+            if registers_commits
+            else ""
+        )
     )
     return "\n".join(lines) + "\n"

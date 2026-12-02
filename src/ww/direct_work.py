@@ -40,8 +40,10 @@ if TYPE_CHECKING:
 GIT_EXTENSION = "ww/git"
 BRANCHES_FILE = "branches.jsonl"
 COMMITS_FILE = "commits.jsonl"
-DirectWorkSource = Literal["agent", "reconciled"]
-SOURCES: tuple[DirectWorkSource, ...] = ("agent", "reconciled")
+# ``agent``: the agent's ``record``; ``reconciled``: found by a manager page;
+# ``session``: registered by the session's ``stop`` hook (``session_work``).
+DirectWorkSource = Literal["agent", "reconciled", "session"]
+SOURCES: tuple[DirectWorkSource, ...] = ("agent", "reconciled", "session")
 # How far back the base branch itself is searched for commits naming a task.
 _RECENT_LIMIT = 200
 # The fields ``git log`` prints per commit, separated by the unit separator.
@@ -99,7 +101,9 @@ class DirectWork:
         record = expect_mapping(data, "direct-work entry")
         source = record.get("source")
         if source not in SOURCES:
-            raise ValueError("direct-work source must be 'agent' or 'reconciled'")
+            raise ValueError(
+                "direct-work source must be 'agent', 'reconciled' or 'session'"
+            )
         commits = record.get("commits", [])
         if not isinstance(commits, list):
             raise ValueError("direct-work commits must be a list")

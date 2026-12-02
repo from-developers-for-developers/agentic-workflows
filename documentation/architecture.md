@@ -58,7 +58,12 @@ the direct-work entries kept in each task's `direct-work.json` (a
 `TaskDirectWorkStorage` port of the storage adapters) and finds the commits for
 them from the ww/git records and `git log`; `WorkflowService.record_direct_work`
 backs `record`, and `reconcile_direct_work` runs before a manager's
-`instruction` page. `inherit` is resolved by
+`instruction` page. `../src/ww/session_work.py` registers direct work without
+the agent: the agent hooks (`../src/ww/hooks/runtime.py`) hand it each
+`session-start`, which writes a session record under `.ww/sessions/`, and each
+`stop`, which appends the session's own new commits as a `session` entry
+through the same storage port; the CLI passes these callbacks only where ww is
+enabled and not `on_request`. `inherit` is resolved by
 the YAML frontend itself, once every workflow is parsed: the heir becomes a
 complete copy with its own settings on top, and global hooks filtered to a
 workflow are extended to its heirs, so validation, the compiler, `plan`, and

@@ -1400,9 +1400,9 @@ up. If `record` fails or is forgotten, ww reconciles on the next manager page
 When the direct work looks finished (you say so, move on to commit or push, or
 change topic), the agent offers what could usefully follow it, such as a
 check, a review, tests or a pull request, in one question, checks before
-publishing. It picks from the workflows `discover` lists and the handlers
-`ww discover --handlers` lists, judging by their descriptions what fits the
-change, and offers nothing when nothing does. It runs that command at most once
+publishing. It picks from the workflows `discover` lists, the handlers
+`ww discover --handlers` lists and its own skills, judging by their
+descriptions what fits the change, and offers nothing when nothing does. It runs that command at most once
 per session and does not offer again until there is new direct work.
 
 ```console
@@ -1415,8 +1415,7 @@ Each handler takes one line: its kind (`agent`, `command`, `extension` or
 `group`) and the first sentence of its description, or its command when it has
 none, cut at 100 characters. A handler with neither is left out, as are
 handoffs and child runs. `ww discover --handlers <name>` shows one handler in
-full. A handler you choose is carried out as direct work on the same task and
-registered with `record`.
+full. A handler you choose is carried out as direct work on the same task.
 
 `discover` states these rules under "Direct work", and the agent instructions
 repeat them. Direct work is only for a change to files: questions,
@@ -1424,6 +1423,28 @@ explanations, reviews, investigations, status checks and other read-only work
 never go through ww at all. The agent answers them without the ww skill and
 without a task, and a conversation that begins as a question turns to ww only
 once it reaches a change.
+
+**Registered by the session.** With ww's hooks installed (`ww hook install
+--agent <agent>`), the agent need not register direct work at all: it chats,
+edits and commits, and ww keeps the record. `session-start` notes where the
+session began, its directory and commit, and `stop`, after every turn,
+registers the commits the session made since as one `session` entry on the
+session's task, summarised by their subjects. The session line tells the
+agent so: "ww registers this session's commits as direct work by itself."
+
+A commit counts as the session's only when it is on the session's branch
+since the last check (first parent, so a merge brings in none of the merged
+branch's commits), the local git user committed it after the session began
+(a pull brings in other people's commits, which stay out), ww does not know it
+already, and no workflow run was working in the same directory when it was
+made. In doubt nothing is registered, and `record` or reconciliation still
+can.
+
+The session's task is the one the agent's `record` put one of its commits on,
+so naming a ticket once moves the rest of the session there; until then ww
+assigns one on the first commit. Where task IDs are explicit, ww assigns none
+and the agent's `record` names the task. Where ww is disabled or used only on
+request, the hooks register nothing. Uncommitted work is not registered.
 
 **Reconciliation.** When the manager of a task asks for its page
 (`instruction --role manager`), ww first looks for commits it had not seen,
