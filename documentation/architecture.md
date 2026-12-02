@@ -2086,11 +2086,12 @@ output and write no state. ww keeps no hook record per task: `reset` only
 removes the `interrupted.json` and `stop-reminders.json` an older version
 may have left, so they cannot keep the task directory alive.
 
-`ww.open_work` is reduced to what the operator surface `discover` needs: it
+`ww.open_work` is reduced to what the Tasks tab of `visualize` needs: it
 reads every task's record and returns, as `UnreadableTask`, the ones that
 raised `StateError` (both storage adapters wrap a bad record that way), so a
-broken task is named instead of hidden; only commands addressing such a task
-still fail. It is not used by the hooks, and no command lists unfinished tasks:
+broken task is named instead of hidden; `discover` no longer lists them, and
+commands addressing such a task still fail with an `UnreadableTaskError`,
+which the CLI follows with what to do about it. It is not used by the hooks, and no command lists unfinished tasks:
 the operator names the task, and `lookup`'s "continue" outcome and
 `instruction` find the open run.
 

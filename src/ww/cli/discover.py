@@ -94,15 +94,17 @@ BUILTIN_POINTER = (
     "for what it does or a ww skill says to."
 )
 DIRECT_WORK_GUIDANCE = (
-    "Follow the first rule that fits; only rule 7 asks the operator:\n\n"
+    "Follow the first rule that fits; only the rule for new work that matches "
+    "a workflow asks the operator:\n\n"
     "1. Read-only work (a question, review or investigation) needs no task.\n"
     "2. The operator named a workflow, or said to just do it: do that.\n"
-    "3. Once this session has done direct work, every later change in it "
+    "3. A request on a task with an open run: continue that run.\n"
+    "4. Once this session has done direct work, every later change in it "
     "is direct work too.\n"
-    "4. A request on a task with an open run: continue that run.\n"
     "5. A follow-up on a task whose workflow run has finished (a fix, "
     "adjustment or addition to what it produced, asked for in the same "
-    "conversation or naming that task): direct work on that task.\n"
+    "conversation or naming that task): direct work on that task; name the "
+    "task's ID in the commit messages.\n"
     "6. A small change: direct work, even when it names a ticket or matches "
     "a workflow.\n"
     "7. A new request that names a ticket or clearly matches a workflow "
@@ -112,10 +114,10 @@ DIRECT_WORK_GUIDANCE = (
     "Ask only when the request is genuinely ambiguous between these rules. "
     "Direct work: work as in a plain conversation and commit as usual. When "
     "this session began with ww saying it registers the session's commits, "
-    "ww does, and `record` is only for naming a ticket or giving a better "
-    "summary; otherwise register the work with `record` when done. Judge "
-    "each prompt on its own: a series of small requests stays a series of "
-    "direct-work entries, never a workflow because they add up. If `record` "
+    "ww does: a commit whose message names a task's ID goes to that task, "
+    "and the rest to the session's task, so `record` is only for a better "
+    "summary. Otherwise register the work with `record` when done. Never "
+    "turn direct work into a workflow because small requests add up. If `record` "
     "fails or is forgotten, ww records the commits it had not seen on the "
     "next run; do not retry it endlessly.\n\n"
     "When direct work looks finished (the operator says so, moves on to "
@@ -633,6 +635,7 @@ def _render_handler(
         "kind": _handler_kind(handler),
         "description": handler.description,
         "commands": _handler_commands(handler),
+        "uses": _handler_uses(handler),
         "members": [member.name for member in handler.handlers],
     }
     if json_output:
@@ -643,6 +646,9 @@ def _render_handler(
     commands = _strings(entry["commands"])
     if commands:
         lines.extend(["```console", *commands, "```", ""])
+    uses = _strings(entry["uses"])
+    if uses:
+        lines.extend([*uses, ""])
     members = _strings(entry["members"])
     if members:
         lines.append("Runs, in order: " + ", ".join(f"`{m}`" for m in members) + ".")
@@ -660,6 +666,8 @@ def _handler_entry(handler: HandlerDefinition) -> dict[str, str] | None:
     summary = _summary(handler.description)
     if not summary:
         summary = _summary(" && ".join(_handler_commands(handler)))
+    if not summary:
+        summary = _summary(" ".join(_handler_uses(handler)))
     if not summary and handler.handlers:
         summary = _summary(
             "Runs " + ", ".join(member.name for member in handler.handlers)
@@ -676,7 +684,9 @@ def _handler_kind(handler: HandlerDefinition) -> str:
     payload = handler.action.payload if handler.action is not None else None
     if isinstance(payload, Commands):
         return "command"
-    if isinstance(payload, Extension):
+    if isinstance(payload, Extension) or (
+        payload is None and handler.extension_arguments
+    ):
         return "extension"
     if isinstance(payload, (Skill, SlashCommand, Mcp, Prompt)) or handler.description:
         return "agent"
@@ -692,6 +702,21 @@ def _handler_commands(handler: HandlerDefinition) -> list[str]:
         ]
     if isinstance(payload, Extension):
         return [" ".join((payload.reference, *payload.arguments))]
+    return []
+
+
+def _handler_uses(handler: HandlerDefinition) -> list[str]:
+    """What carrying out a skill, slash command, MCP or extension reference uses."""
+    payload = handler.action.payload if handler.action is not None else None
+    if isinstance(payload, Skill):
+        return [f"Use the skill `{payload.name}`."]
+    if isinstance(payload, SlashCommand):
+        return [f"Run the slash command `/{payload.name}`."]
+    if isinstance(payload, Mcp):
+        return [f"Through the MCP connection `{payload.connection}`: {payload.prompt}"]
+    if payload is None and handler.extension_arguments:
+        arguments = " ".join(handler.extension_arguments)
+        return [f"Runs the extension handler `{handler.name}` with `{arguments}`."]
     return []
 
 

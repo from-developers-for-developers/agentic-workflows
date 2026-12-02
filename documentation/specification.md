@@ -615,20 +615,31 @@ ww finds the commits itself; the agent never lists them:
   entry is still recorded.
 
 **Session registration.** With ww's hooks installed, `session-start` writes
-`.ww/sessions/<agent>/<session>.json` (`agent`, `session`, `directory`,
-`started_at`, `head`, `task_id`) when the agent sends a session ID
-(`session_id`; Cursor's `conversation_id`), and a resumed session keeps it.
-`stop` lists `git log --first-parent <head>..HEAD` in that directory and keeps
-the commits whose committer email is the local `user.email`, made at or after
-`started_at`, that are neither in `commits.jsonl` nor in any task's
-`direct-work.json`, and that no run whose working directory is that directory
-was open for. It appends them as one `session` entry on the record's task,
-assigning one from `task_format` on the first commit (none when it is
-`explicit`), then moves `head` on. A commit already in a task's
-`direct-work.json` makes that task the session's. A `stop` for a session
-without a record writes one and registers from there. The hooks do nothing of
-this where ww is disabled or `on_request`; each call's decision is in the
-audit log.
+`.ww/sessions/<agent>/<session>.json` (`agent`, `session`, `directory` as the
+repository's top level, `started_at`, `head`, `checked_at`, `task_id`,
+`authored`) when the agent sends a session ID (`session_id`; Cursor's
+`conversation_id`), and a resumed session keeps it. It writes none, and its
+decision says why, without a session ID, outside a git checkout with a
+commit, without a `user.email`, or with an `explicit` `task_format`; the
+session line then says nothing of registration. Records untouched for 30 days
+are removed when a session begins.
+
+`stop` reads the time, then `HEAD`, and lists
+`git log --first-parent <head>..HEAD` in `directory`. It keeps the commits
+whose committer email is the local `user.email`, whose author date is at or
+after `checked_at`, whose author date and subject are not in `authored`, that
+are neither in `commits.jsonl` nor in any task's `direct-work.json`, and whose
+commit date falls in no window of a run working in `directory`: from its
+creation to its last update, plus 12 hours while it is not closed. Each kept
+commit goes to the task whose ID its message names, when ww holds that task,
+which then becomes the session's; the others go to the session's task: the
+one an `agent` entry holding a session commit belongs to, else `task_id`,
+else a new ID from `task_format`, checked and appended under that ID's lock.
+Consecutive commits for one task form one `session` entry. `stop` then
+stores `head`, `checked_at`, `task_id` and the last 200 `authored` keys. A
+`stop` for a session without a record writes one and registers from there.
+The hooks do nothing of this where ww is disabled or `on_request`; each call's
+decision is in the audit log.
 
 **Reconciliation.** `instruction <task> --role manager` runs the same search
 before it builds the page. When it finds commits ww had not seen, it appends

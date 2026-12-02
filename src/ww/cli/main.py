@@ -2669,7 +2669,7 @@ def _session_work(
         return {}
     return {
         "on_session_start": lambda payload: begin_session(
-            storage, agent, payload.session, payload.directory
+            storage, extensions, agent, payload.session, payload.directory
         ),
         "on_stop": lambda payload: register_session_commits(
             storage, extensions, agent, payload.session, payload.directory

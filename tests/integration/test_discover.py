@@ -780,12 +780,13 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
     assert "## Changes no workflow covers" not in output
     assert "`catchall`" not in workflows
     for rule in (
-        "Follow the first rule that fits; only rule 7 asks the operator",
+        "Follow the first rule that fits; only the rule for new work that "
+        "matches a workflow asks the operator",
         "1. Read-only work (a question, review or investigation) needs no task.",
         "2. The operator named a workflow, or said to just do it: do that.",
-        "3. Once this session has done direct work, every later change in it "
+        "3. A request on a task with an open run: continue that run.",
+        "4. Once this session has done direct work, every later change in it "
         "is direct work too.",
-        "4. A request on a task with an open run: continue that run.",
         "5. A follow-up on a task whose workflow run has finished",
         "6. A small change: direct work, even when it names a ticket",
         "7. A new request that names a ticket or clearly matches a workflow "
@@ -793,7 +794,8 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
         "or just do it",
         "8. Anything else: direct work.",
         "Ask only when the request is genuinely ambiguous between these rules",
-        "a series of small requests stays a series of direct-work entries",
+        "Never turn direct work into a workflow because small requests add up",
+        "name the task's ID in the commit messages",
         "ww records the commits it had not seen on the next run",
         "./ww lookup [<task>] --agent <agent>",
         './ww record <task-id> --summary "<what was done>"',
@@ -1075,8 +1077,28 @@ def test_discover_points_to_the_handler_list_once_per_session(
     assert "`./ww discover --handlers` lists" in direct_work
     assert "Run that command at most once per session" in direct_work
     assert "one of your own skills that fits; check your skills too" in direct_work
-    assert "ww does, and `record` is only for naming a ticket" in direct_work
+    assert "a commit whose message names a task's ID goes to that task" in (direct_work)
     assert "do not offer again until there is new direct work" in direct_work
     assert "No handlers are configured." in _discover(
         _project(tmp_path), capsys, "--handlers"
     )
+
+
+def test_discover_handlers_says_what_a_skill_or_slash_command_handler_uses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    (root / "ww.yaml").write_text(
+        "handlers:\n"
+        "  - name: review-skill\n    kind: skill\n"
+        "  - name: deploy\n    kind: slash_command\n" + WORKFLOWS,
+        encoding="utf-8",
+    )
+
+    page = _discover(root, capsys, "--handlers")
+    assert "- `review-skill` (agent) — Use the skill `review-skill`." in page
+    assert "- `deploy` (agent) — Run the slash command `/deploy`." in page
+    full = _discover(root, capsys, "--handlers", "review-skill")
+    assert "Use the skill `review-skill`." in full
+    report = json.loads(_discover(root, capsys, "--handlers", "deploy", "--json"))
+    assert report["uses"] == ["Run the slash command `/deploy`."]

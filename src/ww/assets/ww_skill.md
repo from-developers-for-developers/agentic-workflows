@@ -29,14 +29,16 @@ failure as a finding; ww repairs nothing there.
    executing them, supplies the task records, and reports recovery commands
    if the run stops.
 3. Otherwise decide how the request is carried out by the first rule that
-   fits; only rule f asks the operator:
+   fits; only the rule for new work that matches a workflow asks the
+   operator:
    a. The operator named a workflow, or said to just do it: do that.
-   b. Once this session has done direct work, every later change in it is
+   b. A request on a task with an open run: continue that run (step 2).
+   c. Once this session has done direct work, every later change in it is
       direct work too.
-   c. A request on a task with an open run: continue that run (step 2).
    d. A follow-up on a task whose workflow run has finished (a fix,
       adjustment or addition to what it produced, asked for in the same
-      conversation or naming that task): direct work on that task.
+      conversation or naming that task): direct work on that task; name the
+      task's ID in the commit messages.
    e. A small change: direct work, even when it names a ticket or matches
       a workflow.
    f. A new request that names a ticket or clearly matches a configured
@@ -51,14 +53,15 @@ failure as a finding; ww repairs nothing there.
    g. Anything else: direct work.
    Direct work: do it as you would in a plain conversation and commit as
    usual. When the session began with ww saying it registers the session's
-   commits, ww does, and `./ww record <task> --summary "..."` is only for
-   naming a ticket or giving a better summary; otherwise run it when done.
+   commits, ww does: a commit whose message names a task's ID goes to that
+   task, and the rest to the session's task, so
+   `./ww record <task> --summary "..."` is only for a better summary;
+   otherwise run it when done.
    `./ww lookup [<task>] --agent <agent>` names the task and the command;
    pass the task the conversation works on or the request names, as
    written. Read-only work needs no task.
-   Judge each prompt on its own: a series of small requests stays a series
-   of direct-work entries; never promote them into a workflow because they
-   add up. Ask only when the request is genuinely ambiguous between these
+   Never turn direct work into a workflow because small requests add up.
+   Ask only when the request is genuinely ambiguous between these
    rules. If `record` fails or is forgotten, ww records the commits it had
    not seen on the next run; say so, and do not retry it endlessly.
    When direct work looks finished (the operator says so, moves on to

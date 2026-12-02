@@ -69,8 +69,9 @@ def _hook(
     capsys: pytest.CaptureFixture[str],
     event: str,
     session: str | None = SESSION,
+    cwd: Path | None = None,
 ) -> str:
-    payload = {"cwd": str(root), "source": "startup"}
+    payload = {"cwd": str(cwd or root), "source": "startup"}
     if session is not None:
         payload["session_id"] = session
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
@@ -82,9 +83,9 @@ def _hook(
 def _decisions(root: Path) -> list[str]:
     lines = (root / ".ww/executions.jsonl").read_text().splitlines()
     return [
-        json.loads(line)["hook_decision"]
+        record["hook_decision"]
         for line in lines
-        if json.loads(line).get("command") == "hook"
+        if "hook_decision" in (record := json.loads(line))
     ]
 
 
@@ -189,7 +190,7 @@ def test_a_session_ww_had_not_seen_registers_from_its_first_stop(
     ("settings", "decision"),
     [
         ({"enabled": "on_request"}, "nothing to answer"),
-        ({"task_format": "explicit"}, "no task ID to assign"),
+        ({"task_format": "explicit"}, "not registering: the project's task IDs"),
     ],
 )
 def test_nothing_is_registered_where_ww_cannot_name_or_use_the_task(
@@ -221,3 +222,88 @@ def test_the_session_line_says_so_only_once_the_stop_hook_is_installed(
     assert context().endswith(
         "ww registers this session's commits as direct work by itself."
     )
+
+
+def _sha_lists(root: Path, task_id: str) -> list[list[str]]:
+    return [
+        [str(commit["sha"]) for commit in entry["commits"]]  # type: ignore[attr-defined]
+        for entry in _direct_work(root, task_id)
+    ]
+
+
+def test_an_amended_commit_is_not_registered_again(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _hook(project, monkeypatch, capsys, "session-start")
+    first = _commit(project, "a.txt", "Fix the typo")
+    _hook(project, monkeypatch, capsys, "stop")
+    (project / "a.txt").write_text("fixed", encoding="utf-8")
+    _git(project, "commit", "-qa", "--amend", "--no-edit")
+    _hook(project, monkeypatch, capsys, "stop")
+    later = _commit(project, "b.txt", "Another change")
+    _hook(project, monkeypatch, capsys, "stop")
+
+    (task_id,) = Storage(project).task_persistence.task_ids()
+    assert _sha_lists(project, task_id) == [[first], [later]]
+
+
+def test_two_sessions_keep_their_own_commits_and_tasks(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _hook(project, monkeypatch, capsys, "session-start", session="session-a")
+    _hook(project, monkeypatch, capsys, "session-start", session="session-b")
+    first = _commit(project, "a.txt", "Session A's change")
+    _hook(project, monkeypatch, capsys, "stop", session="session-a")
+    second = _commit(project, "b.txt", "Session B's change")
+    _hook(project, monkeypatch, capsys, "stop", session="session-b")
+
+    assert Storage(project).task_persistence.task_ids() == ("TASK-1", "TASK-2")
+    assert _sha_lists(project, "TASK-1") == [[first]]
+    assert _sha_lists(project, "TASK-2") == [[second]]
+
+
+def test_a_commit_naming_a_task_goes_to_it_and_the_session_follows(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["--root", str(project), "record", "FOO-7", "--summary", "Begun."]) == 0
+    _hook(project, monkeypatch, capsys, "session-start")
+    unrelated = _commit(project, "a.txt", "An unrelated fix")
+    named = _commit(project, "b.txt", "FOO-7: Follow-up fix")
+    later = _commit(project, "c.txt", "Tidy up")
+    _hook(project, monkeypatch, capsys, "stop")
+
+    assert set(Storage(project).task_persistence.task_ids()) == {"FOO-7", "TASK-1"}
+    assert _sha_lists(project, "TASK-1") == [[unrelated]]
+    assert _sha_lists(project, "FOO-7") == [[], [named, later]]
+
+
+def test_a_session_in_a_subdirectory_is_the_repositorys(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    subdirectory = project / "src"
+    subdirectory.mkdir()
+    _hook(project, monkeypatch, capsys, "session-start", cwd=subdirectory)
+    start_after_init(
+        WorkflowService(Storage(project)), "task", "RUN-1", agent="claudecode"
+    )
+    _commit(project, "a.txt", "RUN-1: Develop")
+    _hook(project, monkeypatch, capsys, "stop", cwd=subdirectory)
+
+    assert _direct_work(project, "RUN-1") == []
+    record = next((project / ".ww/sessions").glob("*/*.json"))
+    assert json.loads(record.read_text())["directory"] == str(project.resolve())
+
+
+def test_without_a_git_user_nothing_is_claimed_or_registered(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    install = ["--root", str(project), "hook", "install", "--agent", "claudecode"]
+    assert main(install) == 0
+    _git(project, "config", "--unset", "user.email")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(project / "no-global-config"))
+    output = _hook(project, monkeypatch, capsys, "session-start")
+
+    context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+    assert "registers this session's commits" not in context
+    assert _decisions(project)[-1] == "context; not registering: git has no user.email"
+    assert not (project / ".ww/sessions").exists()

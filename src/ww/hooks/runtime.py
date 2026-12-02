@@ -27,6 +27,7 @@ from pathlib import Path
 
 from ww.agents import Agent, HookEvent, HookPayload, TurnUsage
 from ww.config_files import WORKFLOWS_FILE
+from ww.session_work import REGISTERING
 from ww.storage import Storage
 
 from .install import hook_protocol, hooks_installed
@@ -82,7 +83,11 @@ def answer_hook(
     text = session_context(
         compacted=payload.source == "compact",
         on_request=on_request,
-        registers_commits=on_stop is not None and _stop_installed(storage, agent),
+        registers_commits=(
+            on_stop is not None
+            and noted in REGISTERING
+            and _stop_installed(storage, agent)
+        ),
     )
     return HookAnswer(
         hooks.context_reply(text.rstrip("\n")) + "\n",

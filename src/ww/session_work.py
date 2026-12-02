@@ -2,27 +2,37 @@
 """Direct work an agent session registers without the agent doing anything.
 
 With ww's hooks installed, ``session-start`` notes where the session began
-(its directory and commit) and ``stop``, after every turn, registers the
-commits the session made since as direct work on the session's task. The
-agent only chats, edits and commits; ``record`` remains for naming a ticket
-or giving a better summary, and for sessions without the hooks.
+(its repository and commit) and ``stop``, after every turn, registers the
+commits the session made since as direct work. The agent only chats, edits
+and commits; ``record`` remains for sessions without the hooks and for a
+better summary.
 
 A commit counts as the session's only when all of these hold, so in doubt
 nothing is registered and ``record`` or reconciliation still can:
 
 - it is on the session's branch since the last check (first parent only, so
   a merge brings in none of the merged branch's commits);
-- the local git user committed it, after the session began (a pull brings in
-  other people's commits, which stay out);
+- the local git user committed it, and wrote it since the last check: an
+  amend, a rebase or a cherry-pick keeps the author date of the work it
+  rewrites, so rewritten commits are not registered twice, and a pull brings
+  in other people's commits, which stay out;
 - ww does not know it already: a ww handler made it, or it is registered as
   some task's direct work;
-- it was not made while a workflow run worked in the same directory, which
-  makes it that run's work.
+- no workflow run worked in the same repository when it was made, which makes
+  it that run's work. A run left open counts for twelve hours after its last
+  change, so a forgotten one does not hold registration back for good.
 
-The session's task is the one it last registered on: the task an agent's
-``record`` put one of these commits on, or else one ww assigns on the first
-commit. A project whose task IDs are explicit gets none assigned; there the
-agent's ``record`` names the task.
+Each commit goes to the task its message names, when that is a task ww holds;
+otherwise to the session's task. The session's task is the last one a commit
+named, or the one the agent's own ``record`` put a session commit on, or else
+one ww assigns on the first commit, claimed under the task's lock as
+``start`` claims one.
+
+Registration is refused up front, and the session is told nothing about it,
+where it cannot work: no session ID, no git checkout, no ``user.email``, or a
+project whose task IDs are explicit. Two sessions in the same checkout cannot
+be told apart by git: each may register the other's commits, so such sessions
+should work in separate worktrees.
 """
 
 from __future__ import annotations
@@ -30,8 +40,9 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -52,10 +63,19 @@ if TYPE_CHECKING:
     from ww.storage import Storage
 
 SESSIONS_DIRECTORY = "sessions"
+# The decisions of a session whose commits ww registers.
+REGISTERING = ("session noted", "session known")
 # A session ID becomes a file name, so only these characters are accepted.
 _SESSION_ID = re.compile(r"[A-Za-z0-9._-]{1,128}")
-_LOG_FORMAT = "%H%x1f%s%x1f%cI%x1f%ce"
-_LOG_FIELDS = 4
+# Per commit: SHA, author date, commit date, committer email, subject, message.
+_LOG_FORMAT = "%H%x1f%aI%x1f%cI%x1f%ce%x1f%s%x1f%B%x1e"
+_LOG_FIELDS = 6
+# How long an unclosed run still counts as working in its directory.
+OPEN_RUN_GRACE = timedelta(hours=12)
+# How many registered commits a session remembers by author date and subject.
+AUTHORED_KEPT = 200
+# Session records untouched this long are removed when a session begins.
+SESSION_RETENTION_SECONDS = 30 * 24 * 3600
 
 
 @dataclass(frozen=True)
@@ -64,10 +84,16 @@ class SessionRecord:
 
     agent: str
     session: str
+    # The repository's top level, whatever subdirectory the session runs in.
     directory: str
     started_at: str
     head: str
+    # When ``head`` was read; commits written before it were seen then.
+    checked_at: str
     task_id: str | None = None
+    # The author date and subject of each commit it registered, newest last:
+    # a rewritten commit keeps both, so it is not registered again.
+    authored: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -76,7 +102,9 @@ class SessionRecord:
             "directory": self.directory,
             "started_at": self.started_at,
             "head": self.head,
+            "checked_at": self.checked_at,
             "task_id": self.task_id,
+            "authored": list(self.authored),
         }
 
     @classmethod
@@ -86,32 +114,59 @@ class SessionRecord:
         fields = ("agent", "session", "directory", "started_at", "head")
         if not all(isinstance(data.get(key), str) for key in fields):
             return None
+        checked_at = data.get("checked_at")
         task_id = data.get("task_id")
+        authored = data.get("authored")
         return cls(
             agent=data["agent"],
             session=data["session"],
             directory=data["directory"],
             started_at=data["started_at"],
             head=data["head"],
+            checked_at=checked_at
+            if isinstance(checked_at, str)
+            else data["started_at"],
             task_id=task_id if isinstance(task_id, str) else None,
+            authored=tuple(
+                value
+                for value in (authored if isinstance(authored, list) else ())
+                if isinstance(value, str)
+            ),
         )
 
 
 def begin_session(
-    storage: Storage, agent: str, session: str | None, directory: Path | None
+    storage: Storage,
+    extensions: ExtensionRegistry,
+    agent: str,
+    session: str | None,
+    directory: Path | None,
 ) -> str:
-    """Note where ``session`` begins; a resumed session keeps its record."""
+    """Note where ``session`` begins; a resumed session keeps its record.
+
+    The decision is one of ``REGISTERING`` only when ww will register the
+    session's commits; anything else says why it will not.
+    """
     path = _record_path(storage, agent, session)
     if path is None:
         return "no session ID"
+    if extensions.task_format() == EXPLICIT_TASK_FORMAT:
+        return "not registering: the project's task IDs are explicit"
     if _read(path) is not None:
         return "session known"
-    where = (directory or storage.root).resolve()
-    head = _git(where, "rev-parse", "HEAD")
-    if head is None:
-        return "not a git checkout"
-    record = SessionRecord(agent, str(session), str(where), _now(), head.strip())
-    storage.locks.atomic_write(path, json.dumps(record.to_dict(), indent=2) + "\n")
+    where = directory or storage.root
+    now = _now()
+    top = (_git(where, "rev-parse", "--show-toplevel") or "").strip()
+    head = (_git(where, "rev-parse", "HEAD") or "").strip()
+    if not top or not head:
+        return "not registering: not a git checkout with a commit"
+    if not (_git(where, "config", "user.email") or "").strip():
+        return "not registering: git has no user.email"
+    _prune(path.parent.parent)
+    record = SessionRecord(
+        agent, str(session), str(Path(top).resolve()), now, head, now
+    )
+    _write(storage, path, record)
     return "session noted"
 
 
@@ -132,62 +187,98 @@ def register_session_commits(
         return "no session ID"
     record = _read(path)
     if record is None:
-        begin_session(storage, agent, session, directory)
-        return "session noted"
+        return begin_session(storage, extensions, agent, session, directory)
     where = Path(record.directory)
+    # Read before HEAD, so a commit made in between is written after it.
+    checked_at = _now()
     head = (_git(where, "rev-parse", "HEAD") or "").strip()
     if not head or head == record.head:
         return "no new commits"
     candidates = _session_commits(where, record)
-    known = _known_commits(storage)
+    registered = _registered_commits(storage)
+    task_ids = set(_every_task(storage))
     task_id = record.task_id
-    for commit in candidates:
-        owner = known.get(commit.sha)
-        if owner:
+    for commit, _, _ in candidates:
+        owner = registered.get(commit.sha)
+        if owner is not None and owner[1] == "agent":
             # The agent registered this one itself: its task is the session's.
-            task_id = owner
-    fresh = tuple(
-        commit
-        for commit in candidates
-        if commit.sha not in known
-        and not _inside_run(storage, where, commit.committed_at)
-    )
-    decision = "no new commits of the session's"
-    if fresh:
-        task_id = task_id or _assign_task(storage, extensions)
-        if task_id is None:
-            decision = "no task ID to assign: the project's task IDs are explicit"
+            task_id = owner[0]
+    windows = _run_windows(storage, where)
+    batches: list[tuple[str | None, list[DirectCommit]]] = []
+    authored = list(record.authored)
+    for commit, authored_at, message in candidates:
+        key = f"{authored_at} {commit.subject}"
+        if (
+            commit.sha in registered
+            or key in authored
+            or _inside(commit.committed_at, windows)
+        ):
+            continue
+        authored.append(key)
+        named = _named_task(message, task_ids)
+        target = named or task_id
+        if named:
+            task_id = named
+        if batches and batches[-1][0] == target:
+            batches[-1][1].append(commit)
         else:
-            tasks = storage.task_persistence
-            with tasks.lock_task(task_id):
-                tasks.append_direct_work(
-                    task_id,
-                    DirectWork(_now(), reconciled_summary(fresh), "session", fresh),
-                )
-            decision = f"registered {len(fresh)} commit(s) on {task_id}"
-    updated = SessionRecord(
-        record.agent,
-        record.session,
-        record.directory,
-        record.started_at,
-        head,
-        task_id,
+            batches.append((target, [commit]))
+    counts: list[str] = []
+    for target, commits in batches:
+        placed = _append(storage, extensions, target, tuple(commits))
+        if target is None:
+            task_id = placed
+        counts.append(f"{len(commits)} commit(s) on {placed}")
+    _write(
+        storage,
+        path,
+        SessionRecord(
+            record.agent,
+            record.session,
+            record.directory,
+            record.started_at,
+            head,
+            checked_at,
+            task_id,
+            tuple(authored[-AUTHORED_KEPT:]),
+        ),
     )
-    storage.locks.atomic_write(path, json.dumps(updated.to_dict(), indent=2) + "\n")
-    return decision
+    return (
+        "registered " + ", ".join(counts)
+        if counts
+        else "no new commits of the session's"
+    )
+
+
+def _append(
+    storage: Storage,
+    extensions: ExtensionRegistry,
+    task_id: str | None,
+    commits: tuple[DirectCommit, ...],
+) -> str:
+    """Append one ``session`` entry; without a task, claim a new one for it."""
+    tasks = storage.task_persistence
+    entry = DirectWork(_now(), reconciled_summary(commits), "session", commits)
+    if task_id is not None:
+        with tasks.lock_task(task_id):
+            tasks.append_direct_work(task_id, entry)
+        return task_id
+    for candidate in candidate_task_ids(extensions.task_format()):
+        with tasks.lock_task(candidate):
+            if task_id_claimed(candidate, tasks=tasks, extensions=extensions):
+                continue
+            tasks.append_direct_work(candidate, entry)
+            return candidate
+    raise StateError("could not generate an unused task ID")
 
 
 def _record_path(storage: Storage, agent: str, session: str | None) -> Path | None:
+    name = agent.replace(":", "-")
     if session is None or not _SESSION_ID.fullmatch(session):
         return None
-    if not _SESSION_ID.fullmatch(agent.replace(":", "-")):
+    if not _SESSION_ID.fullmatch(name):
         return None
-    return (
-        storage.runtime_path
-        / SESSIONS_DIRECTORY
-        / agent.replace(":", "-")
-        / f"{session}.json"
-    )
+    return storage.runtime_path / SESSIONS_DIRECTORY / name / f"{session}.json"
 
 
 def _read(path: Path) -> SessionRecord | None:
@@ -197,8 +288,28 @@ def _read(path: Path) -> SessionRecord | None:
         return None
 
 
-def _session_commits(where: Path, record: SessionRecord) -> tuple[DirectCommit, ...]:
-    """The local user's commits on the branch since the last check, oldest first."""
+def _write(storage: Storage, path: Path, record: SessionRecord) -> None:
+    storage.locks.atomic_write(path, json.dumps(record.to_dict(), indent=2) + "\n")
+
+
+def _prune(sessions: Path) -> None:
+    """Remove session records nothing has touched for a month."""
+    cutoff = time.time() - SESSION_RETENTION_SECONDS
+    for path in sessions.glob("*/*.json"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError:
+            continue
+
+
+def _session_commits(
+    where: Path, record: SessionRecord
+) -> tuple[tuple[DirectCommit, str, str], ...]:
+    """The local user's commits written since the last check.
+
+    Each with its author date and its message.
+    """
     user = (_git(where, "config", "user.email") or "").strip().lower()
     output = _git(
         where,
@@ -208,25 +319,28 @@ def _session_commits(where: Path, record: SessionRecord) -> tuple[DirectCommit, 
         f"--format={_LOG_FORMAT}",
         f"{record.head}..HEAD",
     )
-    started = _moment(record.started_at)
+    checked = _moment(record.checked_at)
     commits = []
-    for line in (output or "").splitlines():
-        fields = line.split("\x1f")
+    for chunk in (output or "").split("\x1e"):
+        fields = chunk.strip("\n").split("\x1f")
         if len(fields) != _LOG_FIELDS or not fields[0]:
             continue
-        sha, subject, committed_at, email = fields
+        sha, authored_at, committed_at, email, subject, message = fields
         if not user or email.strip().lower() != user:
             continue
-        moment = _moment(committed_at)
-        if started is None or moment is None or moment < started:
+        moment = _moment(authored_at)
+        if checked is None or moment is None or moment < checked:
             continue
-        commits.append(DirectCommit(sha, subject, committed_at))
+        commits.append((DirectCommit(sha, subject, committed_at), authored_at, message))
     return tuple(commits)
 
 
-def _known_commits(storage: Storage) -> dict[str, str]:
-    """Each commit ww knows, with the task registering it ('' for a handler's)."""
-    known: dict[str, str] = {}
+def _registered_commits(storage: Storage) -> dict[str, tuple[str, str]]:
+    """Each commit ww knows, with the task and source registering it.
+
+    A ww handler's commit has no task: ``("", "handler")``.
+    """
+    known: dict[str, tuple[str, str]] = {}
     store = ExtensionStore(storage.root, GIT_EXTENSION)
     for line in store.read_lines("commits.jsonl"):
         try:
@@ -234,7 +348,7 @@ def _known_commits(storage: Storage) -> dict[str, str]:
         except json.JSONDecodeError:
             continue
         if isinstance(entry, dict) and isinstance(entry.get("sha"), str):
-            known[entry["sha"]] = ""
+            known[entry["sha"]] = ("", "handler")
     for task_id in _every_task(storage):
         try:
             registered = storage.task_persistence.read_direct_work(task_id)
@@ -242,16 +356,25 @@ def _known_commits(storage: Storage) -> dict[str, str]:
             continue
         for work in registered:
             for commit in work.commits:
-                known[commit.sha] = task_id
+                known[commit.sha] = (task_id, work.source)
     return known
 
 
-def _inside_run(storage: Storage, where: Path, committed_at: str) -> bool:
-    """Whether a workflow run worked in ``where`` when the commit was made."""
-    moment = _moment(committed_at)
-    if moment is None:
-        return True
+def _named_task(message: str, task_ids: set[str]) -> str | None:
+    """The first task ww holds whose ID the commit message names."""
+    token: str
+    for token in re.findall(r"[\w/-]+", message):
+        if token in task_ids:
+            return token
+    return None
+
+
+def _run_windows(
+    storage: Storage, where: Path
+) -> tuple[tuple[datetime, datetime], ...]:
+    """When workflow runs worked in ``where``, read once per call."""
     resolved = where.resolve()
+    windows = []
     tasks = storage.task_persistence
     for task_id in _every_task(storage):
         try:
@@ -264,17 +387,20 @@ def _inside_run(storage: Storage, where: Path, committed_at: str) -> bool:
                 resolve_workspace(storage.root, state.working_directory)
                 or storage.root.resolve()
             )
-            if directory != resolved:
-                continue
             start = _moment(state.created_at)
-            end = (
-                _moment(state.updated_at)
-                if state.status in CLOSED_RUN_STATUSES
-                else None
-            )
-            if start is not None and start <= moment and (end is None or moment <= end):
-                return True
-    return False
+            last = _moment(state.updated_at)
+            if directory != resolved or start is None or last is None:
+                continue
+            closed = state.status in CLOSED_RUN_STATUSES
+            windows.append((start, last if closed else last + OPEN_RUN_GRACE))
+    return tuple(windows)
+
+
+def _inside(committed_at: str, windows: tuple[tuple[datetime, datetime], ...]) -> bool:
+    moment = _moment(committed_at)
+    if moment is None:
+        return True
+    return any(start <= moment <= end for start, end in windows)
 
 
 def _every_task(storage: Storage) -> tuple[str, ...]:
@@ -284,18 +410,6 @@ def _every_task(storage: Storage) -> tuple[str, ...]:
         found.append(task_id)
         found.extend(tasks.child_task_ids(task_id))
     return tuple(found)
-
-
-def _assign_task(storage: Storage, extensions: ExtensionRegistry) -> str | None:
-    task_format = extensions.task_format()
-    if task_format == EXPLICIT_TASK_FORMAT:
-        return None
-    for candidate in candidate_task_ids(task_format):
-        if not task_id_claimed(
-            candidate, tasks=storage.task_persistence, extensions=extensions
-        ):
-            return candidate
-    return None
 
 
 def _git(cwd: Path, *arguments: str) -> str | None:

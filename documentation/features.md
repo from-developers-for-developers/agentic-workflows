@@ -1374,16 +1374,16 @@ with its short SHAs. See the
 [specification](specification.md#direct-work) for the storage.
 
 The agent decides how a request is carried out by the first rule that fits;
-only rule 7 asks you anything:
+only the rule for new work that matches a workflow asks you anything:
 
 1. Read-only work needs no task.
 2. The operator named a workflow, or said to just do it: the agent does that.
-3. Once this session has done direct work, every later change in it is
+3. A request on a task with an open run continues that run.
+4. Once this session has done direct work, every later change in it is
    direct work too.
-4. A request on a task with an open run continues that run.
 5. A follow-up on a task whose workflow run has finished (a fix, adjustment or
    addition to what it produced, asked for in the same conversation or naming
-   that task) is direct work on that task.
+   that task) is direct work on that task, whose ID the commit messages name.
 6. A small change is direct work, even when it names a ticket or matches a
    workflow.
 7. A new request that names a ticket or clearly matches a configured
@@ -1392,8 +1392,7 @@ only rule 7 asks you anything:
 8. Anything else is direct work.
 
 The agent asks only when the request is genuinely ambiguous between these
-rules. It judges each prompt on its own: a series of small requests stays a
-series of direct-work entries, never promoted into a workflow because they add
+rules, and never turns direct work into a workflow because small requests add
 up. If `record` fails or is forgotten, ww reconciles on the next manager page
 (`instruction --role manager`), so the agent does not retry endlessly.
 
@@ -1427,24 +1426,34 @@ once it reaches a change.
 **Registered by the session.** With ww's hooks installed (`ww hook install
 --agent <agent>`), the agent need not register direct work at all: it chats,
 edits and commits, and ww keeps the record. `session-start` notes where the
-session began, its directory and commit, and `stop`, after every turn,
-registers the commits the session made since as one `session` entry on the
-session's task, summarised by their subjects. The session line tells the
-agent so: "ww registers this session's commits as direct work by itself."
+session began, its repository and commit, and `stop`, after every turn,
+registers the commits the session made since as `session` entries,
+summarised by their subjects. The session line tells the agent so: "ww
+registers this session's commits as direct work by itself."
 
 A commit counts as the session's only when it is on the session's branch
 since the last check (first parent, so a merge brings in none of the merged
-branch's commits), the local git user committed it after the session began
-(a pull brings in other people's commits, which stay out), ww does not know it
-already, and no workflow run was working in the same directory when it was
-made. In doubt nothing is registered, and `record` or reconciliation still
-can.
+branch's commits), the local git user committed it and wrote it since the
+last check (an amend, a rebase or a cherry-pick keeps the author date of the
+work it rewrites, so nothing is registered twice, and a pull brings in other
+people's commits, which stay out), ww does not know it already, and no
+workflow run was working in the same repository when it was made. A run left
+open counts for twelve hours after its last change. In doubt nothing is
+registered, and `record` or reconciliation still can.
 
-The session's task is the one the agent's `record` put one of its commits on,
-so naming a ticket once moves the rest of the session there; until then ww
-assigns one on the first commit. Where task IDs are explicit, ww assigns none
-and the agent's `record` names the task. Where ww is disabled or used only on
-request, the hooks register nothing. Uncommitted work is not registered.
+A commit whose message names the ID of a task ww holds goes to that task, and
+the session follows it there; the others go to the session's task: the one
+the agent's own `record` put a session commit on, or else one ww assigns on
+the first commit, claimed under the task's lock as `start` claims one. So
+`FOO-7: Fix the follow-up` lands on `FOO-7` with no `record` at all.
+
+Where registration cannot work, the session line says nothing about it and
+the agent registers with `record` as before: without a session ID, outside a
+git checkout, without a git `user.email`, where task IDs are explicit, and
+where ww is disabled or used only on request. Uncommitted work is not
+registered. Two sessions working in the same checkout cannot be told apart
+by git and may register each other's commits; give each its own worktree.
+Session records nothing has touched for a month are removed.
 
 **Reconciliation.** When the manager of a task asks for its page
 (`instruction --role manager`), ww first looks for commits it had not seen,
