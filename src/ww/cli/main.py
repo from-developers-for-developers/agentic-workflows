@@ -140,7 +140,7 @@ from .catalogs import (
     _catalog_runtimes,
     _catalog_workflows,
 )
-from .discover import render_discover
+from .discover import render_discover, render_handlers
 from .features import FeaturesRequest, features
 from .initialization import (
     _finish_initialization,
@@ -2210,7 +2210,14 @@ def _extension(context: _Context) -> _Outcome:
 _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "init": _init,
     "discover": lambda c: _Outcome(
-        render_discover(c.storage, c.extensions, c.args.json_output) + "\n"
+        (
+            render_discover(c.storage, c.extensions, c.args.json_output)
+            if c.args.handlers is None
+            else render_handlers(
+                c.storage, c.extensions, c.args.handlers or None, c.args.json_output
+            )
+        )
+        + "\n"
     ),
     "docs": lambda c: _Outcome(read_design_document(c.args.document)),
     "inspect": _inspect,

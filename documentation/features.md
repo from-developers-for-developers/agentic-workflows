@@ -1401,6 +1401,27 @@ series of direct-work entries, never promoted into a workflow because they add
 up. If `record` fails or is forgotten, ww reconciles on the next manager page
 (`instruction --role manager`), so the agent does not retry endlessly.
 
+When the direct work looks finished (you say so, move on to commit or push, or
+change topic), the agent offers what could usefully follow it, such as a
+check, a review, tests or a pull request, in one question, checks before
+publishing. It picks from the workflows `discover` lists and the handlers
+`ww discover --handlers` lists, judging by their descriptions what fits the
+change, and offers nothing when nothing does. It runs that command at most once
+per session and does not offer again until there is new direct work.
+
+```console
+$ ./ww discover --handlers
+- `run-tests` (agent) — Run the whole suite and fix every failing test.
+- `create-pull-request` (command) — gh pr create --fill
+```
+
+Each handler takes one line: its kind (`agent`, `command`, `extension` or
+`group`) and the first sentence of its description, or its command when it has
+none, cut at 100 characters. A handler with neither is left out, as are
+handoffs and child runs. `ww discover --handlers <name>` shows one handler in
+full. A handler you choose is carried out as direct work on the same task and
+registered with `record`.
+
 `discover` states these rules under "Direct work", and the agent instructions
 repeat them. Direct work is only for a change to files: questions,
 explanations, reviews, investigations, status checks and other read-only work

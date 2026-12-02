@@ -216,10 +216,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="What the operator called the task, such as 12345 or FOOBAR-12345.",
     )
     lookup.add_argument("-a", "--agent", required=True)
-    subparsers.add_parser(
+    discover = subparsers.add_parser(
         "discover",
         parents=[json_output],
         help="Show the workflows, modes, options, and commands for starting a task.",
+    )
+    discover.add_argument(
+        "--handlers",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="NAME",
+        help=(
+            "List the handlers that could follow finished direct work, one "
+            "line each; with NAME, show that handler in full."
+        ),
     )
     docs = subparsers.add_parser(
         "docs",

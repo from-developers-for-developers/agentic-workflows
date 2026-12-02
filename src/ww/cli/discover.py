@@ -8,8 +8,11 @@ choices shown always come from the project's current configuration.
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from pathlib import Path
 
+from ww.actions.contracts import Commands, Extension, Mcp, Prompt, Skill, SlashCommand
 from ww.agents import CUSTOM_PREFIX, AgentRegistry
 from ww.builtin_workflows import is_builtin
 from ww.config import load_configuration, load_modes
@@ -33,6 +36,7 @@ from ww.task_descriptions import DESCRIPTION_LIMIT
 from ww.task_ids import EXPLICIT_TASK_FORMAT
 from ww.workflow_config import (
     ALL_NAMES,
+    HandlerDefinition,
     WorkflowConfiguration,
     delegation_requests,
 )
@@ -116,8 +120,23 @@ DIRECT_WORK_GUIDANCE = (
     "`record`. Judge each prompt on its own: a series of small requests stays "
     "a series of direct-work entries, never a workflow because they add up. "
     "If `record` fails or is forgotten, ww records the commits it had not "
-    "seen on the next run; do not retry it endlessly."
+    "seen on the next run; do not retry it endlessly.\n\n"
+    "When direct work looks finished (the operator says so, moves on to "
+    "commit or push, or changes topic), offer what could usefully follow it, "
+    "such as a check, a review, tests or publishing: a workflow above, or a "
+    "handler `{command} discover --handlers` lists. Run that command at most "
+    "once per session: its list does not change. Offer in one question, "
+    "checks before publishing, and offer nothing when nothing fits; do not "
+    "offer again until there is new direct work."
 )
+HANDLERS_GUIDANCE = (
+    "Handlers that could follow finished direct work. Offer only the ones "
+    "that fit what the work changed. A chosen handler is carried out as "
+    "direct work on the same task: read it in full with `{show}`, do what it "
+    "says, then register it with `record`."
+)
+# A handler's line stops here; ``--handlers <name>`` shows the rest.
+HANDLER_SUMMARY_LIMIT = 100
 PROJECTS_GUIDANCE = (
     "`--project <name>` works in that project's directory; without it the task "
     "works in the root. A project's own `ww.json` may add `extensions` and a "
@@ -207,11 +226,8 @@ def discover(storage: Storage, extensions: ExtensionRegistry) -> dict[str, objec
             if not workflow.manual and is_builtin(workflow)
         ],
         "direct_work": {
-            "guidance": (
-                ON_REQUEST_DIRECT_WORK_PREFIX + DIRECT_WORK_GUIDANCE
-                if config.on_request
-                else DIRECT_WORK_GUIDANCE
-            ),
+            "guidance": (ON_REQUEST_DIRECT_WORK_PREFIX if config.on_request else "")
+            + DIRECT_WORK_GUIDANCE.format(command=ww_command()),
             "record": record_command(),
             "lookup": f"{ww_command()} lookup [<task>] --agent <agent>",
         },
@@ -584,3 +600,127 @@ def _rules_notice(configuration: WorkflowConfiguration, root: Path) -> str | Non
     except StateError:
         return None
     return scriptize_notice(configuration, automation)
+
+
+def render_handlers(
+    storage: Storage,
+    extensions: ExtensionRegistry,
+    name: str | None,
+    json_output: bool,
+) -> str:
+    """``discover --handlers``: the handler list, or one handler in full."""
+    if extensions.config.disabled:
+        return render_discover(storage, extensions, json_output)
+    configuration = load_configuration(storage.config_path, extensions)
+    if name is not None:
+        return _render_handler(configuration, name, json_output)
+    show = f"{ww_command()} discover --handlers <name>"
+    report = {
+        "guidance": HANDLERS_GUIDANCE.format(show=show),
+        "handlers": [
+            entry
+            for entry in map(_handler_entry, configuration.handlers)
+            if entry is not None
+        ],
+        "show": show,
+    }
+    if json_output:
+        return json.dumps(report, indent=2)
+    handlers = _entries(report["handlers"])
+    return "\n".join(
+        [
+            "# ww discover --handlers",
+            "",
+            str(report["guidance"]),
+            "",
+            *(
+                f"- `{entry['name']}` ({entry['kind']}) — {entry['summary']}"
+                for entry in handlers
+            ),
+            *([] if handlers else ["No handlers are configured."]),
+        ]
+    )
+
+
+def _render_handler(
+    configuration: WorkflowConfiguration, name: str, json_output: bool
+) -> str:
+    handler = configuration.handlers_by_name.get(name)
+    if handler is None:
+        known = ", ".join(sorted(configuration.handlers_by_name)) or "none"
+        raise StateError(f"unknown handler {name!r}; known handlers: {known}")
+    entry = {
+        "name": handler.name,
+        "kind": _handler_kind(handler),
+        "description": handler.description,
+        "commands": _handler_commands(handler),
+        "members": [member.name for member in handler.handlers],
+    }
+    if json_output:
+        return json.dumps(entry, indent=2)
+    lines = [f"# Handler `{handler.name}` ({entry['kind']})", ""]
+    if handler.description:
+        lines.extend([handler.description, ""])
+    commands = _strings(entry["commands"])
+    if commands:
+        lines.extend(["```console", *commands, "```", ""])
+    members = _strings(entry["members"])
+    if members:
+        lines.append("Runs, in order: " + ", ".join(f"`{m}`" for m in members) + ".")
+    return "\n".join(lines).rstrip()
+
+
+def _handler_entry(handler: HandlerDefinition) -> dict[str, str] | None:
+    """One line of the handler list; none for a handler there is nothing to say of.
+
+    A structural operation (a handoff or child run) belongs to its workflow,
+    and a handler with no description, command or members is only a name.
+    """
+    if handler.operation is not None:
+        return None
+    summary = _summary(handler.description)
+    if not summary:
+        summary = _summary(" && ".join(_handler_commands(handler)))
+    if not summary and handler.handlers:
+        summary = _summary(
+            "Runs " + ", ".join(member.name for member in handler.handlers)
+        )
+    if not summary:
+        return None
+    return {"name": handler.name, "kind": _handler_kind(handler), "summary": summary}
+
+
+def _handler_kind(handler: HandlerDefinition) -> str:
+    """What carrying the handler out involves: an agent's reasoning or a command."""
+    if handler.handlers:
+        return "group"
+    payload = handler.action.payload if handler.action is not None else None
+    if isinstance(payload, Commands):
+        return "command"
+    if isinstance(payload, Extension):
+        return "extension"
+    if isinstance(payload, (Skill, SlashCommand, Mcp, Prompt)) or handler.description:
+        return "agent"
+    return "steps"
+
+
+def _handler_commands(handler: HandlerDefinition) -> list[str]:
+    payload = handler.action.payload if handler.action is not None else None
+    if isinstance(payload, Commands):
+        return [
+            command.shell if command.shell is not None else shlex.join(command.argv)
+            for command in payload.commands
+        ]
+    if isinstance(payload, Extension):
+        return [" ".join((payload.reference, *payload.arguments))]
+    return []
+
+
+def _summary(text: str) -> str:
+    """The first sentence of ``text``, cut at a word near the line limit."""
+    text = " ".join(text.split())
+    sentence = re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0]
+    if len(sentence) <= HANDLER_SUMMARY_LIMIT:
+        return sentence
+    cut = sentence[: HANDLER_SUMMARY_LIMIT - 1].rsplit(" ", 1)[0]
+    return cut.rstrip(",;:") + "…"

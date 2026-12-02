@@ -984,3 +984,96 @@ def test_discover_never_labels_an_unconfigured_workflow_local() -> None:
     )
 
     assert line == "- ext — [other: not from a configuration file] From an extension."
+
+
+HANDLERS = """handlers:
+  - run-tests: >-
+      Run the whole suite and fix every failing test. Complete when no test
+      fails because of this change.
+  - review-security: >-
+      Review the change for injection, authentication and authorization flaws,
+      secrets in the code, unsafe deserialization and every other weakness a
+      reviewer would flag. Report each finding.
+  - create-pull-request: ~
+    argv: [gh, pr, create, --fill]
+  - lint: ~
+    shell: make lint
+  - lint-and-test: ~
+    handlers:
+      - lint: ~
+      - shell: make test
+  - fetch-requirements: ~
+"""
+
+
+def _handlers_project(tmp_path: Path) -> Path:
+    root = _project(tmp_path)
+    (root / "ww.yaml").write_text(HANDLERS + WORKFLOWS, encoding="utf-8")
+    return root
+
+
+def test_discover_handlers_lists_each_handler_in_one_short_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _handlers_project(tmp_path)
+
+    page = _discover(root, capsys, "--handlers")
+
+    assert page.startswith("# ww discover --handlers\n")
+    assert "carried out as direct work on the same task" in page
+    assert "`./ww discover --handlers <name>`" in page
+    assert (
+        "- `run-tests` (agent) — Run the whole suite and fix every failing test.\n"
+    ) in page
+    assert "Complete when no test" not in page
+    review = next(line for line in page.splitlines() if "`review-security`" in line)
+    assert review.endswith("…")
+    assert len(review.split(" — ", 1)[1]) <= 100
+    assert "- `create-pull-request` (command) — gh pr create --fill" in page
+    assert "- `lint-and-test` (group) — Runs lint, " in page
+    assert "fetch-requirements" not in page
+    report = json.loads(_discover(root, capsys, "--handlers", "--json"))
+    assert [entry["name"] for entry in report["handlers"]] == [
+        "run-tests",
+        "review-security",
+        "create-pull-request",
+        "lint",
+        "lint-and-test",
+    ]
+    assert report["show"] == "./ww discover --handlers <name>"
+
+
+def test_discover_handlers_shows_one_handler_in_full(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _handlers_project(tmp_path)
+
+    page = _discover(root, capsys, "--handlers", "run-tests")
+    assert page.startswith("# Handler `run-tests` (agent)\n")
+    assert "Complete when no test fails because of this change." in page
+    command = _discover(root, capsys, "--handlers", "create-pull-request")
+    assert "```console\ngh pr create --fill\n```" in command
+    report = json.loads(
+        _discover(root, capsys, "--handlers", "lint-and-test", "--json")
+    )
+    assert report["kind"] == "group"
+    assert len(report["members"]) == 2
+    assert main(["--root", str(root), "discover", "--handlers", "nope"]) == 1
+    assert "unknown handler 'nope'; known handlers: create-pull-request" in (
+        capsys.readouterr().err
+    )
+
+
+def test_discover_points_to_the_handler_list_once_per_session(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = _discover(_project(tmp_path), capsys)
+
+    direct_work = output.split("## Direct work", 1)[1]
+    assert "When direct work looks finished" in direct_work
+    assert "`./ww discover --handlers` lists" in direct_work
+    assert "Run that command at most once per session" in direct_work
+    assert "do not offer again until there is new direct work" in direct_work
+    assert "No handlers are configured." in _discover(
+        _project(tmp_path), capsys, "--handlers"
+    )

@@ -151,6 +151,15 @@ overriding an explicit request, and does not change configuration or execution
 order. `discover` Markdown omits the rules notice (`rules_notice` stays in
 JSON and in task instructions).
 
+`discover --handlers --json` reports `guidance`, `show` (the command that shows
+one handler) and `handlers`, one `{name, kind, summary}` per root handler in
+declaration order. `kind` is `agent`, `command`, `extension` or `group`;
+`summary` is the description's first sentence, or the handler's commands, or
+its members, cut at 100 characters. Handoffs, child runs and handlers with
+none of these are left out. `discover --handlers <name> --json` reports one
+handler as `{name, kind, description, commands, members}`; an unknown name is
+an error that lists the known ones.
+
 ```yaml
 # ~/.config/ww/ww.yaml
 handlers:

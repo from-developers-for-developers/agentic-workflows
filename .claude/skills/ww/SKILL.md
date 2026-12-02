@@ -45,6 +45,13 @@ change, start from step 1 then.
    add up. Ask only when the request is genuinely ambiguous between these
    rules. If `record` fails or is forgotten, ww records the commits it had
    not seen on the next run; say so, and do not retry it endlessly.
+   When direct work looks finished (the operator says so, moves on to
+   commit or push, or changes topic), offer what could usefully follow it:
+   a workflow `discover` lists, or a handler `./ww discover --handlers`
+   lists. Run that command at most once per session. Offer in one question,
+   checks before publishing, nothing when nothing fits, and not again until
+   there is new direct work. Carry a chosen handler out as direct work on
+   the same task: `./ww discover --handlers <name>` shows it in full.
    When the first page of `start` says rules have no check
    yet, tell the user once and carry on: it never blocks the task, and the
    `ww-scriptize` skill builds those checks when they want it.

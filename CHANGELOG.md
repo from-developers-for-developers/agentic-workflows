@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-02
 
+- Added: when direct work looks finished, the agent offers the workflows or handlers that could usefully follow it, in one question; `ww discover --handlers` lists the handlers one short line each, and `ww discover --handlers <name>` shows one in full.
 - Changed: `discover` and the `ww` skill give the agent an ordered list of rules for choosing between a workflow and direct work, and it no longer offers "run `<workflow>`" or "just do it, register afterwards" as a choice. A follow-up on a task whose workflow run has finished, any small change, and every change after a session's first direct work is direct work; a new request that names a ticket or clearly matches a workflow starts that workflow; the agent asks only when the request is genuinely ambiguous. Existing projects keep their installed skills; `init --force` or copying the bundled one picks up the new wording. `1805f68`
 
 ## 2026-11-28
