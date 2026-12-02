@@ -48,7 +48,10 @@ it. The scriptizing workflow declares its own Git lifecycle hooks to isolate
 tool installs and configuration changes from the operator's current branch.
 `ww/git` always branches it from the required default base and follows its
 worktree settings; built-in composition needs no project lane setting.
-`lookup` (`../src/ww/cli/lookup.py`) is the entry point of direct work:
+`lookup` (`../src/ww/cli/lookup.py`) is the entry point of direct work, and
+says where it happens (`direct_work.task_workspace`, from the ww/git records;
+ww/git's `open-task-workspace` command opens a branch and worktree with its
+own workflow handlers):
 `../src/ww/task_references.py` maps what the operator called a task onto the
 task format and the IDs the storage port lists, and the command answers with
 one next step, continuing an open run or naming the `record` command, and

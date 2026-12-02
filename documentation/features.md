@@ -1453,7 +1453,11 @@ git checkout, without a git `user.email`, where task IDs are explicit, and
 where ww is disabled or used only on request. Uncommitted work is not
 registered. Two sessions working in the same checkout cannot be told apart
 by git and may register each other's commits; give each its own worktree.
-Session records nothing has touched for a month are removed.
+Session records nothing has touched for a month are removed. Commits made
+in a task's worktree are registered on that task too: `stop` notices every
+task branch that moved since the last check and registers its new commits,
+those made since the session began, by the same branch-range search
+`record` uses.
 
 **Reconciliation.** When the manager of a task asks for its page
 (`instruction --role manager`), ww first looks for commits it had not seen,
@@ -1485,6 +1489,32 @@ step:
 | Several tasks | Ask the operator which one, through the agent's own choice menu, the same mechanism as an interactive step's [choices](#interactive-steps). |
 | No task | The reference names a new task, `FOOBAR-99` for `99`: work directly, then record on it. `record` creates it; nothing is asked. |
 | No reference | ww assigns an ID from `task_format` and prints the `record` command; under `"task_format": "explicit"` the agent uses the ticket key in place of `<task-id>`. |
+
+**Where to work.** Where ww/git keeps task branches (`separate_branch` or
+`worktrees`), direct work respects them as workflows do, and `lookup` says
+where the task's work happens:
+
+- the checkout is already on the task's recorded branch: work here;
+- the task has a worktree (a workflow's, or one opened before): work there;
+- neither: the agent asks you, in one short question, whether to open a
+  branch and worktree for it. On yes it runs the command `lookup` prints,
+  which runs ww/git's `start-task-branch` and `create-worktree` exactly as a
+  workflow's first steps do (the same branch format, base branch, worktree
+  directory and name), and works where it says; on no, it works in the
+  current checkout.
+
+```console
+$ ./ww extension ww/git open-task-workspace TASK-62
+created feature/task-62 from dev
+worktree for feature/task-62 at …/ww-worktrees/TASK-62 — do this task's work there
+Work on TASK-62 in …/ww-worktrees/TASK-62, on branch feature/task-62.
+```
+
+An optional second argument names the workflow whose branch format and base
+branch apply, such as `hotfix`. `lookup` also shows the commit format ww/git
+uses, `TASK-62: <message>`. The rest of the task's work stays there, and with
+ww's hooks installed its commits are registered from the task's branch
+wherever the worktree is.
 
 A project that still lists `catchall` under `workflows` in `ww.json`, from
 before it was replaced by direct work, is not broken: the entry is ignored and

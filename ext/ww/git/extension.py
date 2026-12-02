@@ -1741,6 +1741,39 @@ def _branches(context: ExtensionContext) -> str:
     )
 
 
+def _open_task_workspace(context: ExtensionContext) -> str:
+    """Open a task's branch and worktree for direct work, as a workflow would.
+
+    ``open-task-workspace TASK [LANE]`` runs ``start-task-branch`` and then
+    ``create-worktree`` for TASK outside any run, with LANE's (else the
+    ``default``) branch format and base branch, and says where to work.
+    """
+    if not context.arguments:
+        raise ValueError("usage: open-task-workspace TASK-ID [LANE]")
+    task_id = context.arguments[0]
+    lane = context.arguments[1] if len(context.arguments) > 1 else None
+    task = replace(context, task_id=task_id, lane=lane, arguments=())
+    settings = _task_settings(task)
+    if not settings.separate_branch and not settings.worktrees:
+        return f"ww/git works on the current branch here: work on {task_id} there."
+    lines = []
+    for step in (_start_branch, _create_worktree):
+        result = step(task)
+        if not result.ok:
+            raise RuntimeError(result.error or f"{step.__name__} failed")
+        if result.output:
+            lines.append(result.output)
+    record = _recorded_branch(task, task_id) or {}
+    worktree = record.get("worktree")
+    where = (
+        worktree if isinstance(worktree, str) and worktree else str(_repository(task))
+    )
+    lines.append(
+        f"Work on {task_id} in {where}, on branch {record.get('branch', '?')}."
+    )
+    return "\n".join(lines)
+
+
 def _branch_strategies(config: Mapping[str, object]) -> tuple[str, ...]:
     """Every branch format key: ``default`` and workflow-specific names."""
     return tuple(settings_from(dict(config)).branch_name_formats)
@@ -1855,6 +1888,12 @@ EXTENSION = Extension(
             _branches,
             "List the branches and worktrees ww opened.",
             usage="branches [TASK-ID]",
+        ),
+        ExtensionCommand(
+            "open-task-workspace",
+            _open_task_workspace,
+            "Open a task's branch and worktree for direct work, as a workflow would.",
+            usage="open-task-workspace TASK-ID [LANE]",
         ),
         ExtensionCommand(
             "settings",

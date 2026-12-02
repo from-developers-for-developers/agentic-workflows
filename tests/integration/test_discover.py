@@ -1076,6 +1076,9 @@ def test_discover_points_to_the_handler_list_once_per_session(
     assert "When direct work looks finished" in direct_work
     assert "`./ww discover --handlers` lists" in direct_work
     assert "Run that command at most once per session" in direct_work
+    assert "in the task's worktree when it has one, and otherwise ask the" in (
+        direct_work
+    )
     assert "one of your own skills that fits; check your skills too" in direct_work
     assert "a commit whose message names a task's ID goes to that task" in (direct_work)
     assert "do not offer again until there is new direct work" in direct_work

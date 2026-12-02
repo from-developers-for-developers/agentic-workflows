@@ -45,6 +45,7 @@ def _commit(root: Path, name: str, message: str, email: str | None = None) -> st
 
 
 def _project(root: Path, settings: dict[str, object] | None = None) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
     _git(root, "init", "-q", "-b", "main", ".")
     _git(root, "config", "user.email", "me@e.st")
     _git(root, "config", "user.name", "Me")
@@ -307,3 +308,98 @@ def test_without_a_git_user_nothing_is_claimed_or_registered(
     assert "registers this session's commits" not in context
     assert _decisions(project)[-1] == "context; not registering: git has no user.email"
     assert not (project / ".ww/sessions").exists()
+
+
+WORKTREES = {
+    "extensions": {
+        "ww/git": {
+            "base_branches": {"default": "main"},
+            "branch_name_formats": {"default": "feature/{{ww.task.id}}"},
+            "worktrees": True,
+            "worktree_dir": "./wt",
+        }
+    }
+}
+
+
+def _lookup(root: Path, capsys: pytest.CaptureFixture[str], task: str) -> dict:
+    capsys.readouterr()
+    command = ["--root", str(root), "lookup", task, "--agent", "claudecode", "--json"]
+    assert main(command) == 0
+    return json.loads(capsys.readouterr().out)
+
+
+def _open(root: Path, capsys: pytest.CaptureFixture[str], task: str) -> str:
+    capsys.readouterr()
+    command = ["--root", str(root), "extension", "ww/git"]
+    assert main([*command, "open-task-workspace", task]) == 0
+    return capsys.readouterr().out
+
+
+def test_lookup_asks_before_a_worktree_and_then_points_to_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, WORKTREES)
+    (root / ".gitignore").write_text(".ww/\n.claude/\nwt/\n", encoding="utf-8")
+
+    workspace = _lookup(root, capsys, "TASK-5")["workspace"]
+    assert workspace["state"] == "ask"
+    assert workspace["open"] == "./ww extension ww/git open-task-workspace TASK-5"
+    assert workspace["commit_format"] == "TASK-5: <message>"
+
+    opened = _open(root, capsys, "TASK-5")
+    path = (root / "wt/TASK-5").resolve()
+    assert f"Work on TASK-5 in {path}, on branch feature/task-5." in opened
+    assert _git(path, "branch", "--show-current") == "feature/task-5"
+    assert _git(root, "merge-base", "main", "feature/task-5") == _git(
+        root, "rev-parse", "main"
+    )
+    workspace = _lookup(root, capsys, "TASK-5")["workspace"]
+    assert workspace["state"] == "worktree"
+    assert Path(workspace["path"]).resolve() == path
+
+
+def test_lookup_works_where_the_checkout_is_on_the_tasks_branch(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git = {
+        "base_branches": {"default": "main"},
+        "branch_name_formats": {"default": "feature/{{ww.task.id}}"},
+        "separate_branch": True,
+    }
+    root = _project(tmp_path, {"extensions": {"ww/git": git}})
+    opened = _open(root, capsys, "TASK-6")
+
+    assert "created feature/task-6 from main" in opened
+    assert _git(root, "branch", "--show-current") == "feature/task-6"
+    workspace = _lookup(root, capsys, "TASK-6")["workspace"]
+    assert workspace["state"] == "current"
+    assert workspace["branch"] == "feature/task-6"
+
+
+def test_lookup_says_nothing_of_a_workspace_without_task_branches(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # Without ww/git, and with ww/git working on the current branch.
+    assert _lookup(_project(tmp_path / "a"), capsys, "TASK-7")["workspace"] is None
+    plain = _project(tmp_path / "b", {"extensions": {"ww/git": {}}})
+    assert _lookup(plain, capsys, "TASK-7")["workspace"] is None
+
+
+def test_a_commit_in_a_tasks_worktree_is_registered_on_that_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, WORKTREES)
+    (root / ".gitignore").write_text(".ww/\n.claude/\nwt/\n", encoding="utf-8")
+    _hook(root, monkeypatch, capsys, "session-start")
+    _open(root, capsys, "TASK-5")
+    worktree = root / "wt/TASK-5"
+    committed = _commit(worktree, "a.txt", "TASK-5: A change in the worktree")
+    _hook(root, monkeypatch, capsys, "stop")
+    _hook(root, monkeypatch, capsys, "stop")
+
+    assert _sha_lists(root, "TASK-5") == [[committed]]
+    assert _decisions(root)[-2:] == [
+        "registered 1 commit(s) on TASK-5",
+        "no new commits",
+    ]

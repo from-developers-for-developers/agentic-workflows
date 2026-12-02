@@ -595,6 +595,19 @@ the session's commits. `commits` may be empty. The storage adapter reads and app
 entries (`read_direct_work`, `append_direct_work`); removing the task removes
 the file.
 
+**`lookup --json`** carries `workspace` for a direct change: `null` unless
+ww/git is configured with `separate_branch` or `worktrees`, else `{state,
+branch, path, open, commit_format}`. `state` is `current` when the root
+checkout is on the branch `branches.jsonl` last recorded for the task,
+`worktree` when that record's `worktree` directory exists, and `ask`
+otherwise, with `open` the command
+`ww extension ww/git open-task-workspace <task> [<lane>]`, which runs
+`start-task-branch` and then `create-worktree` for the task outside any run
+(the lane's, else the `default`, branch format and base branch) and records
+the branch with no `workflow`. `commit_format` is ww/git's `commit_format`
+with the task ID and `<message>` filled in, or `null` when it holds other
+placeholders.
+
 **`record <task> --summary "<text>"`** appends one `agent` entry and prints it
 with `--json`. The task ID is checked like any other and need not have a run.
 ww finds the commits itself; the agent never lists them:
@@ -635,8 +648,14 @@ commit goes to the task whose ID its message names, when ww holds that task,
 which then becomes the session's; the others go to the session's task: the
 one an `agent` entry holding a session commit belongs to, else `task_id`,
 else a new ID from `task_format`, checked and appended under that ID's lock.
-Consecutive commits for one task form one `session` entry. `stop` then
-stores `head`, `checked_at`, `task_id` and the last 200 `authored` keys. A
+Consecutive commits for one task form one `session` entry; a checkout on a
+task branch recorded in `branches.jsonl` uses that task in place of
+`task_id`. Then, for every local branch whose tip differs from `tips` and that
+`branches.jsonl` records for a task, other than the checkout's own, `stop`
+appends the commits `record`'s branch search finds for that task, committed
+since `started_at`, as one `session` entry on it. `stop` then stores `head`,
+`checked_at`, `task_id`, the last 200 `authored` keys and `tips`, every local
+branch's tip. A
 `stop` for a session without a record writes one and registers from there.
 The hooks do nothing of this where ww is disabled or `on_request`; each call's
 decision is in the audit log.

@@ -52,6 +52,7 @@ from ww.direct_work import (
     DirectCommit,
     DirectWork,
     reconciled_summary,
+    unseen_commits,
 )
 from ww.errors import StateError
 from ww.extensions.store import ExtensionStore
@@ -94,6 +95,9 @@ class SessionRecord:
     # The author date and subject of each commit it registered, newest last:
     # a rewritten commit keeps both, so it is not registered again.
     authored: tuple[str, ...] = ()
+    # The tip of every local branch when last checked, so a task branch that
+    # moved (in its worktree, say) is found without reading every task.
+    tips: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -105,6 +109,7 @@ class SessionRecord:
             "checked_at": self.checked_at,
             "task_id": self.task_id,
             "authored": list(self.authored),
+            "tips": dict(self.tips),
         }
 
     @classmethod
@@ -117,6 +122,7 @@ class SessionRecord:
         checked_at = data.get("checked_at")
         task_id = data.get("task_id")
         authored = data.get("authored")
+        tips = data.get("tips")
         return cls(
             agent=data["agent"],
             session=data["session"],
@@ -131,6 +137,11 @@ class SessionRecord:
                 value
                 for value in (authored if isinstance(authored, list) else ())
                 if isinstance(value, str)
+            ),
+            tips=tuple(
+                (branch, sha)
+                for branch, sha in (tips.items() if isinstance(tips, dict) else ())
+                if isinstance(branch, str) and isinstance(sha, str)
             ),
         )
 
@@ -164,7 +175,13 @@ def begin_session(
         return "not registering: git has no user.email"
     _prune(path.parent.parent)
     record = SessionRecord(
-        agent, str(session), str(Path(top).resolve()), now, head, now
+        agent,
+        str(session),
+        str(Path(top).resolve()),
+        now,
+        head,
+        now,
+        tips=_tips(Path(top)),
     )
     _write(storage, path, record)
     return "session noted"
@@ -192,12 +209,63 @@ def register_session_commits(
     # Read before HEAD, so a commit made in between is written after it.
     checked_at = _now()
     head = (_git(where, "rev-parse", "HEAD") or "").strip()
-    if not head or head == record.head:
+    tips = _tips(where)
+    if (not head or head == record.head) and tips == record.tips:
         return "no new commits"
+    branches = _task_branches(storage)
+    current = (_git(where, "branch", "--show-current") or "").strip()
+    task_id = branches.get(current) or record.task_id
+    counts: list[str] = []
+    authored = list(record.authored)
+    if head and head != record.head:
+        task_id = _register_checkout(
+            storage, extensions, record, where, task_id, authored, counts
+        )
+    # Task branches that moved elsewhere, in a task's worktree say.
+    previous = dict(record.tips)
+    for branch, sha in tips:
+        owner = branches.get(branch)
+        if owner is None or branch == current or previous.get(branch) == sha:
+            continue
+        commits = _branch_commits(storage, extensions, owner, record.started_at)
+        if commits:
+            _append(storage, extensions, owner, commits)
+            counts.append(f"{len(commits)} commit(s) on {owner}")
+    _write(
+        storage,
+        path,
+        SessionRecord(
+            record.agent,
+            record.session,
+            record.directory,
+            record.started_at,
+            head or record.head,
+            checked_at,
+            task_id,
+            tuple(authored[-AUTHORED_KEPT:]),
+            tips,
+        ),
+    )
+    return (
+        "registered " + ", ".join(counts)
+        if counts
+        else "no new commits of the session's"
+    )
+
+
+def _register_checkout(
+    storage: Storage,
+    extensions: ExtensionRegistry,
+    record: SessionRecord,
+    where: Path,
+    task_id: str | None,
+    authored: list[str],
+    counts: list[str],
+) -> str | None:
+    """Register the session checkout's new commits; the session's task after."""
     candidates = _session_commits(where, record)
     registered = _registered_commits(storage)
     task_ids = set(_every_task(storage))
-    task_id = record.task_id
     for commit, _, _ in candidates:
         owner = registered.get(commit.sha)
         if owner is not None and owner[1] == "agent":
@@ -205,7 +273,6 @@ def register_session_commits(
             task_id = owner[0]
     windows = _run_windows(storage, where)
     batches: list[tuple[str | None, list[DirectCommit]]] = []
-    authored = list(record.authored)
     for commit, authored_at, message in candidates:
         key = f"{authored_at} {commit.subject}"
         if (
@@ -223,31 +290,76 @@ def register_session_commits(
             batches[-1][1].append(commit)
         else:
             batches.append((target, [commit]))
-    counts: list[str] = []
     for target, commits in batches:
         placed = _append(storage, extensions, target, tuple(commits))
         if target is None:
             task_id = placed
         counts.append(f"{len(commits)} commit(s) on {placed}")
-    _write(
-        storage,
-        path,
-        SessionRecord(
-            record.agent,
-            record.session,
-            record.directory,
-            record.started_at,
-            head,
-            checked_at,
-            task_id,
-            tuple(authored[-AUTHORED_KEPT:]),
-        ),
+    return task_id
+
+
+def _branch_commits(
+    storage: Storage, extensions: ExtensionRegistry, task_id: str, since: str
+) -> tuple[DirectCommit, ...]:
+    """The commits on ``task_id``'s branch ww has not seen, made since ``since``.
+
+    The same search ``record`` makes: the branch since its base, less what ww
+    knows and what a run of the task made.
+    """
+    tasks = storage.task_persistence
+    try:
+        runs, _, _ = tasks.read_task_record(task_id)
+        registered = tasks.read_direct_work(task_id)
+    except (StateError, ValueError, OSError):
+        return ()
+    windows = []
+    for run in runs:
+        start = _moment(run.state.created_at)
+        end = _moment(run.state.updated_at)
+        if start is not None:
+            closed = run.state.status in CLOSED_RUN_STATUSES
+            windows.append((start, end if closed else None))
+    started = _moment(since)
+    return tuple(
+        commit
+        for commit in unseen_commits(
+            storage.root, extensions.config, task_id, registered, windows
+        )
+        if started is not None
+        and (moment := _moment(commit.committed_at)) is not None
+        and moment >= started
     )
-    return (
-        "registered " + ", ".join(counts)
-        if counts
-        else "no new commits of the session's"
+
+
+def _task_branches(storage: Storage) -> dict[str, str]:
+    """Each branch ww/git recorded for a task, with the task, latest record last."""
+    owners: dict[str, str] = {}
+    store = ExtensionStore(storage.root, GIT_EXTENSION)
+    for line in store.read_lines("branches.jsonl"):
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if (
+            isinstance(entry, dict)
+            and isinstance(entry.get("branch"), str)
+            and isinstance(entry.get("task_id"), str)
+        ):
+            owners[entry["branch"]] = entry["task_id"]
+    return owners
+
+
+def _tips(where: Path) -> tuple[tuple[str, str], ...]:
+    """Every local branch with the commit it points at, sorted by name."""
+    output = _git(
+        where, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads"
     )
+    pairs = []
+    for line in (output or "").splitlines():
+        branch, _, sha = line.partition(" ")
+        if branch and sha:
+            pairs.append((branch, sha))
+    return tuple(sorted(pairs))
 
 
 def _append(

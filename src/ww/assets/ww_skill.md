@@ -51,15 +51,20 @@ failure as a finding; ww repairs nothing there.
       external ticket, such as a Jira key, use that key as the task ID; omit
       the ID only when there is none or the workflow obtains its own.
    g. Anything else: direct work.
-   Direct work: do it as you would in a plain conversation and commit as
-   usual. When the session began with ww saying it registers the session's
+   Direct work: before the first change, run `./ww lookup [<task>] --agent
+   <agent>`. Where ww/git keeps task branches it says where to work: here
+   when the checkout is already on the task's branch, in the task's
+   worktree when it has one, and otherwise ask the operator, in one short
+   question, whether to open a branch and worktree as a workflow would; on
+   yes, run the command it shows and work where that says. Stay there for
+   the rest of the task. Do the work as you would in a plain conversation
+   and commit as usual, in the commit format `lookup` shows. When the session began with ww saying it registers the session's
    commits, ww does: a commit whose message names a task's ID goes to that
    task, and the rest to the session's task, so
    `./ww record <task> --summary "..."` is only for a better summary;
    otherwise run it when done.
-   `./ww lookup [<task>] --agent <agent>` names the task and the command;
-   pass the task the conversation works on or the request names, as
-   written. Read-only work needs no task.
+   `lookup` also names the task and the `record` command; pass it the task
+   the conversation works on or the request names, as written. Read-only work needs no task.
    Never turn direct work into a workflow because small requests add up.
    Ask only when the request is genuinely ambiguous between these
    rules. If `record` fails or is forgotten, ww records the commits it had
