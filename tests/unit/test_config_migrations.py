@@ -120,6 +120,20 @@ def test_a_key_path_does_not_follow_a_recursive_document_forever() -> None:
     assert KeyPath.parse("**.assess.question").find(loop) == (("assess", "question"),)
 
 
+def test_a_key_path_walks_a_subtree_aliases_share_only_once() -> None:
+    # Ten aliases of the level below, twelve levels deep: walked once per
+    # path, that is 10**12 visits; once per subtree, a few hundred.
+    lines = ["l0: &l0 {assess: {question: Q}}"]
+    for level in range(1, 12):
+        refs = ", ".join(f"*l{level - 1}" for _ in range(10))
+        lines.append(f"l{level}: &l{level} [{refs}]")
+    document = yaml.safe_load("\n".join(lines))
+
+    assert KeyPath.parse("**.assess.question").find(document) == (
+        ("l0", "assess", "question"),
+    )
+
+
 # ----- changes in memory -----------------------------------------------------
 
 

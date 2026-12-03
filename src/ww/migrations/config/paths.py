@@ -108,7 +108,7 @@ class KeyPath:
     def find(self, document: Any) -> tuple[Location, ...]:
         """Every location of the path's key in ``document``, in document order."""
         found: dict[Location, None] = {}
-        for location in _match(document, self.segments, (), set()):
+        for location in _match(document, self.segments, (), set(), set()):
             found.setdefault(location, None)
         return tuple(found)
 
@@ -130,15 +130,28 @@ class KeyPath:
 
 
 def _match(
-    value: Any, segments: tuple[Segment, ...], at: Location, active: set[int]
+    value: Any,
+    segments: tuple[Segment, ...],
+    at: Location,
+    active: set[int],
+    seen: set[tuple[int, int]],
 ) -> Iterator[Location]:
     """The locations below ``value``, reached at ``at``, that ``segments`` match.
 
     ``active`` holds the containers being walked, so a recursive document an
-    anchor builds is not followed forever.
+    anchor builds is not followed forever. ``seen`` holds each container and
+    the segments left when it was walked: a subtree an alias shares is walked
+    once, not once per path to it, which would grow exponentially with the
+    nesting of aliases. Its matches are reported at the first path; a
+    migration changes the shared value once, and text edits refuse aliases.
     """
     if id(value) in active:
         return
+    if isinstance(value, (dict, list)):
+        key = (id(value), len(segments))
+        if key in seen:
+            return
+        seen.add(key)
     segment, rest = segments[0], segments[1:]
     match segment:
         case Key(name):
@@ -146,23 +159,27 @@ def _match(
                 if not rest:
                     yield (*at, name)
                 else:
-                    yield from _descend(value[name], rest, (*at, name), value, active)
+                    yield from _descend(
+                        value[name], rest, (*at, name), value, active, seen
+                    )
         case AnyKey():
             if isinstance(value, dict):
                 for key, nested in value.items():
                     if not rest:
                         yield (*at, key)
                     else:
-                        yield from _descend(nested, rest, (*at, key), value, active)
+                        yield from _descend(
+                            nested, rest, (*at, key), value, active, seen
+                        )
         case AnyItem():
             if isinstance(value, list):
                 for index, nested in enumerate(value):
-                    yield from _descend(nested, rest, (*at, index), value, active)
+                    yield from _descend(nested, rest, (*at, index), value, active, seen)
         case Where(field, expected):
             if isinstance(value, dict) and value.get(field) == expected:
-                yield from _match(value, rest, at, active)
+                yield from _match(value, rest, at, active, seen)
         case AnyDepth():
-            yield from _match(value, rest, at, active)
+            yield from _match(value, rest, at, active, seen)
             children: list[tuple[str | int, Any]] = (
                 list(value.items())
                 if isinstance(value, dict)
@@ -171,7 +188,7 @@ def _match(
                 else []
             )
             for step, nested in children:
-                yield from _descend(nested, segments, (*at, step), value, active)
+                yield from _descend(nested, segments, (*at, step), value, active, seen)
 
 
 def _descend(
@@ -180,10 +197,11 @@ def _descend(
     at: Location,
     container: Any,
     active: set[int],
+    seen: set[tuple[int, int]],
 ) -> Iterator[Location]:
     active.add(id(container))
     try:
-        yield from _match(value, segments, at, active)
+        yield from _match(value, segments, at, active, seen)
     finally:
         active.discard(id(container))
 
