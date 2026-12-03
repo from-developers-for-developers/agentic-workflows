@@ -1772,11 +1772,30 @@ class WorkflowService:
                 reasoning=reasoning,
                 selected_agent=selected_agent,
             )
+        gotos_taken = len(state.gotos)
         state, snapshot = self.drain(
             state,
             snapshot,
             state.assignment_item_id if caller_role == "manager" else None,
         )
+        if (
+            caller_role == "manager"
+            and len(state.gotos) > gotos_taken
+            and state.assignment_item_id is None
+            and state.status == "pending"
+            and state.cursor < len(snapshot.plan.items)
+            and snapshot.plan.items[state.cursor].owner == "agent"
+        ):
+            # A goto ended the assignment this ``next`` opened; the agent
+            # step it reached is dispatched with one of its own, as on the
+            # first round, never as a worker's step without a token.
+            state = self._begin_assignment(
+                state,
+                snapshot,
+                model=model,
+                reasoning=reasoning,
+                selected_agent=selected_agent,
+            )
         if (
             caller_role == "manager"
             and state.assignment_item_id is None
@@ -4276,6 +4295,19 @@ class WorkflowService:
             ),
         )
 
+    def _take_due_goto(
+        self, state: ExecutionState, snapshot: PlanSnapshot
+    ) -> ExecutionState:
+        """Take the run's due goto, or stop for the operator at its limit."""
+        plan = snapshot.plan
+        limit = self.extensions.config.limits.gotos
+        if limit_reached(state, limit):
+            state = project_steps(stop_at_limit(state, limit, _now), plan, _now)
+        else:
+            state = project_steps(take_goto(state, plan, _now), plan, _now)
+        self.commit(state, snapshot)
+        return state
+
     def drain(
         self,
         state: ExecutionState,
@@ -4299,13 +4331,9 @@ class WorkflowService:
                 # session through the manager; never run it in the branch worker.
                 return state, snapshot
             if goto_due(state, plan):
-                limit = self.extensions.config.limits.gotos
-                if limit_reached(state, limit):
-                    state = project_steps(stop_at_limit(state, limit, _now), plan, _now)
-                    self.commit(state, snapshot)
+                state = self._take_due_goto(state, snapshot)
+                if state.status == "failed":
                     return state, snapshot
-                state = project_steps(take_goto(state, plan, _now), plan, _now)
-                self.commit(state, snapshot)
                 # The goto ends the assignment: the manager dispatches the
                 # step it reached as a new one.
                 assignment_item_id = None

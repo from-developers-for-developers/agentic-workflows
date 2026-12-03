@@ -594,3 +594,62 @@ def test_only_a_goto_detail_reads_the_goto_values(tmp_path: Path) -> None:
         WorkflowService(Storage(tmp_path)).start(
             "task", TASK, agent="codex", init_artifact="Do it."
         )
+
+
+CHECKED = """handlers:
+  - lint: ~
+    shell: "true"
+  - commit: ~
+    shell: "true"
+workflows:
+  - name: task
+    steps:
+      - develop: Develop it.
+      - name: stabilize
+        steps:
+          - lint: ~
+          - self-review: Review it.
+            assess:
+              assess: Did the review change anything?
+              positive:
+                goto: stabilize/lint
+          - commit: ~
+      - publish: Publish it.
+"""
+
+
+def test_a_step_an_outcome_goto_reaches_again_gets_its_own_assignment(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "ww.yaml").write_text(CHECKED, encoding="utf-8")
+    service = WorkflowService(Storage(tmp_path))
+    service.start(
+        "task", TASK, agent="codex", workflow_runtime="auto", init_artifact="Do it."
+    )
+
+    def dispatch(**outcome: str) -> Instruction:
+        page = service.next(TASK, caller_role="manager", **outcome)
+        while service.load(TASK)[0].assignment_token is None:
+            assert page.next_role == "manager"
+            page = service.next(TASK, caller_role="manager")
+        return page
+
+    def work(text: str) -> Instruction:
+        return service.complete(
+            TASK,
+            artifact=text,
+            summary_for_next=text,
+            caller_role="worker",
+            assignment=assignment_token(service, TASK),
+        )
+
+    dispatch()
+    work("Developed.")
+    assert dispatch().item_name == "self-review"
+    work("Changed the code.")
+
+    # The outcome goes back through ``lint``; ``self-review`` is dispatched
+    # again with a token of its own, and its worker can complete it.
+    assert dispatch(outcome="positive").item_name == "self-review"
+    work("Nothing left.")
+    assert dispatch(outcome="negative").item_name == "publish"
