@@ -166,8 +166,14 @@ def _commit_directories(workspace: Path) -> tuple[Path, ...]:
     own = _rev_parse(workspace, "--git-dir")
     if common is None or own is None or common.is_relative_to(workspace):
         return ()
-    shared = tuple(common / name for name in ("objects", "refs", "logs"))
-    return (*shared, own) if own != common else shared
+    # Only folders that exist: reflogs may be off, and a sandbox may refuse
+    # to start with a writable root it cannot find.
+    shared = tuple(
+        path
+        for name in ("objects", "refs", "logs")
+        if (path := common / name).is_dir()
+    )
+    return (*shared, own) if own != common and own.is_dir() else shared
 
 
 def _rev_parse(workspace: Path, option: str) -> Path | None:

@@ -550,3 +550,14 @@ def test_a_worktree_worker_may_commit_but_not_touch_git_hooks_or_config(
         common / "worktrees/wt",
     )
     assert _commit_directories(tmp_path / "repo") == ()
+
+    # A folder Git has not made, such as ``logs`` with reflogs off, is left
+    # out rather than handed to the sandbox.
+    import shutil
+
+    shutil.rmtree(common / "logs")
+    assert _commit_directories(tmp_path / "wt") == (
+        common / "objects",
+        common / "refs",
+        common / "worktrees/wt",
+    )
