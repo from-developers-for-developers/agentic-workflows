@@ -8,14 +8,24 @@ Records live beside the run's other files, under
 ``.ww/tasks/<task>/runs/<run>/headless/``, with the agent's output and
 error streams next to each record.  The environment the agent ran with is
 never written down: it may hold secrets.
+
+A record says a run is going; only its locks say whether anything still runs.
+The supervisor holds ``<id>.supervisor.lock`` and the agent ``<id>.agent.lock``
+for as long as each lives, and the system frees them when it ends, however it
+ends: a crash, a kill or a restart of the machine.  A run whose locks are both
+free is ``lost``, and nothing is signalled that does not hold its lock, so a
+process ID the system gave to another program is never stopped.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import tempfile
+import time
 from dataclasses import asdict, dataclass, field, fields, replace
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -35,11 +45,20 @@ LaunchStatus = Literal[
     "could_not_start",
     # Someone stopped it, such as ``reset``.
     "stopped",
+    # Its supervisor ended without saying how the run ended: ww or the
+    # machine stopped under it.
+    "lost",
 ]
 FINISHED: frozenset[LaunchStatus] = frozenset(
-    {"exited", "timed_out", "idle", "could_not_start", "stopped"}
+    {"exited", "timed_out", "idle", "could_not_start", "stopped", "lost"}
 )
 DIRECTORY = "headless"
+# How long a just-written record may wait for its supervisor to take its lock.
+STARTUP_SECONDS = 60.0
+LOST = (
+    "its supervisor ended without recording how the run ended, as when ww is "
+    "stopped or the machine restarts"
+)
 
 
 @dataclass(frozen=True)
@@ -73,6 +92,8 @@ class LaunchRecord:
     usage: TokenCounts = field(default_factory=TokenCounts)
     # The manager gave the step back to a session: ww no longer waits on it.
     released: bool = False
+    # When it was recorded, in nanoseconds: orders launches of one second.
+    sequence: int = 0
 
     @property
     def finished(self) -> bool:
@@ -123,8 +144,10 @@ class LaunchStore:
         for path in sorted(directory.glob("*.json")):
             record = read_record(path)
             if record is not None:
-                records.append(record)
-        return tuple(sorted(records, key=lambda each: (each.started_at, each.id)))
+                records.append(self.reconcile(record))
+        return tuple(
+            sorted(records, key=lambda each: (each.sequence, each.started_at, each.id))
+        )
 
     def latest(
         self, task_id: str, run_id: str, item_id: str, branch: str | None = None
@@ -144,13 +167,99 @@ class LaunchStore:
             for path in self.tasks.glob(f"**/{DIRECTORY}/*.json")
             if (record := read_record(path)) is not None
             and record.agent == agent
-            and not record.finished
+            and not self.reconcile(record).finished
         )
+
+    def supervisor_lock(self, record: LaunchRecord) -> Path:
+        directory = self.directory(record.task_id, record.run_id)
+        return directory / f"{record.id}.supervisor.lock"
+
+    def agent_lock(self, record: LaunchRecord) -> Path:
+        return self.directory(record.task_id, record.run_id) / f"{record.id}.agent.lock"
+
+    def alive(self, record: LaunchRecord) -> tuple[bool | None, bool | None]:
+        """Whether the supervisor and the agent still run; ``None`` when unknown."""
+        return held(self.supervisor_lock(record)), held(self.agent_lock(record))
+
+    def reconcile(self, record: LaunchRecord) -> LaunchRecord:
+        """``record``, recorded ``lost`` when nothing of its run runs any more."""
+        if record.finished:
+            return record
+        supervisor, agent = self.alive(record)
+        if supervisor or agent:
+            return record
+        if supervisor is None and agent is None:
+            if not _older_than(record, STARTUP_SECONDS):
+                return record
+            if record.status == "running" and _pid_alive(record.supervisor_pid):
+                # Written by an earlier ww, without locks: trust a live pid.
+                return record
+        lost = replace(record, status="lost", error=LOST, ended_at=_now())
+        self.write(lost)
+        return lost
 
     def release(self, record: LaunchRecord) -> LaunchRecord:
         released = replace(record, released=True)
         self.write(released)
         return released
+
+
+def held(path: Path) -> bool | None:
+    """Whether a live process holds the lock file ``path``; ``None`` without one."""
+    try:
+        descriptor = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return None
+    finally:
+        os.close(descriptor)
+    return False
+
+
+def take(path: Path) -> int | None:
+    """Hold the lock file ``path`` for as long as the returned descriptor is open.
+
+    ``None`` when another process holds it already.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(descriptor)
+        return None
+    return descriptor
+
+
+def _older_than(record: LaunchRecord, seconds: float) -> bool:
+    if record.sequence:
+        return time.time_ns() - record.sequence > seconds * 1e9
+    try:
+        started = datetime.fromisoformat(record.started_at)
+    except ValueError:
+        return True
+    return (datetime.now(timezone.utc) - started).total_seconds() > seconds
+
+
+def _pid_alive(pid: int | None) -> bool:
+    if pid is None:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def read_record(path: Path) -> LaunchRecord | None:

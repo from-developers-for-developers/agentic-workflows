@@ -28,7 +28,7 @@ from ww.headless import (
     LaunchStore,
     worker_prompt,
 )
-from ww.headless.records import write_record
+from ww.headless.records import take, write_record
 from ww.instructions.models import Instruction
 from ww.project_config import ProjectConfig
 from ww.service import WorkflowService
@@ -503,11 +503,15 @@ def test_reset_waits_for_a_just_launched_supervisor_before_stopping_it(
         argv=("codex",),
         workspace=str(tmp_path),
         started_at="2026-11-09T00:00:00+00:00",
+        sequence=time.time_ns(),
     )
     runs.store.write(record)
+    locks: list[int | None] = []
 
     def supervisor_reports() -> None:
         time.sleep(0.5)
+        # A supervisor holds its lock while it lives; only then is it stopped.
+        locks.append(take(runs.store.supervisor_lock(record)))
         write_record(
             runs.store.path(record),
             LaunchRecord.from_dict(
@@ -519,6 +523,9 @@ def test_reset_waits_for_a_just_launched_supervisor_before_stopping_it(
     reporter.start()
     (stopped,) = runs.stop_all("TASK-1")
     reporter.join()
+    for lock in locks:
+        if lock is not None:
+            os.close(lock)
 
     assert stopped.status == "stopped"
     assert sleeper.wait(timeout=15) != 0
@@ -648,7 +655,112 @@ def test_a_relaunch_waits_for_room_under_max_parallel(
         status="running",
     )
     LaunchStore(project).write(other)
+    # Its supervisor lives: it holds its lock.
+    lock = take(LaunchStore(project).supervisor_lock(other))
 
     code, page = _ww(project, capsys, "launch", "TASK-1")
     assert code == 1
     assert "as many headless runs as its max_parallel allows" in page
+    assert lock is not None
+    os.close(lock)
+
+
+def _record(tmp_path: Path, **fields: object) -> LaunchRecord:
+    values: dict[str, object] = {
+        "id": "gone",
+        "task_id": "TASK-1",
+        "run_id": "01-task",
+        "item_id": "item",
+        "step": "review",
+        "agent": "codex",
+        "argv": ("codex",),
+        "workspace": str(tmp_path),
+        "started_at": "2026-11-09T00:00:00+00:00",
+        **fields,
+    }
+    return LaunchRecord(**values)  # type: ignore[arg-type]
+
+
+def test_a_run_whose_supervisor_died_is_lost_and_nothing_else_is_signalled(
+    tmp_path: Path,
+) -> None:
+    """After a restart the recorded pids may belong to other programs: the
+    run is recorded lost, and reset signals none of them."""
+    store = LaunchStore(tmp_path)
+    stranger = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    record = _record(
+        tmp_path,
+        status="running",
+        supervisor_pid=stranger.pid,
+        agent_pid=stranger.pid,
+        sequence=time.time_ns(),
+    )
+    store.write(record)
+    # Its locks exist, but nothing holds them any more.
+    for path in (store.supervisor_lock(record), store.agent_lock(record)):
+        os.close(take(path) or 0)
+
+    (found,) = store.runs("TASK-1", "01-task")
+    assert found.status == "lost" and found.finished
+    assert store.running("codex") == 0
+    assert (
+        HeadlessRuns(tmp_path, ProjectConfig(), AgentRegistry()).stop_all("TASK-1")
+        == ()
+    )
+    assert stranger.poll() is None
+    stranger.kill()
+    stranger.wait()
+
+
+def test_the_timeout_holds_after_the_agent_closes_its_output(tmp_path: Path) -> None:
+    from ww.headless.supervisor import Supervisor
+
+    store = LaunchStore(tmp_path)
+    record = _record(
+        tmp_path,
+        argv=("sh", "-c", "exec >&-; sleep 30"),
+        timeout_minutes=1 / 60,
+        sequence=time.time_ns(),
+    )
+    store.write(record)
+
+    started = time.monotonic()
+    Supervisor(
+        store.path(record), store.output_path(record), store.error_path(record)
+    ).run()
+
+    (ended,) = store.runs("TASK-1", "01-task")
+    assert ended.status == "timed_out"
+    assert time.monotonic() - started < 20
+    assert store.output_path(record).stat().st_mode & 0o077 == 0
+
+
+def test_launches_of_one_second_keep_the_order_they_were_made_in(
+    tmp_path: Path,
+) -> None:
+    store = LaunchStore(tmp_path)
+    for name, sequence in (("ffff", 1), ("0000", 2)):
+        store.write(_record(tmp_path, id=name, status="exited", sequence=sequence))
+
+    latest = store.latest("TASK-1", "01-task", "item")
+    assert latest is not None and latest.id == "0000"
+
+
+def test_a_reassigned_step_stops_its_old_headless_agent(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start(project, capsys)
+    monkeypatch.setenv("FAKE_SLEEP", "60")
+    _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+    (old,) = _launches(project)
+
+    code, page = _ww(
+        project, capsys, "next", "TASK-1", "--role", "manager", "--reassign"
+    )
+    assert code == 0, page
+
+    launches = _launches(project)
+    first = next(launch for launch in launches if launch["id"] == old["id"])
+    assert first["status"] == "stopped"
+    assert first["error"] == "the step was reassigned"
+    _ww(project, capsys, "reset", "TASK-1", "--yes")

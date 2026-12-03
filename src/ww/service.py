@@ -973,8 +973,12 @@ class WorkflowService:
         if state.abandoned_by is None:
             if not keep_uncommitted:
                 self._refuse_uncommitted(state, workflow_name)
+            run_id = state.run_id
             state, snapshot = begin_abandonment(state, snapshot, workflow_name, _now)
             self.commit(state, snapshot)
+            self.headless.stop(
+                task_id, run_id, reason=f"the run was abandoned for {workflow_name!r}"
+            )
             state, snapshot = self.drain(state, snapshot)
         if state.status == "abandoned":
             return
@@ -1648,6 +1652,7 @@ class WorkflowService:
                     raise StateError(
                         "interrupted task has no current item to force past"
                     )
+                self._stop_skipped(state, snapshot)
                 state = skip_failed_item(state, snapshot.plan, _now, force_reason)
                 self.commit(state, snapshot)
             else:
@@ -1711,6 +1716,7 @@ class WorkflowService:
             elif force:
                 if state.cursor >= len(snapshot.plan.items):
                     raise StateError("failed task has no current item to force past")
+                self._stop_skipped(state, snapshot)
                 state = skip_failed_item(state, snapshot.plan, _now, force_reason)
                 self.commit(state, snapshot)
             else:
@@ -5485,6 +5491,16 @@ class WorkflowService:
         if caller_role is not None and caller_role not in CALLER_ROLES:
             raise StateError("caller role must be 'manager' or 'worker'")
 
+    def _stop_skipped(self, state: ExecutionState, snapshot: PlanSnapshot) -> None:
+        """Stop the headless runs of the item ``--force`` skips."""
+        if state.cursor < len(snapshot.plan.items):
+            self.headless.stop(
+                state.task_id,
+                state.run_id,
+                item_id=snapshot.plan.items[state.cursor].id,
+                reason="the operator forced the step past",
+            )
+
     def _reassign(self, task_id: str) -> Instruction:
         """Close the open assignment's token and issue a new one."""
         validate_task_id(task_id)
@@ -5513,6 +5529,7 @@ class WorkflowService:
                     for record in records
                 )
 
+            item_id = state.assignment_item_id
             state = replace(
                 state,
                 item_executions=retagged(state.item_executions),
@@ -5521,6 +5538,11 @@ class WorkflowService:
                 assignment_log=log,
             )
             self.commit(state, snapshot)
+            # A headless agent on the old token would keep editing the
+            # workspace beside the one the new token launches.
+            self.headless.stop(
+                task_id, state.run_id, item_id=item_id, reason="the step was reassigned"
+            )
             return self.render(state, snapshot)
 
     def _authorize_worker(
