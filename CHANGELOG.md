@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: a Codex worker with `edit` permissions in a worktree may write only what a commit needs in the repository's Git directory, no longer its `hooks/` or `config`, which Git runs or reads outside the sandbox.
 - Fixed: a transcript line with an unreadable time is skipped, rather than stopping usage collection for good.
 - Fixed: a feature-map pointer such as `src/**.py`, an unbalanced `{` group or one expanding past 64 patterns is reported as malformed instead of crashing `ww features` and map-writing steps; a `{..,x}` alternative or a symbolic link can no longer point outside the project; and a map's staleness is reported as unknown when git fails, not as up to date.
 - Fixed: a configuration that nests YAML aliases no longer makes every ww command hang: the deprecation check and the reached-files scan walk a shared subtree once. The reached-files scan also skips values too long to be file names, so long prose no longer stops it from warning or keeping its record.

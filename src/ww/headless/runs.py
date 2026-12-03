@@ -153,11 +153,25 @@ def _clean_environment(
     return {key: value for key, value in environ.items() if key not in dropped}
 
 
-def _git_directory(workspace: Path) -> Path | None:
-    """The repository's shared Git directory, which commits write to."""
+def _commit_directories(workspace: Path) -> tuple[Path, ...]:
+    """The Git directories outside ``workspace`` a commit in it writes to.
+
+    In a worktree, the shared object store, refs and reflogs, and the
+    worktree's own Git directory; never the repository's ``hooks`` or
+    ``config``, which Git runs or reads outside any sandbox.
+    """
+    common = _rev_parse(workspace, "--git-common-dir")
+    own = _rev_parse(workspace, "--git-dir")
+    if common is None or own is None or common.is_relative_to(workspace):
+        return ()
+    shared = tuple(common / name for name in ("objects", "refs", "logs"))
+    return (*shared, own) if own != common else shared
+
+
+def _rev_parse(workspace: Path, option: str) -> Path | None:
     try:
         found = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            ["git", "rev-parse", "--path-format=absolute", option],
             cwd=workspace,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -168,7 +182,7 @@ def _git_directory(workspace: Path) -> Path | None:
     except (OSError, subprocess.SubprocessError):
         return None
     path = found.stdout.strip()
-    return Path(path) if found.returncode == 0 and path else None
+    return Path(path).resolve() if found.returncode == 0 and path else None
 
 
 def _tail(path: Path, lines: int = TAIL_LINES) -> tuple[str, ...]:
@@ -298,10 +312,7 @@ class HeadlessRuns:
             raise StateError(f"ww cannot run agent {target.agent!r} headless")
         settings = self.config.headless_settings(agent.name)
         workspace = Path(instruction.working_directory or self.root)
-        writable = [self.root / ".ww"]
-        git = _git_directory(workspace)
-        if git is not None and not git.is_relative_to(workspace):
-            writable.append(git)
+        writable = [self.root / ".ww", *_commit_directories(workspace)]
         request = LaunchRequest(
             task_id=instruction.task_id,
             prompt=worker_prompt(target.bootstrap, resuming=resume is not None),

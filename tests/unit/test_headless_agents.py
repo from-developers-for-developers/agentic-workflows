@@ -513,3 +513,40 @@ def test_agents_check_reports_each_agent_and_fails_on_errors(
         name: ["session", "headless"] for name in ("codex", "claudecode", "cursor")
     }
     assert AgentRegistry().resolve("custom:aider").launchers == ()
+
+
+def test_a_worktree_worker_may_commit_but_not_touch_git_hooks_or_config(
+    tmp_path: Path,
+) -> None:
+    import subprocess
+
+    from ww.headless.runs import _commit_directories
+
+    def git(*arguments: str, cwd: Path = tmp_path / "repo") -> None:
+        subprocess.run(["git", *arguments], cwd=cwd, check=True, capture_output=True)
+
+    (tmp_path / "repo").mkdir()
+    git("init", "-q", "-b", "main", ".")
+    git(
+        "-c",
+        "user.email=t@e.st",
+        "-c",
+        "user.name=T",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "seed",
+    )
+    git("worktree", "add", "-q", "-b", "task", str(tmp_path / "wt"))
+    common = (tmp_path / "repo/.git").resolve()
+
+    granted = _commit_directories(tmp_path / "wt")
+
+    assert granted == (
+        common / "objects",
+        common / "refs",
+        common / "logs",
+        common / "worktrees/wt",
+    )
+    assert _commit_directories(tmp_path / "repo") == ()
