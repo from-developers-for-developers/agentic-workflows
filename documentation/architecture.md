@@ -2492,13 +2492,14 @@ does not rewrite its record (`record` keeps the first write). The workflow
 in a record is `workflow_shape(plan)`: a structural digest of the compiled
 plan (names, steps, phases, sources, kinds, owners, roles, registered
 handlers, items and children markers, rule and check counts, and the
-counts of items, steps and hooks), never the `ww.yaml` text. The record
-keeps the project's names, for the operator's own `ww debug list` and
-`show`; `report_records` sends `published(record)`, in which the names the
-project gave, of its workflow, steps, items and handlers, are stable
-pseudonyms (`public_name`: `custom-` and eight hex digits of their SHA-256),
-and shows the operator exactly that. ww's own names (`ww-…`, `ww/…`, `init`
-and the report items) are sent as they are.
+counts of items, steps and hooks), never the `ww.yaml` text. The record keeps
+the project's names, for the operator's own `ww debug list` and `show`;
+`report_records` sends `published(record)`, in which the names the project
+gave, of its workflow, steps, items and handlers, and the step each entry and
+event names, are stable pseudonyms (`public_name`: `custom-` and eight hex
+digits of their SHA-256), and shows the operator exactly that. ww's own names
+(`ww-…`, `ww/…`, `init`, `fix-rule-violations`, `children`, `assess`, the
+`-verify-N` suffix and the report items) are sent as they are.
 
 A record holds ww-related data only. It stores no task ID: `record_id` is the
 task's `task_digest` (twelve hex digits of its SHA-256) and the run, and
