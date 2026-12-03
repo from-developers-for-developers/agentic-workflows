@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: a feature-map pointer such as `src/**.py`, an unbalanced `{` group or one expanding past 64 patterns is reported as malformed instead of crashing `ww features` and map-writing steps; a `{..,x}` alternative or a symbolic link can no longer point outside the project; and a map's staleness is reported as unknown when git fails, not as up to date.
 - Fixed: a configuration that nests YAML aliases no longer makes every ww command hang: the deprecation check and the reached-files scan walk a shared subtree once. The reached-files scan also skips values too long to be file names, so long prose no longer stops it from warning or keeping its record.
 - Fixed: `ww upgrade` installs exactly the release it checked the project against; offline, it stays within the installed major version unless `--force`; and when nothing newer exists it says so and installs nothing.
 - Fixed: the session hooks register commits only from a checkout or worktree of this project's repository; a task branch that moved through a pull or a rebase registers only the local user's commits written since the last check; and commits another session registered meanwhile are not appended twice.

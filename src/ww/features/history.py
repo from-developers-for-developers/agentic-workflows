@@ -22,6 +22,7 @@ from .maps import FeatureMap
 
 # The trailer ww writes on its own commits: the task ID comes first.
 _OPERATION = re.compile(r"^WW-Operation:\s*([^:\s]+)", re.MULTILINE)
+_GIT_TIMEOUT = 30
 _RECORD = "\x1e"
 _FIELD = "\x1f"
 
@@ -33,13 +34,15 @@ class Staleness:
     ``committed`` is false while the map has no commit of its own, which
     leaves nothing to measure from. ``tasks`` are the tasks whose commits
     changed its files since, in the order they were made; ``outside`` counts
-    the commits that name no task.
+    the commits that name no task. ``known`` is false when git failed to
+    read the history: a failure is never reported as up to date.
     """
 
     committed: bool = True
     commits: int = 0
     tasks: tuple[str, ...] = ()
     outside: int = 0
+    known: bool = True
 
     @property
     def stale(self) -> bool:
@@ -51,10 +54,13 @@ class Staleness:
             "commits": self.commits,
             "tasks": list(self.tasks),
             "outside": self.outside,
+            "known": self.known,
         }
 
     def describe(self) -> str:
         """One line for a reader of the map."""
+        if not self.known:
+            return "its staleness is unknown: git could not read its history"
         if not self.committed:
             return "not committed yet, so its staleness is unknown"
         if not self.stale:
@@ -75,13 +81,18 @@ def staleness(
     if _git(root, "rev-parse", "--is-inside-work-tree") is None:
         return None
     last = _git(root, "log", "-1", "--format=%H", "--", map_file)
-    if not last:
+    if last is None:
+        return Staleness(known=False)
+    if not last.strip():
         return Staleness(committed=False)
     pathspecs = [
         f":(glob){pattern}" if re.search(r"[*?\[]", pattern) else pattern
         for _, pointer in feature.pointers()
+        if pointer.shape_problem() is None
         for pattern in pointer.patterns()
     ]
+    if not pathspecs:
+        return Staleness()
     log = _git(
         root,
         "log",
@@ -90,11 +101,13 @@ def staleness(
         "--",
         *pathspecs,
     )
+    if log is None:
+        return Staleness(known=False)
     subject_task = _subject_pattern(commit_format)
     tasks: list[str] = []
     outside = 0
     commits = 0
-    for record in (log or "").split(_RECORD):
+    for record in log.split(_RECORD):
         if not record.strip():
             continue
         _, subject, body = record.strip("\n").split(_FIELD, 2)
@@ -146,7 +159,8 @@ def _git(directory: Path, *args: str) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_TIMEOUT,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout if result.returncode == 0 else None

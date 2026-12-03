@@ -85,6 +85,7 @@ def test_a_map_is_stale_by_the_commits_to_its_files_since_it_changed(
         "commits": 0,
         "tasks": [],
         "outside": 0,
+        "known": True,
     }
 
     (root / "src" / "agents" / "codex.py").write_text("CODEX = 2\n", "utf-8")
@@ -160,6 +161,7 @@ def test_lookup_stale_and_show_report_on_the_maps(root: Path, capsys) -> None:
             "commits": 1,
             "tasks": ["TASK-12"],
             "outside": 0,
+            "known": True,
         }
     ]
 
@@ -210,3 +212,22 @@ def test_the_visualize_tab_shows_each_map_or_is_absent(root: Path) -> None:
 
     (root / "ww.json").write_text('{"feature_maps": false}', encoding="utf-8")
     assert feature_maps_view(Project.load(Storage(root))) == {"enabled": False}
+
+
+def test_a_git_failure_is_unknown_staleness_never_up_to_date(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ww.features import history
+
+    real = history._git
+
+    def failing_log(directory: Path, *args: str) -> str | None:
+        return None if args[0] == "log" else real(directory, *args)
+
+    monkeypatch.setattr(history, "_git", failing_log)
+    stale = _stale(root)
+
+    assert not stale.known and not stale.stale
+    assert stale.describe() == (
+        "its staleness is unknown: git could not read its history"
+    )
