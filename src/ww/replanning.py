@@ -14,7 +14,8 @@ changed, and an added item, get fresh records; so does every later item of
 the same step, of a step inside it, or of a step around it (its hooks, the
 body after a changed start), since those finish the work the changed item
 redoes. Every other item keeps its record wherever it now sits in the plan,
-and a removed item drops. The cursor moves to the earliest item to (re)run;
+and a removed item drops. A parallel step that runs again keeps the
+artifacts of its branches defined as before. The cursor moves to the earliest item to (re)run;
 the earlier records of items that run again move to the run's execution
 history, so artifacts and streams stay readable. What the plan expanded at
 runtime is respected: a verification item belongs to the step it verifies,
@@ -45,7 +46,7 @@ from typing import Literal
 
 from ww.actions import Extension, PlannedAction
 from ww.control import child_workflow
-from ww.execution_models import ExecutionState, PlanSnapshot
+from ww.execution_models import ExecutionState, PlanItemExecution, PlanSnapshot
 from ww.execution_models.construction import (
     build_step_projection,
     new_item_execution,
@@ -250,7 +251,9 @@ def replan(
     revision = snapshot.plan_revision + 1
     scope = f"{operation_scope_for(state)}:replan-{revision}"
     records = tuple(
-        new_item_execution(state.task_id, scope, item)
+        _carried_branches(
+            new_item_execution(state.task_id, scope, item), item, state, snapshot
+        )
         if source is None
         else replace(state.item_executions[source], position=item.position)
         for item, source in zip(items, change.sources, strict=True)
@@ -302,6 +305,44 @@ def replan(
     else:
         state = replace(state, cursor=change.cursor)
     return project_steps(state, plan, now), revised
+
+
+def _carried_branches(
+    record: PlanItemExecution,
+    item: PlanItem,
+    state: ExecutionState,
+    snapshot: PlanSnapshot,
+) -> PlanItemExecution:
+    """A parallel step's fresh ``record`` with the branch artifacts it keeps.
+
+    A change to the step around its branches, such as its rules, reruns the
+    step, but a branch defined as before did the same work: its recorded
+    artifact stands, and only the branches that changed run again.
+    """
+    if not item.parallel_branches:
+        return record
+    old = next(
+        (
+            (index, before)
+            for index, before in enumerate(snapshot.plan.items)
+            if before.id == item.id
+        ),
+        None,
+    )
+    if old is None:
+        return record
+    index, before = old
+    unchanged = {
+        branch.name
+        for branch in item.parallel_branches
+        if branch in before.parallel_branches
+    }
+    kept = tuple(
+        (name, reference)
+        for name, reference in state.item_executions[index].branch_artifacts
+        if name in unchanged
+    )
+    return replace(record, branch_artifacts=kept) if kept else record
 
 
 def keep_plan(
