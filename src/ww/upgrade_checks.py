@@ -27,8 +27,8 @@ from ww.config import load_configuration
 from ww.errors import WwError
 from ww.executable import ww_command
 from ww.extensions import ExtensionRegistry
-from ww.migrations.config import CONFIG_MIGRATIONS, Finding
-from ww.migrations.config.project import project_findings
+from ww.migrations.config import CONFIG_MIGRATIONS, Finding, migrate_files
+from ww.migrations.config.project import project_findings, unloaded_project_files
 from ww.open_work import RefusedRun, runs_refused_by
 from ww.storage import Storage
 from ww.workflow_config import WorkflowConfiguration
@@ -112,7 +112,11 @@ def _configuration_findings(storage: Storage, target: str) -> tuple[Finding, ...
             extensions,
         )
     except (WwError, OSError):
-        migrations = project_findings(storage.config_path, storage.project_config_path)
+        # Found from the files themselves: the error that stopped loading
+        # them must not stop the check that is there to survive it.
+        migrations = migrate_files(
+            unloaded_project_files(storage.config_path, storage.project_config_path)
+        )
     own = {migration.id for migration in CONFIG_MIGRATIONS}
     return tuple(
         finding

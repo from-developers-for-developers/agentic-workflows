@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
-from ww.errors import ConfigurationError
+from ww.errors import ConfigurationError, StateError
 from ww.migrations.config import (
     Change,
     ConfigFile,
@@ -593,3 +593,25 @@ def test_changed_files_are_written_together(tmp_path: Path) -> None:
 
     assert write_files((changed, unchanged)) == (tmp_path / "ww.yaml",)
     assert (tmp_path / "ww.yaml").read_text(encoding="utf-8") == "new: 1\n"
+
+
+def test_a_crlf_file_keeps_its_line_endings(tmp_path: Path) -> None:
+    path = tmp_path / "ww.yaml"
+    path.write_bytes(b"keep: 1\r\nold: 1\r\n")
+    migration = migrate_file(
+        ConfigFile(path, "workflows", "ww.yaml"),
+        sets=(_set(_migration(rename_key("old", "new"))),),
+    )
+
+    assert migration.diff().count("\r") == 0
+    write_files((migration,))
+    assert path.read_bytes() == b"keep: 1\r\nnew: 1\r\n"
+
+
+def test_a_file_edited_since_it_was_read_is_not_overwritten(tmp_path: Path) -> None:
+    changed = _migrate(tmp_path, "old: 1\n", _migration(rename_key("old", "new")))
+    (tmp_path / "ww.yaml").write_text("old: 2\n", encoding="utf-8")
+
+    with pytest.raises(StateError, match="changed since ww read it"):
+        write_files((changed,))
+    assert (tmp_path / "ww.yaml").read_text(encoding="utf-8") == "old: 2\n"

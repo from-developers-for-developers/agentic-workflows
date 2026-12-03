@@ -432,3 +432,21 @@ def test_a_checkout_reads_the_upstream_series_before_fast_forwarding(
 
     assert "Upgraded with --force" in upgrades.upgrade(storage=storage, force=True)
     assert '"2.0.0b1"' in (checkout / "pyproject.toml").read_text()
+
+
+def test_readiness_reads_a_configuration_that_does_not_load(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An import that is missing stops loading, not the check."""
+    monkeypatch.setattr(
+        checks,
+        "CONFIG_MIGRATIONS",
+        (dataclasses.replace(ASSESS_QUESTION, removed_in="2.0.0"),),
+    )
+    root = tmp_path / "project"
+    root.mkdir()
+    (root / "ww.yaml").write_text(
+        "imports: [missing.yaml]\n" + LEGACY, encoding="utf-8"
+    )
+
+    assert checks.readiness(Storage(root), "2.0.0").blocked

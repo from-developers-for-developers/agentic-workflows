@@ -17,7 +17,9 @@ file's permissions, so a configuration file kept elsewhere stays linked.
 from __future__ import annotations
 
 import copy
+import os
 import re
+import tempfile
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -103,14 +105,18 @@ def atomic_write(path: Path, content: str) -> None:
     """Replace the file ``path`` names whole, keeping its permissions.
 
     A symbolic link is written through to its target. The temporary file is
-    removed when the write fails.
+    created new, never through anything already at its name, and removed when
+    the write fails. ``content`` is written as it is, its line endings
+    included.
     """
     target = path.resolve()
-    temporary = target.with_name(f".{target.name}.ww-tmp")
+    descriptor, name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    temporary = Path(name)
     try:
-        temporary.write_text(content, encoding="utf-8")
-        if target.exists():
-            temporary.chmod(target.stat().st_mode & 0o7777)
+        with os.fdopen(descriptor, "w", encoding="utf-8", newline="") as handle:
+            handle.write(content)
+        mode = target.stat().st_mode & 0o7777 if target.exists() else 0o644
+        temporary.chmod(mode)
         temporary.replace(target)
     except OSError:
         temporary.unlink(missing_ok=True)
