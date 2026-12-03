@@ -33,7 +33,12 @@ from ww.extensions import ExtensionRegistry, is_extension_reference
 from ww.interpolation import dependencies, interpolate
 from ww.operations import PlanOperation, WorkflowHandoff
 from ww.project_config import ProjectConfig
-from ww.run_reports import debug_item, summary_prompt, summary_variables
+from ww.run_reports import (
+    abandon_report_items,
+    debug_item,
+    summary_prompt,
+    summary_variables,
+)
 from ww.variables import (
     CHILD_FIELD_PREFIX,
     CHILD_VALUE_NAMES,
@@ -472,6 +477,23 @@ class WorkflowPlanCompiler:
                     f"{workflow.name}: before_abandon_workflow hook "
                     f"{item.name!r} must be a command or an extension handler "
                     "that needs no agent and no provided value"
+                )
+        if not workflow.hands_off:
+            # After the hooks, the reports a finished run would collect, asked
+            # of the session that drove the run (the manager under ``auto``).
+            for report in abandon_report_items(self.project_config):
+                self._append_handler(
+                    abandon_items,
+                    workflow,
+                    terminal_step,
+                    terminal_step.name,
+                    None,
+                    "before_abandon_workflow",
+                    "internal",
+                    report,
+                    (),
+                    boundary_hints=replace(summary_hints, role="manager"),
+                    annotations=step_annotations(terminal_step),
                 )
         items = self._mark_child_identity(items)
         items = _resolve_rule_selections(items)

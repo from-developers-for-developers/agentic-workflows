@@ -14,6 +14,11 @@ operator as any failed handler does; the start that wanted it gone is
 refused until they retry it or skip it (``next --retry``, ``next --force``),
 after which the run is abandoned and the start can be made again.
 
+With debug or feedback collection on, the run then asks the agent what a
+finished run would, as ``manager`` items after the hooks: ``start`` shows the
+first of them instead of starting, and once they are answered the run is
+abandoned, its reports are written, and the start is made again.
+
 Uncommitted changes in the run's workspace stop the start before anything
 happens: whether they are committed, set aside, dropped or kept for the new
 run is the operator's decision, not ww's.
@@ -30,6 +35,31 @@ from ww.execution_models.construction import build_step_projection, new_item_exe
 from ww.plan.models import number_step_paths
 from ww.transitions import Clock, project_steps
 from ww.workspace import resolve_workspace
+
+
+class AbandonmentAwaitsAgentError(Exception):
+    """The run being abandoned asks the agent for its reports first.
+
+    ``start`` catches it outside the task lock and shows the run's page; the
+    agent answers it, and the run is abandoned when it completes.
+    """
+
+    def __init__(self, task_id: str, run_id: str, workflow: str, by: str) -> None:
+        super().__init__(f"run {run_id!r} of task {task_id!r} awaits its reports")
+        self.task_id = task_id
+        self.run_id = run_id
+        self.workflow = workflow
+        self.by = by
+
+    @property
+    def notice(self) -> str:
+        return (
+            f"Run `{self.run_id}` of `{self.workflow}` on {self.task_id} is being "
+            f"abandoned so that `{self.by}` can start. Before it closes, it asks "
+            "what a finished run would: answer this page as usual. When its "
+            "completion says the run was abandoned, run the same `start` "
+            f"command again to start `{self.by}`."
+        )
 
 
 def begin_abandonment(

@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ww.abandonment import (
+    AbandonmentAwaitsAgentError,
     begin_abandonment,
     finish_abandonment,
     run_workspace,
@@ -631,30 +632,72 @@ class WorkflowService:
             )
             return self._with_rules_notice(instruction, workflow_name)
         validate_task_id(task_id)
-        with self.tasks.lock_task(task_id):
-            instruction = replace(
-                self._tag_caller(
-                    self._start(
-                        task_id,
-                        workflow_name,
-                        mode_names,
-                        agent,
-                        model=model,
-                        reasoning=reasoning,
-                        workflow_runtime=workflow_runtime,
-                        init_artifact=init_artifact,
-                        branch_naming_strategy=branch_naming_strategy,
-                        project=project,
-                        fresh_items=fresh_items,
-                        description=description,
-                        codename=codename,
-                        keep_uncommitted=keep_uncommitted,
-                    ),
-                    caller_role,
-                ),
-                manager_intro=True,
-            )
+        try:
+            with self.tasks.lock_task(task_id):
+                instruction = self._locked_start(
+                    task_id,
+                    workflow_name,
+                    mode_names,
+                    agent,
+                    model,
+                    reasoning,
+                    workflow_runtime,
+                    init_artifact,
+                    caller_role=caller_role,
+                    branch_naming_strategy=branch_naming_strategy,
+                    project=project,
+                    fresh_items=fresh_items,
+                    description=description,
+                    codename=codename,
+                    keep_uncommitted=keep_uncommitted,
+                )
+        except AbandonmentAwaitsAgentError as waiting:
+            page = self.next(task_id, model, reasoning, caller_role=caller_role)
+            return replace(page, notices=(waiting.notice, *page.notices))
         return self._with_rules_notice(instruction, workflow_name)
+
+    def _locked_start(
+        self,
+        task_id: str,
+        workflow_name: str,
+        mode_names: tuple[str, ...],
+        agent: str,
+        model: str,
+        reasoning: str,
+        workflow_runtime: str,
+        init_artifact: str,
+        *,
+        caller_role: CallerRole | None,
+        branch_naming_strategy: str | None,
+        project: str | None,
+        fresh_items: bool,
+        description: str | None,
+        codename: str | None,
+        keep_uncommitted: bool,
+    ) -> Instruction:
+        """Start a run on ``task_id``, whose lock the caller holds."""
+        return replace(
+            self._tag_caller(
+                self._start(
+                    task_id,
+                    workflow_name,
+                    mode_names,
+                    agent,
+                    model=model,
+                    reasoning=reasoning,
+                    workflow_runtime=workflow_runtime,
+                    init_artifact=init_artifact,
+                    branch_naming_strategy=branch_naming_strategy,
+                    project=project,
+                    fresh_items=fresh_items,
+                    description=description,
+                    codename=codename,
+                    keep_uncommitted=keep_uncommitted,
+                ),
+                caller_role,
+            ),
+            manager_intro=True,
+        )
 
     def _with_rules_notice(
         self, instruction: Instruction, workflow_name: str
@@ -911,6 +954,17 @@ class WorkflowService:
             state, snapshot = begin_abandonment(state, snapshot, workflow_name, _now)
             self.commit(state, snapshot)
             state, snapshot = self.drain(state, snapshot)
+        if state.status == "abandoned":
+            return
+        items = snapshot.plan.items
+        if (
+            state.status in {"pending", "in_progress"}
+            and state.cursor < len(items)
+            and items[state.cursor].owner == "agent"
+        ):
+            raise AbandonmentAwaitsAgentError(
+                task_id, state.run_id, state.workflow, state.abandoned_by or ""
+            )
         if state.status != "abandoned":
             raise StateError(
                 f"task {task_id!r} cannot start {workflow_name!r} yet: run "
@@ -1002,6 +1056,10 @@ class WorkflowService:
         if state.status == "completed":
             if load_project_config(self.storage.project_config_path).feedback_learning:
                 self.feedback.complete_task(state.task_id)
+            self._write_run_reports(state, snapshot)
+        elif state.status == "abandoned":
+            # An abandoned run's reports, asked before it closed, as a
+            # finished run's are.
             self._write_run_reports(state, snapshot)
         else:
             self._observe_stop(state, snapshot)

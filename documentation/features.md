@@ -5117,6 +5117,11 @@ Before it closes the old run, ww does two things:
   `next <task> --force --reason "..."` skips it, and the start can be made
   again.
 
+When ww collects debug info or workflow feedback, the old run also asks for
+it before it closes, as a finished run would: the start shows that page
+instead of starting, and once it is answered the start is made again (see
+[Collecting debug info and workflow feedback](#collecting-debug-info-and-workflow-feedback)).
+
 The new run reuses the task's branch when its workflow names the same one,
 so it can pick up where the old run stopped.
 
@@ -6203,6 +6208,16 @@ ww; it lists the events ww already observed for the run so the agent adds
 what they miss rather than repeating them, and it repeats the rule that only
 ww's behaviour is described: no project name, path, ticket key, code, commit
 message or user name.
+
+A run that a new start abandons is asked the same, before it closes (see
+[Execute a workflow](#execute-a-workflow)): after its `before_abandon_workflow`
+hooks, `assess-ww` when debug info is collected and
+`assess-abandoned-workflow`, which asks for the workflow feedback the summary
+would have, when feedback is collected, both `role: manager`. The start shows
+the first of them instead of starting, with a notice that the run is being
+abandoned; once they are answered the run is abandoned, its records are
+written as a finished run's are, and the same `start` is made again. With
+collection off, nothing is asked.
 
 Once the run completes, ww writes the record: the workflow's name, the time,
 the run ID, the agent, runtime and modes, the ww version with the plan and

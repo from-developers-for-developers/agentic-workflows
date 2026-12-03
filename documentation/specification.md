@@ -1844,7 +1844,16 @@ new one opens:
    `abandoned_by` to the starting workflow.
 3. It runs them as `next` runs automatic items. When the cursor reaches the
    end, the run's status becomes `abandoned` and `last_error`
-   `abandoned by a new start of '<workflow>'`.
+   `abandoned by a new start of '<workflow>'`. With `debug.collect` or
+   `feedback.collect` on, `abandon_items` end with the report items a finished
+   run asks for, compiled with `role: manager` after the hooks: `assess-ww`
+   and `assess-abandoned-workflow` (providing `feedback_problems` and
+   `feedback_improvements`), for a workflow that does not hand off. The
+   start then stops at the first, outside the task lock, and returns the
+   page `next` gives for it with a notice that the run is being abandoned for
+   the starting workflow; another start shows it again. When the last is
+   completed, the run is abandoned and its run reports are written as a
+   completed run's are.
 4. A hook that fails leaves the run `failed` (or `interrupted`) on that item,
    and the start is refused naming the error, `next <task> --retry` and
    `next <task> --force --reason`. Either one runs the rest; the run is then

@@ -240,9 +240,48 @@ def debug_item(config: ProjectConfig) -> HandlerDefinition | None:
     )
 
 
+# The item that asks an abandoned run for the workflow feedback the summary,
+# which an abandoned run never reaches, would have asked for.
+ABANDON_FEEDBACK_ITEM = "assess-abandoned-workflow"
+
+
+def abandon_report_items(config: ProjectConfig) -> tuple[HandlerDefinition, ...]:
+    """What a run being abandoned asks, as a finished run would: none when off.
+
+    The debug assessment is the same item a finished run performs; the
+    workflow feedback, which a finished run's summary asks for, gets an item
+    of its own, since an abandoned run has no summary step.
+    """
+    items: list[HandlerDefinition] = []
+    debug = debug_item(config)
+    if debug is not None:
+        items.append(debug)
+    if FEEDBACK in collected_kinds(config):
+        items.append(
+            HandlerDefinition(
+                ABANDON_FEEDBACK_ITEM,
+                description=(
+                    "Assess the workflow of this run, which is being abandoned."
+                ),
+                action=DefinedAction(
+                    "prompt",
+                    Prompt(
+                        "This run is being abandoned before it finished, because "
+                        "a new run starts on the task. "
+                        + FEEDBACK.prompt.replace("Also assess", "Assess", 1)
+                        + " Count what made the run end early, if the workflow "
+                        "had a part in it."
+                    ),
+                ),
+                provide=FEEDBACK.variables,
+            )
+        )
+    return tuple(items)
+
+
 def asks_for_reports(item: PlanItem) -> bool:
     """Whether completing ``item`` supplies report arrays to validate."""
-    return item.summary or item.name == DEBUG.item
+    return item.summary or item.name in {DEBUG.item, ABANDON_FEEDBACK_ITEM}
 
 
 def start_notice(config: ProjectConfig) -> str | None:

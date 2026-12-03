@@ -431,3 +431,59 @@ def test_the_commands_list_show_and_report_records(
     assert code == 0 and "No unreported debug records." in out
     code, out, _ = _run(tmp_path, capsys, "debug", "list", "--json")
     assert json.loads(out)["unreported"] == 0
+
+
+def test_an_abandoned_run_asks_for_its_reports_before_it_closes(
+    tmp_path: Path,
+) -> None:
+    service = _project(
+        tmp_path, {"debug": {"collect": True}, "feedback": {"collect": True}}
+    )
+    service.start("task", "TASK-1", agent="codex", init_artifact="Do it.")
+    service.next("TASK-1")  # the work step is open when the operator moves on
+
+    # The start shows the old run's first question instead of starting.
+    asked = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    assert (asked.run_id, asked.item_name) == ("01-task", "assess-ww")
+    page = MarkdownOutputAdapter().render_instruction(asked)
+    assert "Run `01-task` of `task` on TASK-1 is being abandoned" in page
+    assert "run the same `start` command again" in page
+    # Starting again before answering shows the same page, not a second run.
+    assert service.start(
+        "task", "TASK-1", agent="codex", init_artifact="Again."
+    ).item_name == ("assess-ww")
+
+    feedback = service.complete(
+        "TASK-1", variables=(("debug_errors", ERRORS), ("debug_inconveniences", "[]"))
+    )
+    assert feedback.item_name == "assess-abandoned-workflow"
+    page = MarkdownOutputAdapter().render_instruction(feedback)
+    assert "This run is being abandoned before it finished" in page
+    assert "Assess, from this run alone, how well the workflow" in page
+    done = service.complete(
+        "TASK-1",
+        variables=(
+            ("feedback_problems", "[]"),
+            ("feedback_improvements", '["Split the work step"]'),
+        ),
+    )
+    assert done.status == "abandoned"
+    for kind in ("debug", "feedback"):
+        assert (tmp_path / ".ww" / kind / f"{RECORD_1}.json").is_file()
+    stored = json.loads(
+        (tmp_path / ".ww" / "feedback" / f"{RECORD_1}.json").read_text("utf-8")
+    )
+    assert stored["improvements"] == [{"summary": "Split the work step"}]
+
+    second = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    assert second.run_id == "02-task"
+
+
+def test_an_abandoned_run_asks_nothing_when_collection_is_off(
+    tmp_path: Path,
+) -> None:
+    service = _project(tmp_path, {})
+    service.start("task", "TASK-1", agent="codex", init_artifact="Do it.")
+    second = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    assert second.run_id == "02-task"
+    assert not (tmp_path / ".ww" / "feedback").exists()
