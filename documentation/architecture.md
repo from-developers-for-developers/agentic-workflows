@@ -377,7 +377,10 @@ command streams and external operations never collide with the earlier
 round's; going ahead it marks the items between skipped. The run's `gotos`
 log, the records' `goto` number and `goto_round`, and the artifact address's
 round suffix are what the pages and the history read; nothing about the
-plan's items changes.
+plan's items changes. Taking a goto ends the open assignment; when the
+manager's `next` took one and the run stands at an agent step,
+`WorkflowService._next` opens a new assignment for it, so the step a goto
+reaches is dispatched with its own token, as on the first round.
 
 ## Configuration migrations
 
@@ -509,7 +512,11 @@ then requires an interactive confirmation that states that effect and
 explicitly warns agents not to approve it without permission;
 a negative or unavailable response leaves the failed state unchanged. This
 preserves the normal retry behavior while allowing an operator to proceed after
-resolving an issue outside ww.
+resolving an issue outside ww. Forcing past a failed rule verifier also
+waives, on the step it verifies, the rules it judged
+(`WorkflowService._waive_verified_rules`, the step's `checks_waived`), so the
+held completion is recorded without them, its artifact naming the waiver,
+instead of being sent to a new verifier of the same rules.
 
 Automatic commands preserve the boundary between executable source and
 workflow data. Normal actions are stored as argument vectors; the compiler and
@@ -1762,7 +1769,10 @@ Amendments to a task's requirements live behind their own storage port
 task rather than per run, and are removed with the task. The instruction builder
 decides what a page shows of the requirements (`_RequirementsPage`: in full on
 the first page that asks an agent for work, a pointer afterwards, amendments
-always); the Markdown renderer only presents it.
+always); the Markdown renderer only presents it. An amendment records, in
+`not_reflected_in`, the steps whose completion ww had accepted and was holding
+for verification when it arrived: their artifacts are recorded as written, so
+later pages say the amendment is not reflected there.
 
 Child launch settings are independent of the parent session: `start-child` can
 override workflow, runtime, agent, model, and reasoning. The service validates the
@@ -1957,7 +1967,11 @@ a prompt and performer settings on a branch, no parallel group in an `items`
 body or a child stage) are checked in `../src/ww/workflow_validation.py`.
 
 The branches' runtime state is one field on the group's execution record,
-`PlanItemExecution.branch_artifacts` (branch name to artifact reference).
+`PlanItemExecution.branch_artifacts` (branch name to artifact reference). A
+replan that gives the step a fresh record carries over the artifacts of the
+branches defined as before (`replanning._carried_branches`). A rule verifier
+of a parallel step is a plain agent item: `verification_item` clears the
+step's branches, its rule selections and its feature-map writing.
 `../src/ww/parallel_branches.py` owns it: `active_group` refuses any branch
 command unless the cursor's item is a parallel step in progress,
 `write_branch_artifact` writes a branch's artifact into the step's directory

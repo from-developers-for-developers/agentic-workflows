@@ -6,6 +6,16 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-04
+
+- Fixed: a judged rule on a `parallel: true` step no longer makes its verifier a parallel step that waits for the branches and can never complete; the verifier is a plain agent step, and it also no longer inherits the step's rule selections or feature-map writing. `664ec89`
+- Fixed: after an assessment outcome's `goto` in `auto`, the step the run reaches again is dispatched with an assignment of its own, instead of being left in progress for a worker without a token that nothing could complete or reassign. `2689039`
+- Fixed: `next --force` past a failed rule verifier waives the rules it judged for the step it verifies, so the held completion is recorded, its artifact naming the waiver, instead of the same verifier being dispatched again. `2aa936f`
+- Fixed: a replan that runs a parallel step again, such as after its rules changed, keeps the artifacts of the branches defined as before; only changed branches run again. `5a8253d`, `415b73e`
+- Fixed: an amendment recorded after ww accepted and held a step's completion is marked on every later page as not reflected in that step's artifact, and `amend` says so. `e42d5a3`
+- Changed: `setup apply --for team` reminds the operator to commit the files to the configuration ref, since `plan` and `start` read the committed configuration. `e71c4ee`
+- Changed: after a compaction, the session-start hook tells a session that already started or recorded a task to keep it without running `discover` again; and `ww status` of a task that never ran a workflow shows only the task and its direct work (`--json` is unchanged). `6f2043f`, `3942509`
+
 ## 2026-12-03
 
 - Fixed: a failure recording a turn's tokens no longer fails the stop hook; a stored run without a revision is reported as unreadable instead of failing an assertion; and the usage chart colours a key it does not know as unknown. `7db2a59`
