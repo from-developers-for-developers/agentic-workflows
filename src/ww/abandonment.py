@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Abandoning a task's open run when another workflow run starts on the task.
 
-A task has one open run. A ``start`` on a task whose run is unfinished
-abandons that run: it stays in the task's history with everything it
-recorded, and is no longer the open run. Before it closes, ww runs the run's
+A task has one open run. A ``start`` on a task whose run is unfinished is
+refused unless it is given ``--abandon-open-run``; then it abandons that
+run: it stays in the task's history with everything it recorded, and is no
+longer the open run. Before it closes, ww runs the run's
 ``before_abandon_workflow`` hooks, compiled with its plan when it started:
 they are appended to the run's plan and run by the same executor as every
 other automatic item, so a command cut off half-way is recovered the usual

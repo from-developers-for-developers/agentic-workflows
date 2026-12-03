@@ -5090,10 +5090,11 @@ ww-agentic-workflows metadata --project
 ```
 
 A task has at most one open run. Starting a workflow on a task whose last
-run is unfinished, failed included, abandons that run, whatever its
-workflow: it stays readable in the task's history with its items,
-artifacts and interactions, and the new run opens. The agent does this only
-when you ask for that workflow; to carry on, it continues the open run.
+run is unfinished, failed included, is refused and names that run, so a
+repeated or retried start never throws one away. When you ask to replace it,
+the agent starts again with `--abandon-open-run`: the old run is abandoned,
+whatever its workflow, and stays readable in the task's history with its
+items, artifacts and interactions, and the new run opens.
 
 Before it closes the old run, ww does two things:
 

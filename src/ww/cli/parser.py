@@ -414,6 +414,15 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("task_id", nargs="?")
     start.add_argument("-w", "--workflow", required=True)
     start.add_argument(
+        "--abandon-open-run",
+        action="store_true",
+        dest="abandon_open_run",
+        help=(
+            "Abandon the task's unfinished run and start this workflow instead; "
+            "only when the operator asked to replace that run."
+        ),
+    )
+    start.add_argument(
         "--keep-uncommitted",
         action="store_true",
         dest="keep_uncommitted",

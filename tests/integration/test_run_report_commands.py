@@ -443,14 +443,16 @@ def test_an_abandoned_run_asks_for_its_reports_before_it_closes(
     service.next("TASK-1")  # the work step is open when the operator moves on
 
     # The start shows the old run's first question instead of starting.
-    asked = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    asked = service.start(
+        "task", "TASK-1", agent="codex", init_artifact="Again.", abandon_open_run=True
+    )
     assert (asked.run_id, asked.item_name) == ("01-task", "assess-ww")
     page = MarkdownOutputAdapter().render_instruction(asked)
     assert "Run `01-task` of `task` on TASK-1 is being abandoned" in page
     assert "run the same `start` command again" in page
     # Starting again before answering shows the same page, not a second run.
     assert service.start(
-        "task", "TASK-1", agent="codex", init_artifact="Again."
+        "task", "TASK-1", agent="codex", init_artifact="Again.", abandon_open_run=True
     ).item_name == ("assess-ww")
 
     feedback = service.complete(
@@ -475,7 +477,9 @@ def test_an_abandoned_run_asks_for_its_reports_before_it_closes(
     )
     assert stored["improvements"] == [{"summary": "Split the work step"}]
 
-    second = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    second = service.start(
+        "task", "TASK-1", agent="codex", init_artifact="Again.", abandon_open_run=True
+    )
     assert second.run_id == "02-task"
 
 
@@ -484,6 +488,8 @@ def test_an_abandoned_run_asks_nothing_when_collection_is_off(
 ) -> None:
     service = _project(tmp_path, {})
     service.start("task", "TASK-1", agent="codex", init_artifact="Do it.")
-    second = service.start("task", "TASK-1", agent="codex", init_artifact="Again.")
+    second = service.start(
+        "task", "TASK-1", agent="codex", init_artifact="Again.", abandon_open_run=True
+    )
     assert second.run_id == "02-task"
     assert not (tmp_path / ".ww" / "feedback").exists()

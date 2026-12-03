@@ -1830,8 +1830,9 @@ assert: [empty]
 ## Abandoning a run
 
 A task has at most one open run. `start` on a task whose run is neither
-`completed` nor `abandoned`, of any workflow, abandons that run before the
-new one opens:
+`completed` nor `abandoned` is refused, naming the run, `instruction <task>
+--role manager` to continue it, and `--abandon-open-run`. With that flag,
+whatever the run's workflow, it abandons that run before the new one opens:
 
 1. It refuses, unless `--keep-uncommitted` is given, when `git status
    --porcelain` in the run's workspace (its recorded working directory, else

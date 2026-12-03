@@ -546,6 +546,7 @@ class WorkflowService:
         description: str | None = None,
         codename: str | None = None,
         keep_uncommitted: bool = False,
+        abandon_open_run: bool = False,
     ) -> Instruction:
         self._require_manager("start", caller_role)
         # ``"on_request"`` allows it: an agent starts a task only when asked.
@@ -650,6 +651,7 @@ class WorkflowService:
                     description=description,
                     codename=codename,
                     keep_uncommitted=keep_uncommitted,
+                    abandon_open_run=abandon_open_run,
                 )
         except AbandonmentAwaitsAgentError as waiting:
             page = self.next(task_id, model, reasoning, caller_role=caller_role)
@@ -674,6 +676,7 @@ class WorkflowService:
         description: str | None,
         codename: str | None,
         keep_uncommitted: bool,
+        abandon_open_run: bool,
     ) -> Instruction:
         """Start a run on ``task_id``, whose lock the caller holds."""
         return replace(
@@ -693,6 +696,7 @@ class WorkflowService:
                     description=description,
                     codename=codename,
                     keep_uncommitted=keep_uncommitted,
+                    abandon_open_run=abandon_open_run,
                 ),
                 caller_role,
             ),
@@ -818,6 +822,7 @@ class WorkflowService:
         description: str | None = None,
         codename: str | None = None,
         keep_uncommitted: bool = False,
+        abandon_open_run: bool = False,
     ) -> Instruction:
         require_id_not_a_codename(self.tasks, task_id)
         configuration = self._load_configuration()
@@ -858,7 +863,9 @@ class WorkflowService:
             raise ConfigurationError(
                 f"workflow {workflow_name!r} has no executable plan items"
             )
-        self._abandon_open_run(task_id, workflow_name, keep_uncommitted)
+        self._abandon_open_run(
+            task_id, workflow_name, keep_uncommitted, abandon_open_run
+        )
         run_id = self.tasks.next_execution_run_id(task_id, workflow_name)
         workflow_values = dict(bootstrap_values or (("task_id", task_id),))
         if branch_naming_strategy is not None:
@@ -932,7 +939,11 @@ class WorkflowService:
             )
 
     def _abandon_open_run(
-        self, task_id: str, workflow_name: str, keep_uncommitted: bool
+        self,
+        task_id: str,
+        workflow_name: str,
+        keep_uncommitted: bool,
+        abandon_open_run: bool,
     ) -> None:
         """Abandon the task's unfinished run before a new start (:mod:`ww.abandonment`).
 
@@ -948,6 +959,17 @@ class WorkflowService:
         if active is None:
             return
         state, snapshot = self.runs.resolve(task_id, runs, active.run_id)
+        if state.abandoned_by is None and not abandon_open_run:
+            # Abandoning is never a side effect: a retried or repeated start
+            # would otherwise throw away the run it has just opened.
+            raise StateError(
+                f"task {task_id!r} already has an unfinished run "
+                f"{state.run_id!r} of workflow {state.workflow!r}; continue it "
+                f"with {instruction_command(task_id, role='manager')}. Only when "
+                f"the operator asked to replace it with {workflow_name!r}, start "
+                "again with --abandon-open-run: its before_abandon_workflow "
+                "hooks run and it is closed as abandoned"
+            )
         if state.abandoned_by is None:
             if not keep_uncommitted:
                 self._refuse_uncommitted(state, workflow_name)

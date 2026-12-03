@@ -21,13 +21,13 @@ failure as a finding; ww repairs nothing there.
 2. To continue a task with an open run, run
    `./ww instruction <task-id> --role manager` instead of starting a new one;
    `./ww tasks` lists every task with its codename and description. A start
-   on a task with an open run abandons that run, whatever its workflow:
-   start one there only when the operator asks for that workflow. If the
-   start is refused because the run's workspace has uncommitted changes, ask
-   the operator whether to commit them, set them aside, discard them or keep
-   them for the new run, do it, and start again (`--keep-uncommitted` to
-   keep them). The
-   operator may name a task by its codename, such as `Atlas`: every command
+   on a task with an open run is refused; only when the operator asks to
+   replace that run with another workflow, start again with
+   `--abandon-open-run`. If that start is refused because the run's
+   workspace has uncommitted changes, ask the operator whether to commit
+   them, set them aside, discard them or keep them for the new run, do it,
+   and start again (`--keep-uncommitted` to keep them). The operator may
+   name a task by its codename, such as `Atlas`: every command
    that addresses a task takes it in place of the ID, and `lookup` matches
    it. Pass `--codename` on `start` only when the operator gives one.
    For a fully automated workflow requested from the terminal, use

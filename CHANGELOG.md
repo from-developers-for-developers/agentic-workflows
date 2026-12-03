@@ -8,6 +8,8 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: the session hooks register commits only from a checkout or worktree of this project's repository; a task branch that moved through a pull or a rebase registers only the local user's commits written since the last check; and commits another session registered meanwhile are not appended twice.
+- Fixed: a `start` on a task with an unfinished run abandons it only when given `--abandon-open-run`; a plain start is refused and names the run, so a retried or repeated start can no longer throw away the run it just opened.
 - Changed: a start on a task whose run is unfinished now abandons that run whatever its workflow, not only for a `restartable` one. It runs the run's new `before_abandon_workflow` hooks first (automatic handlers only; a failure keeps the run open and refuses the start until `next --retry` or `next --force`), and stops first when the run's workspace has uncommitted changes, which the agent settles with the operator (`start --keep-uncommitted` keeps them). With debug or feedback collection on, the abandoned run asks for its reports first, as a finished run does. `restartable` is deprecated and ignored; `ww migrate --apply` removes it. `1318c3a`, `44ac3fc`
 
 ## 2026-12-02

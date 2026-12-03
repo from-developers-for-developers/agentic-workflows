@@ -80,9 +80,9 @@ After:
 
 Migration `workflow-restartable`: deprecated in ww 1.0.0b22; no removal is scheduled. Found in workflow files (`ww.yaml`, the files it imports, `ww.local.yaml` and the user's `ww.yaml`).
 
-Why: Every workflow's unfinished run is now abandoned by a new start on its task.
+Why: Any workflow's unfinished run is now abandoned by start --abandon-open-run.
 
-A start on a task whose run is unfinished now abandons that run, whatever its workflow, after the run's `before_abandon_workflow` hooks have run, and stops first when its workspace has uncommitted changes. `restartable: true` is what every workflow does now, so the key is removed; `restartable: false` has no replacement. To clean up after an abandoned run, declare a `before_abandon_workflow` hook.
+A start on a task whose run is unfinished is refused; `start --abandon-open-run` abandons that run, whatever its workflow, after the run's `before_abandon_workflow` hooks have run, and stops first when its workspace has uncommitted changes. The choice is made per start, so the key is removed. To clean up after an abandoned run, declare a `before_abandon_workflow` hook.
 
 Automatic: `ww migrate --apply` makes the change:
 

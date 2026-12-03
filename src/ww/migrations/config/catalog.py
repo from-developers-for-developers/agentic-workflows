@@ -56,24 +56,24 @@ ASSESS_QUESTION = ConfigMigration(
     ),
 )
 
-# ``restartable`` went away (1.0.0b22): every workflow's unfinished run is
-# abandoned by a new start on its task, after its before_abandon_workflow
-# hooks, so the key has nothing left to choose.
+# ``restartable`` went away (1.0.0b22): ``start --abandon-open-run`` abandons
+# any workflow's unfinished run, after its before_abandon_workflow hooks, so
+# the key has nothing left to choose.
 WORKFLOW_RESTARTABLE = ConfigMigration(
     id="workflow-restartable",
     deprecated_in="1.0.0b22",
-    why="every workflow's unfinished run is now abandoned by a new start on its task",
+    why="any workflow's unfinished run is now abandoned by start --abandon-open-run",
     anchor="workflow-key-restartable",
     files=("workflows",),
     changes=(delete_key("workflows[*].restartable"),),
     title="Workflow key `restartable`",
     notes=(
-        "A start on a task whose run is unfinished now abandons that run, "
-        "whatever its workflow, after the run's `before_abandon_workflow` "
-        "hooks have run, and stops first when its workspace has uncommitted "
-        "changes. `restartable: true` is what every workflow does now, so "
-        "the key is removed; `restartable: false` has no replacement. To clean "
-        "up after an abandoned run, declare a `before_abandon_workflow` hook."
+        "A start on a task whose run is unfinished is refused; `start "
+        "--abandon-open-run` abandons that run, whatever its workflow, after "
+        "the run's `before_abandon_workflow` hooks have run, and stops first "
+        "when its workspace has uncommitted changes. The choice is made per "
+        "start, so the key is removed. To clean up after an abandoned run, "
+        "declare a `before_abandon_workflow` hook."
     ),
     example=(
         "workflows:\n  - name: ww-migrate\n    restartable: true\n",
