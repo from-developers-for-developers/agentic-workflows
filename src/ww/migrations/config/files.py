@@ -89,6 +89,16 @@ class FileMigration:
         return FileWrite(self.file.path, self.text.replace("\n", self.newline))
 
 
+def _line_ending(text: str) -> str:
+    """The line ending most of ``text``'s lines use.
+
+    A file with ``\r\n`` on only some lines is written back with the one
+    most of them have, rather than every line taking ``\r\n`` from one.
+    """
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf > text.count("\n") - crlf else "\n"
+
+
 def migrate_file(
     file: ConfigFile,
     *,
@@ -106,7 +116,7 @@ def migrate_file(
     no findings: loading it reports the error.
     """
     raw = file.path.read_bytes().decode("utf-8")
-    newline = "\r\n" if "\r\n" in raw else "\n"
+    newline = _line_ending(raw)
     original = raw.replace("\r\n", "\n")
     sets = tuple(sets) if sets is not None else (ww_migrations(file.kind),)
     match file.kind:

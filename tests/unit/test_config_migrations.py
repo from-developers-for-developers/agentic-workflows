@@ -608,6 +608,18 @@ def test_a_crlf_file_keeps_its_line_endings(tmp_path: Path) -> None:
     assert path.read_bytes() == b"keep: 1\r\nnew: 1\r\n"
 
 
+def test_a_mixed_file_keeps_the_line_ending_most_lines_use(tmp_path: Path) -> None:
+    path = tmp_path / "ww.yaml"
+    path.write_bytes(b"a: 1\nb: 1\nold: 1\r\nc: 1\n")
+    migration = migrate_file(
+        ConfigFile(path, "workflows", "ww.yaml"),
+        sets=(_set(_migration(rename_key("old", "new"))),),
+    )
+
+    write_files((migration,))
+    assert path.read_bytes() == b"a: 1\nb: 1\nnew: 1\nc: 1\n"
+
+
 def test_a_file_edited_since_it_was_read_is_not_overwritten(tmp_path: Path) -> None:
     changed = _migrate(tmp_path, "old: 1\n", _migration(rename_key("old", "new")))
     (tmp_path / "ww.yaml").write_text("old: 2\n", encoding="utf-8")
