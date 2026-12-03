@@ -10,18 +10,18 @@ definition (``next --replan``) or carries on with the saved plan
 (``next --keep-plan``).
 
 Replanning reruns only what the change touches. An item whose own definition
-changed, and an added item, get fresh records; so does every later item of
-the same step, of a step inside it, or of a step around it (its hooks, the
-body after a changed start), since those finish the work the changed item
-redoes. Every other item keeps its record wherever it now sits in the plan,
-and a removed item drops. A parallel step that runs again keeps the
-artifacts of its branches defined as before. The cursor moves to the earliest item to (re)run;
+changed, and an added item, get fresh records; so does every later item of the
+same step, of a step inside it, or of a step around it (its hooks, the body
+after a changed start), since those finish the work the changed item redoes.
+Every other item keeps its record wherever it now sits in the plan, and a
+removed item drops. A parallel step that runs again keeps the artifacts of its
+branches defined as before. The cursor moves to the earliest item to (re)run;
 the earlier records of items that run again move to the run's execution
 history, so artifacts and streams stay readable. What the plan expanded at
-runtime is respected: a verification item belongs to the step it verifies,
-and a change to per-child stages already expanded, or a replan that reruns
-or moves back past a children step whose child tasks exist, is refused with
-the reason.
+runtime is respected: a verification item belongs to the step it verifies, and
+a change to per-child stages already expanded, or a replan that reruns or
+moves back past a children step whose child tasks exist, is refused with the
+reason.
 
 An extension's identity (version, API version, source, fingerprint) and its
 settings are not part of an item's definition: like ww's own code, an
