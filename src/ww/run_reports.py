@@ -35,7 +35,7 @@ from ww.errors import StateError
 from ww.migrations.data import current_version, header, upgrade
 from ww.project_config import ProjectConfig, load_project_config
 from ww.variables import task_slug
-from ww.workflow_config import HandlerDefinition, ProvidedVariable
+from ww.workflow_config import INIT_STEP_NAME, HandlerDefinition, ProvidedVariable
 
 if TYPE_CHECKING:
     from ww.plan.models import PlanItem, WorkflowPlan
@@ -356,11 +356,13 @@ def workflow_shape(plan: WorkflowPlan) -> dict[str, Any]:
     Each item is its name, step, phase, source, kind, owner and role, with
     the handler it registered and its items and children markers; the
     counts come first. Descriptions, prompts, rules, checks and artifacts
-    stay out.
+    stay out. Names the project gave, of its workflows, steps and handlers,
+    are replaced by stable pseudonyms (:func:`public_name`): they can tell
+    what the project is about.
     """
     items = [_item_shape(item) for item in plan.items]
     return {
-        "workflow": plan.workflow,
+        "workflow": public_name(plan.workflow),
         "handoff": plan.handoff,
         "counts": {
             "items": len(items),
@@ -371,10 +373,26 @@ def workflow_shape(plan: WorkflowPlan) -> dict[str, Any]:
     }
 
 
+_OWN_ITEMS = frozenset(
+    {INIT_STEP_NAME, "assess-ww", ABANDON_FEEDBACK_ITEM, "update-workflow-summary"}
+)
+
+
+def public_name(name: str) -> str:
+    """``name`` if ww gave it, else a pseudonym that is the same for one name.
+
+    ww's own workflows, items and handlers are named ``ww…`` or are the
+    report items; everything else is the project's.
+    """
+    if name.startswith("ww") or name in _OWN_ITEMS:
+        return name
+    return "custom-" + hashlib.sha256(name.encode()).hexdigest()[:8]
+
+
 def _item_shape(item: PlanItem) -> dict[str, Any]:
     shape: dict[str, Any] = {
-        "name": item.name,
-        "step": item.step,
+        "name": public_name(item.name),
+        "step": public_name(item.step) if item.step else item.step,
         "phase": item.phase,
         "source": item.source,
         "kind": item.kind,
@@ -382,7 +400,9 @@ def _item_shape(item: PlanItem) -> dict[str, Any]:
         "role": item.role,
     }
     markers: dict[str, Any] = {
-        "handler": item.registered_handler,
+        "handler": public_name(item.registered_handler)
+        if item.registered_handler
+        else None,
         "items": item.item_operation,
         "children": item.child_operation or item.child_stage,
         "interactive": item.interactive or None,
@@ -506,8 +526,9 @@ class RunReportStore:
     ) -> dict[str, Any] | None:
         """Write the run's record from the supplied values; none without them.
 
-        The record names the task by its digest only, and every string in it
-        passes ``redact``. A kind with events takes over the events pending
+        The record names the task by its digest only, the project's workflows
+        and steps by pseudonyms (:func:`public_name`), and every string the
+        agent wrote passes ``redact``. A kind with events takes over the events pending
         for the task and for ``request_id``, the bootstrap request the run
         was bound from, and drops their standalone notes records, now that
         the run's own record holds them. A run that already has its record
@@ -573,7 +594,7 @@ class RunReportStore:
             **header("run report"),
             "id": record_id(task_id, run_id),
             "kind": self.kind.name,
-            "workflow": workflow or "unknown",
+            "workflow": public_name(workflow) if workflow else "unknown",
             "recorded_at": now or _now(),
             "run_id": run_id,
             "agent": agent,

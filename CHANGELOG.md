@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: debug and feedback records name the project's own workflows, steps and handlers by stable pseudonyms, since a name can say what the project is about; ww's own names stay readable.
 - Fixed: `ww migrate --apply` keeps a file's CRLF line endings, refuses to write a file edited since it was read, and creates its temporary file new instead of writing through whatever is at its name; and the upgrade check reads a configuration that does not load from its files, instead of failing with the error that stopped it loading.
 - Fixed: a feature map's task list takes the task only once the writing step's completion is recorded, not when a later check still refuses it, and each list is written whole under a lock, so concurrent completions no longer lose an entry.
 - Fixed: a start's codename is checked again and written with its run under the codename lock, so a clash no longer leaves a committed run behind a failed start; and a task ID written in another letter case names the task as it is stored, so on a file system that ignores case both spellings share one lock.

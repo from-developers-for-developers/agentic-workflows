@@ -23,6 +23,7 @@ from ww.run_reports import (
     issue_body,
     issue_title,
     new_issue_url,
+    public_name,
     record_id,
     redact,
     render_listing,
@@ -209,7 +210,7 @@ def test_the_store_keeps_one_record_per_run_and_marks_reports(tmp_path: Path) ->
     assert path.is_file()
     assert record["id"] == RECORD_1
     assert "task_id" not in record and record["run_id"] == "01-task"
-    assert record["workflow"] == "task"
+    assert record["workflow"] == public_name("task")
     assert record["recorded_at"] == "2026-10-06T07:45:13Z"
     assert record["modes"] == ["economy"]
     assert record["plan_schema_version"] == PLAN_SCHEMA_VERSION
@@ -281,7 +282,9 @@ def test_feedback_records_use_their_own_arrays_and_directory(tmp_path: Path) -> 
     assert record["improvements"] == [{"summary": "Add a test step"}]
     assert "errors" not in record
     rendered = render_record(record, FEEDBACK)
-    assert rendered.startswith("# Workflow feedback record: `task` at 2026-10-06")
+    assert rendered.startswith(
+        f"# Workflow feedback record: `{public_name('task')}` at 2026-10-06"
+    )
     assert "## Workflow improvements\n\n- **Add a test step**" in rendered
     assert "## Application and code problems met during the run\n\nNone." in rendered
 
@@ -290,10 +293,10 @@ def test_the_issue_carries_the_record_and_fits_a_prefilled_url(tmp_path: Path) -
     record = _record(tmp_path)
 
     assert issue_title(record) == (
-        f"Debug report: `task` run, ww {__version__}, 1 error"
+        f"Debug report: `{public_name('task')}` run, ww {__version__}, 1 error"
     )
     body = issue_body(record)
-    assert "| Workflow | `task` |" in body
+    assert f"| Workflow | `{public_name('task')}` |" in body
     assert "- **complete refused a valid artifact** (step `work`): ww error" in body
     assert "<details><summary>Workflow shape</summary>" in body
     assert "```json\n" + json.dumps(SHAPE, indent=2) + "\n```" in body
