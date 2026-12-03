@@ -10,6 +10,11 @@ first line of each task and ignores any repeat.
 
 from __future__ import annotations
 
+import fcntl
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,11 +60,39 @@ def record_task(root: Path, name: str, task_id: str, description: str) -> bool:
 
     The description is kept to one line. Returns whether the file changed.
     """
-    if any(entry.task_id == task_id for entry in read_task_list(root, name)):
-        return False
-    path = task_list_path(root, name)
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    separator = "" if not existing or existing.endswith("\n") else "\n"
-    entry = TaskEntry(task_id, " ".join(description.split()))
-    path.write_text(existing + separator + entry.line() + "\n", encoding="utf-8")
+    with _locked(root):
+        if any(entry.task_id == task_id for entry in read_task_list(root, name)):
+            return False
+        path = task_list_path(root, name)
+        existing = path.read_text(encoding="utf-8") if path.is_file() else ""
+        separator = "" if not existing or existing.endswith("\n") else "\n"
+        entry = TaskEntry(task_id, " ".join(description.split()))
+        _replace(path, existing + separator + entry.line() + "\n")
     return True
+
+
+@contextmanager
+def _locked(root: Path) -> Iterator[None]:
+    """One task-list write at a time: each reads, adds and replaces its file."""
+    path = root / ".ww" / "locks" / "feature-task-lists.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write ``path`` whole in one step, never through a link at its name."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.chmod(temporary, 0o644)  # noqa: PTH101 - a committed file
+        Path(temporary).replace(path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise

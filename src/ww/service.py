@@ -113,7 +113,7 @@ from ww.feature_map_steps import (
     run_base_branch,
     writes_maps,
 )
-from ww.features import MapsReport
+from ww.features import MapsDue, MapsReport
 from ww.feedback import FeedbackStore
 from ww.gotos import (
     drop_goto,
@@ -2351,7 +2351,7 @@ class WorkflowService:
             self._require_item_fields(state, snapshot.plan, item)
         active_record = state.item_executions[state.cursor]
         self._refuse_readonly_changes(state, snapshot.plan, item)
-        self._settle_feature_maps(state, snapshot.plan, item, artifact)
+        maps_due = self._settle_feature_maps(state, snapshot.plan, item, artifact)
         if item.parallel_branches:
             require_branches(item, active_record)
         if item.interactive and not active_record.interaction_ended:
@@ -2550,6 +2550,9 @@ class WorkflowService:
             if seeded:
                 items = (*current_items, *seeded)
         self.commit(state, snapshot, items=items)
+        if maps_due is not None:
+            # Only once the completion is recorded: a refused one adds nothing.
+            record_run_tasks(maps_due, state)
         for document in promised_documents:
             self.documents.record_update(
                 document,
@@ -5387,9 +5390,10 @@ class WorkflowService:
         plan: WorkflowPlan,
         item: PlanItem,
         artifact: str | None,
-    ) -> None:
+    ) -> MapsDue | None:
         """Refuse a writing step's completion until the maps are up to date
-        with the run's changes, then add the task to the touched maps' lists.
+        with the run's changes; the maps whose lists take the task once the
+        completion is recorded.
 
         A refusal is an error of the command, like a missing artifact: nothing
         is recorded and no fix attempt is counted.
@@ -5403,11 +5407,11 @@ class WorkflowService:
             self.tasks.read_execution_artifact,
         )
         if due is None:
-            return
+            return None
         refused = refusal(due, artifact)
         if refused is not None:
             raise StateError(refused)
-        record_run_tasks(due, state)
+        return due
 
     def _refuse_readonly_changes(
         self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem
