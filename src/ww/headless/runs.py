@@ -505,12 +505,20 @@ class HeadlessRuns:
                 continue
             path = self.store.path(record)
             record = _started(path) or record
+            if record.finished:
+                continue
             supervisor, agent = self.store.alive(record)
-            if agent:
-                stop_group(record.agent_pid)
+            # The supervisor first: it ends on the signal without writing, so
+            # it cannot record the agent's end, which this stop causes, as an
+            # exit of the agent's own.
             if supervisor:
                 stop_group(record.supervisor_pid)
+            if agent:
+                stop_group(record.agent_pid)
             current = read_record(path) or record
+            if current.finished and current.status != "lost":
+                # It ended by itself before it was stopped: that end stands.
+                continue
             record = replace(current, status="stopped", error=reason, ended_at=_now())
             write_record(path, record)
             stopped.append(record)

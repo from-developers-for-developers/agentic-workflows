@@ -764,3 +764,49 @@ def test_a_reassigned_step_stops_its_old_headless_agent(
     assert first["status"] == "stopped"
     assert first["error"] == "the step was reassigned"
     _ww(project, capsys, "reset", "TASK-1", "--yes")
+
+
+def test_a_stop_keeps_the_end_a_run_recorded_by_itself(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = HeadlessRuns(tmp_path, ProjectConfig(), AgentRegistry())
+    record = LaunchRecord(
+        id="done",
+        task_id="TASK-1",
+        run_id="01-task",
+        item_id="item",
+        step="review",
+        agent="codex",
+        argv=("codex",),
+        workspace=str(tmp_path),
+        started_at="2026-11-09T00:00:00+00:00",
+        status="running",
+        supervisor_pid=999_999,
+        sequence=time.time_ns(),
+    )
+    runs.store.write(record)
+    lock = take(runs.store.supervisor_lock(record))
+    signalled: list[int | None] = []
+
+    def supervisor_ends_first(pid: int | None) -> None:
+        # The agent exited by itself, and its supervisor recorded it, just
+        # before the stop's signal reached it.
+        signalled.append(pid)
+        write_record(
+            runs.store.path(record),
+            LaunchRecord.from_dict(
+                {**record.to_dict(), "status": "exited", "exit_code": 0}
+            ),
+        )
+
+    monkeypatch.setattr("ww.headless.runs.stop_group", supervisor_ends_first)
+    try:
+        stopped = runs.stop("TASK-1", "01-task", reason="the step was reassigned")
+    finally:
+        assert lock is not None
+        os.close(lock)
+
+    assert signalled == [999_999]
+    assert stopped == ()
+    (kept,) = runs.store.runs("TASK-1", "01-task")
+    assert kept.status == "exited" and kept.exit_code == 0
