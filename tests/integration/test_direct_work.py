@@ -443,9 +443,13 @@ def test_status_of_a_task_with_only_direct_work(
 
     text = _run(project, capsys, "status", "TASK-11")
 
-    assert "task id: TASK-11\n" in text
-    assert "step state: direct work only\n" in text
-    assert "direct work: 1\n- Edited the docs. (agent, no commits)\n" in text
+    assert text.rstrip("\n") + "\n" == (
+        "task id: TASK-11\n"
+        "state: direct work only\n"
+        "direct work: 1\n- Edited the docs. (agent, no commits)\n"
+    )
+    data = json.loads(_run(project, capsys, "status", "TASK-11", "--json"))
+    assert data["step_state"] == "direct work only" and data["workflow"] == "none"
 
 
 # --------------------------------------------------------------------------- #

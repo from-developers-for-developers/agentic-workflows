@@ -168,6 +168,7 @@ from ww.replanning import PlanChange, plan_change, planned_extensions
 from ww.replanning import keep_plan as keep_plan_
 from ww.replanning import replan as replan_
 from ww.results import (
+    DIRECT_WORK_ONLY,
     CleanupResult,
     ConfigRefresh,
     InitializationResult,
@@ -3059,7 +3060,7 @@ class WorkflowService:
                 task_id=task_id,
                 workflow="none",
                 step=None,
-                step_state="direct work only",
+                step_state=DIRECT_WORK_ONLY,
                 runtime=self.extensions.config.runtime,
                 agent=None,
                 model="-",

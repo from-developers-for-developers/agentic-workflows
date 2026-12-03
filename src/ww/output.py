@@ -19,7 +19,13 @@ from ww.output_adapters import (
 )
 from ww.output_adapters.markdown import requested_setting_lines
 from ww.plan import PlanItem, WorkflowPlan
-from ww.results import InitializationResult, ItemUpdateResult, ResetResult, TaskStatus
+from ww.results import (
+    DIRECT_WORK_ONLY,
+    InitializationResult,
+    ItemUpdateResult,
+    ResetResult,
+    TaskStatus,
+)
 
 _MARKDOWN = MarkdownOutputAdapter()
 _JSON = JsonOutputAdapter()
@@ -41,6 +47,9 @@ def render_status(status: TaskStatus, json_output: bool) -> str:
         return json.dumps(status.to_dict(), indent=2)
     values = status.to_dict()
     direct_work = values.pop("direct_work", [])
+    if status.step_state == DIRECT_WORK_ONLY:
+        # No run: its workflow, step, agent and model would only say "none".
+        values = {"task_id": status.task_id, "state": DIRECT_WORK_ONLY}
     lines = [f"{key.replace('_', ' ')}: {value}" for key, value in values.items()]
     if direct_work:
         lines.append(f"direct work: {len(direct_work)}")
