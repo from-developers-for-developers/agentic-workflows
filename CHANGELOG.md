@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: a failure recording a turn's tokens no longer fails the stop hook; a stored run without a revision is reported as unreadable instead of failing an assertion; and the usage chart colours a key it does not know as unknown.
 - Fixed: usage collection rewrites its state only when it changed, so an open visualizer no longer reloads its task list every 30 seconds; the state no longer stores each agent log's path or working directory, as its documentation always said; and each log keeps its last 1,000 ww commands rather than all of them.
 - Fixed: `open-task-workspace` checks its task ID, and no task ID segment may start with `-`, since IDs reach git command lines; the git calls that register direct work pass refs after `--end-of-options` and time out instead of hanging a hook.
 - Fixed: debug and feedback records name the project's own workflows, steps and handlers by stable pseudonyms, since a name can say what the project is about; ww's own names stay readable.

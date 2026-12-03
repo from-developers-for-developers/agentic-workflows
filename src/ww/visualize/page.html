@@ -1718,7 +1718,7 @@ function uKeys() {
   const known = usage.versions.map(v => v.version);
   return usage.runs.some(r => r.versions.unknown) ? [...known, "unknown"] : known;
 }
-function uColour(key, keys) { return key === "unknown" ? "var(--faint)" : `var(${U_PALETTE[keys.indexOf(key) % U_PALETTE.length]})`; }
+function uColour(key, keys) { const at = keys.indexOf(key); return key === "unknown" || at < 0 ? "var(--faint)" : `var(${U_PALETTE[at % U_PALETTE.length]})`; }
 function uDay(iso) { return iso.slice(0, 10); }
 function uDate(ms) { return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" }); }
 function uNice(max) { if (max <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(max))); return [1, 2, 2.5, 5, 10].map(m => m * p).find(v => v >= max); }

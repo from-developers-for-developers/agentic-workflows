@@ -70,8 +70,10 @@ def answer_hook(
     if event == "stop":
         decisions = []
         if payload.usage is not None and on_turn is not None:
-            on_turn(payload.usage)
-            decisions.append("turn usage recorded")
+            usage = payload.usage
+            decisions.append(
+                _contained(lambda _: on_turn(usage) or "turn usage recorded", payload)
+            )
         if on_stop is not None:
             decisions.append(_contained(on_stop, payload))
         return HookAnswer("", "; ".join(decisions) or "nothing to answer")

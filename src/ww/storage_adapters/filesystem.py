@@ -197,8 +197,11 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             outdated.append(path)
         for run in stored.runs:
             document = stored.documents[run.run_id]
-            revision = document["revision"]
-            assert isinstance(revision, int)
+            revision = document.get("revision")
+            if not isinstance(revision, int):
+                raise UnreadableTaskError(
+                    f"run {run.run_id!r} of task {task_id!r} has no revision"
+                )
             if not _same_run(document, encode_run_document(task_id, run, revision)):
                 outdated.append(self._run_state_path(task_id, run.run_id, revision))
         return tuple(outdated)
