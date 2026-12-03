@@ -161,7 +161,6 @@ class FileState:
 
     agent: str
     session: str
-    path: str | None = None
     offset: int = 0
     carry: dict[str, Any] = field(default_factory=dict)
     # Each ww command found, in order: [time, task, role, verb].
@@ -171,20 +170,16 @@ class FileState:
     # Tokens waiting for the next ww command, by model ("" for unknown):
     # the counts plus the first and last time.
     pending: dict[str, dict[str, Any]] = field(default_factory=dict)
-    # The working directory the log names.
-    directory: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "agent": self.agent,
             "session": self.session,
-            "path": self.path,
             "offset": self.offset,
             "carry": self.carry,
             "calls": self.calls,
             "spawns": self.spawns,
             "pending": self.pending,
-            "directory": self.directory,
         }
 
     @classmethod
@@ -192,15 +187,11 @@ class FileState:
         return cls(
             agent=str(data.get("agent", "")),
             session=str(data.get("session", "")),
-            path=data.get("path") if isinstance(data.get("path"), str) else None,
             offset=data["offset"] if isinstance(data.get("offset"), int) else 0,
             carry=dict(data.get("carry") or {}),
             calls=[list(call) for call in data.get("calls") or []],
             spawns=dict(data.get("spawns") or {}),
             pending=dict(data.get("pending") or {}),
-            directory=data.get("directory")
-            if isinstance(data.get("directory"), str)
-            else None,
         )
 
 
@@ -279,9 +270,13 @@ class UsageStore:
         )
 
     def save(self, state: UsageState) -> None:
+        """Write the state, unless the file holds it already.
+
+        A collection that found nothing new leaves the file untouched, so a
+        reader that follows it, such as the visualizer, is not told it changed.
+        """
         self.directory.mkdir(parents=True, exist_ok=True)
-        self.storage.locks.atomic_write(
-            self.state_path,
+        text = (
             json.dumps(
                 {
                     **header("usage state"),
@@ -294,8 +289,14 @@ class UsageStore:
                 indent=2,
                 sort_keys=True,
             )
-            + "\n",
+            + "\n"
         )
+        try:
+            if self.state_path.read_text(encoding="utf-8") == text:
+                return
+        except OSError:
+            pass
+        self.storage.locks.atomic_write(self.state_path, text)
 
     def append(self, stretches: Iterable[Stretch]) -> None:
         """Append each stretch to its task's file, or to the outside file."""

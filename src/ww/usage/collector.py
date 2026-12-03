@@ -390,7 +390,6 @@ class Collector:
         # An agent's name may hold a colon (``ext/.../agents:<key>``).
         session = session_key.removeprefix(f"{agent.name}:")
         current = state.files.get(file.key) or FileState(agent.name, session)
-        current.path = str(file.path)
         state.files[file.key] = current
         try:
             stat = file.path.stat()
@@ -404,7 +403,6 @@ class Collector:
                 return 0
             current.offset = reading.offset
             current.carry = reading.carry
-            current.directory = current.directory or reading.directory
             for event in reading.events:
                 if not _readable(event.at):
                     # One bad line must not stop every later collection: the
@@ -447,6 +445,9 @@ class Collector:
             else:
                 self._settle(current, file, _OUTSIDE)
         current.calls.append([at, task, role, call.verb])
+        # Kept to place a subagent's start among its session's commands; a
+        # session's whole history is never needed.
+        del current.calls[:-CALLS_KEPT]
 
     def _usage(self, usage: Usage, current: FileState, file: LogFile) -> None:
         at = instant(usage.at)
@@ -724,6 +725,9 @@ def _spawner(
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+CALLS_KEPT = 1000
 
 
 def _readable(at: object) -> bool:

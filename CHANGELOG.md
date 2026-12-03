@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: usage collection rewrites its state only when it changed, so an open visualizer no longer reloads its task list every 30 seconds; the state no longer stores each agent log's path or working directory, as its documentation always said; and each log keeps its last 1,000 ww commands rather than all of them.
 - Fixed: `open-task-workspace` checks its task ID, and no task ID segment may start with `-`, since IDs reach git command lines; the git calls that register direct work pass refs after `--end-of-options` and time out instead of hanging a hook.
 - Fixed: debug and feedback records name the project's own workflows, steps and handlers by stable pseudonyms, since a name can say what the project is about; ww's own names stay readable.
 - Fixed: `ww migrate --apply` keeps a file's CRLF line endings, refuses to write a file edited since it was read, and creates its temporary file new instead of writing through whatever is at its name; and the upgrade check reads a configuration that does not load from its files, instead of failing with the error that stopped it loading.
