@@ -14,6 +14,7 @@ HookPhase = Literal[
     "before_complete",
     "after_complete",
     "before_complete_workflow",
+    "before_abandon_workflow",
 ]
 PlanItemPhase = Literal[
     "before_start_workflow",
@@ -22,6 +23,7 @@ PlanItemPhase = Literal[
     "before_complete",
     "after_complete",
     "before_complete_workflow",
+    "before_abandon_workflow",
 ]
 HookScope = Literal["global", "workflow", "step"]
 # What a failed ``before_complete`` hook does: stop for the operator, as any
@@ -90,7 +92,7 @@ ExecutionStatus = Literal[
     "interrupted",
     "failed",
     "completed",
-    # Closed by a later start of the same workflow; kept as history.
+    # Closed by a later start on the task; kept as history.
     "abandoned",
 ]
 # A run that is neither finished nor abandoned is the task's open run: it

@@ -102,7 +102,20 @@ def _plan_from_dict(data: Any) -> WorkflowPlan:
         hooks_from=expect_optional_string(data.get("hooks_from"), "hooks_from"),
         gotos=_gotos_from_list(data.get("gotos", [])),
         readonly=data.get("readonly", False),
+        abandon_items=_checked_item_contexts(
+            tuple(
+                _plan_item_from_dict(raw, item_index, data["agent"])
+                for item_index, raw in enumerate(_list(data, "abandon_items"))
+            )
+        ),
     )
+
+
+def _list(data: dict[str, Any], key: str) -> list[Any]:
+    value = data.get(key, [])
+    if not isinstance(value, list):
+        raise ValueError(f"plan {key} must be a list")
+    return value
 
 
 def _gotos_from_list(value: Any) -> tuple[PlannedGoto, ...]:

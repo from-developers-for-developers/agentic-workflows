@@ -75,7 +75,6 @@ def test_the_workflow_collects_agrees_builds_and_records() -> None:
         "record",
     ]
     assert not workflow.needs_hooks_from and workflow.hooks_from is None
-    assert workflow.restartable
     assert _step("approaches").interactive and _step("checks").interactive
     assert [c.label for c in _step("approaches").choices] == ["build", "nothing to do"]
     collect = _step("collect").description

@@ -926,6 +926,7 @@ def _start(context: _Context) -> _Outcome:
             fresh_items=args.fresh_items,
             description=args.description,
             codename=args.codename,
+            keep_uncommitted=args.keep_uncommitted,
         ),
         args.json_output,
     )

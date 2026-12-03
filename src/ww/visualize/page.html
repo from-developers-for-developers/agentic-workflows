@@ -961,7 +961,6 @@ function renderWorkflow(wf) {
   if (wf.hooks_from) meta.push(`<span class="flow"><b>${esc(wf.hooks_from)}</b> lane</span>`);
   if (wf.runtime) meta.push(`<span class="flow">runtime <b>${esc(wf.runtime)}</b></span>`);
   if (wf.modes && wf.modes.length) meta.push(`<span class="flow">mode <b>${esc(wf.modes.join(", "))}</b></span>`);
-  if (wf.restartable) meta.push('<span class="flow">restartable</span>');
   if (wf.recommended_next) meta.push(`<span class="flow">then offers <b>${esc(wf.recommended_next)}</b></span>`);
   if (hasLoop(wf)) meta.push(`<span class="flow" style="color:var(--k-assess)">${ICON.loop} loops</span>`);
   if (nRules) meta.push(`<span class="rules-pill"><span class="sec">§</span>${nRules}</span>`);
@@ -986,6 +985,7 @@ function renderWorkflow(wf) {
       ${wf.inherits ? `<div class="inherited-note">${ICON.from} Steps inherited from <button class="linkbtn" type="button" data-goto="${esc(wf.inherits)}">${esc(wf.inherits)}</button></div>` : ""}
       <div class="rail-wrap">${renderSteps(wf, wf.steps || [], true).replace('class="rail main"', `class="rail main${gotos.length ? " has-arcs" : ""}"`)}</div>
       ${renderLane(wf, "before_complete", "Workflow · before complete")}
+      ${wf.lanes && wf.lanes.before_abandon && wf.lanes.before_abandon.length ? renderLane(wf, "before_abandon", "Run · before abandoned") : ""}
       </div>
     </div>
   </article>`;

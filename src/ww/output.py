@@ -291,6 +291,7 @@ def _stage_label(phase: str) -> str:
         "before_complete": "Before this step is completed",
         "after_complete": "After this step is completed",
         "before_complete_workflow": "Before the workflow is completed",
+        "before_abandon_workflow": "Before the run is abandoned",
     }[phase]
 
 

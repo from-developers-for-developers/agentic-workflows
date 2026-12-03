@@ -113,7 +113,6 @@ workflows:
       - finish: Summarize the change.
 
   - triage: Talk a request through and hand it on.
-    restartable: true
     steps:
       - discuss: Talk the request through with the operator.
         interactive: true

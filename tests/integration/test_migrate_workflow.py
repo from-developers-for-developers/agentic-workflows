@@ -46,7 +46,7 @@ def test_it_detects_applies_resolves_with_the_operator_and_verifies() -> None:
     assert [step.name for step in workflow.steps if step.interactive] == ["resolve"]
     # It edits the configuration in the checkout and commits nothing.
     assert not workflow.readonly and not workflow.hooks
-    assert workflow.runtime == "single" and workflow.restartable
+    assert workflow.runtime == "single"
     assert "migrate --json" in _description("detect")
     assert "migrate --check --deprecations" in _description("detect")
     assert "migrate --apply`" in _description("apply")

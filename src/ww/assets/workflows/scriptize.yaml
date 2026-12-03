@@ -17,7 +17,6 @@ workflows:
     description: >-
       Turns the rules that have no check yet into checks, proven and approved,
       on a branch of their own.
-    restartable: true
     hooks:
       before_start_workflow:
         - ext/ww/git/handlers:is-git-clean: ~

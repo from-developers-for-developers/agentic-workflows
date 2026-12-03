@@ -1313,6 +1313,9 @@ class ExecutionState:
     # for its step to finish.
     gotos: tuple[Goto, ...] = ()
     pending_goto: GotoRequest | None = None
+    # The workflow whose start is abandoning this run: set while the run's
+    # ``before_abandon_workflow`` hooks run, so reaching the end abandons it.
+    abandoned_by: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -1376,6 +1379,11 @@ class ExecutionState:
             **(
                 {"pending_goto": self.pending_goto.to_dict()}
                 if self.pending_goto is not None
+                else {}
+            ),
+            **(
+                {"abandoned_by": self.abandoned_by}
+                if self.abandoned_by is not None
                 else {}
             ),
         }
@@ -1532,5 +1540,8 @@ class ExecutionState:
                 GotoRequest.from_dict(data["pending_goto"])
                 if data.get("pending_goto") is not None
                 else None
+            ),
+            abandoned_by=expect_optional_string(
+                data.get("abandoned_by"), "execution state.abandoned_by"
             ),
         )

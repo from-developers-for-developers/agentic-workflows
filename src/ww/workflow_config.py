@@ -745,9 +745,6 @@ class WorkflowDefinition:
     # The runtime ``start`` uses for this workflow when ``--runtime`` is
     # omitted; it outranks the project default, and the flag outranks it.
     runtime: str | None = None
-    # A new start while this workflow's previous run is unfinished abandons
-    # that run instead of being refused.
-    restartable: bool = False
     # A run changes nothing: its agents only read and execute, ww refuses a
     # completion that changed a file, its rules apply to the branch's change
     # set and report their failures instead of sending work back, and

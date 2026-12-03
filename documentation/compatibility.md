@@ -493,8 +493,7 @@ installed ww together with the operator:
 4. `verify` runs `ww migrate --check --deprecations` and `ww lint` again and
    reports what is left.
 
-It runs in the current checkout with `runtime: single` and is
-`restartable`. Like the setup workflows, it creates no branch, worktree or
+It runs in the current checkout with `runtime: single`. Like the setup workflows, it creates no branch, worktree or
 commit: the changed configuration files are left uncommitted for the
 operator to review and commit. Start it as any workflow, for example
 `ww start MIGRATE-1 --workflow ww-migrate --agent claudecode`.

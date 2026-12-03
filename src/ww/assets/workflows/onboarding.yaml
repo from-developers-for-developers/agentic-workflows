@@ -36,7 +36,6 @@ workflows:
       Learns the repository (purpose, stack, verify commands, CI, review and
       release process, conventions, pitfalls) into project.md.
     runtime: single
-    restartable: true
     role: manager
     recommended_next_workflow: ww-suggest
     steps:
@@ -142,7 +141,6 @@ workflows:
       Designs a minimal setup with you from what ww learned about the project
       and proposes it in full.
     runtime: single
-    restartable: true
     role: manager
     steps:
       - name: gather
@@ -392,7 +390,6 @@ workflows:
       Turns a problem you describe into proposed workflows, modes, rules or
       hooks.
     runtime: single
-    restartable: true
     role: manager
     steps:
       - name: listen
@@ -469,7 +466,6 @@ workflows:
     description: >-
       Proposes rules from the lessons that recur in chosen steps' past results.
     runtime: single
-    restartable: true
     role: manager
     steps:
       - name: choose
@@ -530,7 +526,6 @@ workflows:
       Proposes a script for a step's mechanical work, and the handler that runs
       it.
     runtime: single
-    restartable: true
     role: manager
     steps:
       - name: choose

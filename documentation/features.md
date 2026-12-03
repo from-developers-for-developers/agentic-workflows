@@ -3340,7 +3340,7 @@ workflows:
   of the project. A `scope` step therefore carries no rules of its own, and
   a rule its selection left out stays out.
 
-ww ships one such workflow, `ww-check-rules` (`restartable`): a `scope`
+ww ships one such workflow, `ww-check-rules`: a `scope`
 step works out from the request which rules and which files, if not the
 branch, to check, and a `check` step with `rules: ["*"]` reads the code
 while ww runs the checks and the verifiers judge the rest. Start it as any
@@ -3698,7 +3698,9 @@ the agent's own hooks, installed with `ww hook`, are
 [agent hooks](#agent-hooks). Workflow hooks share the same handler syntax. Global hooks can filter with `workflows`
 and, for step lifecycle phases, `steps`; workflow hooks can filter step lifecycle
 phases with `steps`; step hooks cannot use either filter. The workflow boundary
-positions are `before_start_workflow` and `before_complete_workflow`. They run
+positions are `before_start_workflow`, `before_complete_workflow` and
+`before_abandon_workflow`, the last run only when a later start abandons the
+run (see [Execute a workflow](#execute-a-workflow)). They run
 once in global → workflow order, cannot use `steps`, and cannot be declared at
 step scope. Step lifecycle positions are `before_start`,
 `before_complete`, and `after_complete`, and run in global → workflow → step
@@ -5088,14 +5090,35 @@ ww-agentic-workflows metadata --project
 ```
 
 A task has at most one open run. Starting a workflow on a task whose last
-run is unfinished, failed included, is refused until that run finishes or
-the task is reset, unless the workflow is declared `restartable`: then the
-new start abandons the unfinished run of the same workflow and opens a new
-one, and the abandoned run stays readable in the task's history with its
-items, artifacts, and interactions. This is the natural setting for a
-workflow that is run round after round, such as manual testing over shared
-items. An unfinished run of a different workflow is never abandoned this
-way.
+run is unfinished, failed included, abandons that run, whatever its
+workflow: it stays readable in the task's history with its items,
+artifacts and interactions, and the new run opens. The agent does this only
+when you ask for that workflow; to carry on, it continues the open run.
+
+Before it closes the old run, ww does two things:
+
+- **Uncommitted changes stop the start.** If the old run's workspace has
+  uncommitted changes, the start is refused and lists them. The agent asks
+  you whether to commit them on the current branch, set them aside, discard
+  them or keep them for the new run, does what you choose, and starts again
+  (`--keep-uncommitted` when you keep them).
+- **The run's `before_abandon_workflow` hooks run**, such as returning to the
+  base branch or removing the task's worktree:
+
+  ```yaml
+  hooks:
+    before_abandon_workflow:
+      - ext/ww/git/handlers:return-to-base-branch: ~
+  ```
+
+  They must be automatic (commands or extension handlers), since no agent is
+  there to answer them. If one fails, the old run stays open on it and the
+  start is refused; once you decide, `next <task> --retry` runs it again or
+  `next <task> --force --reason "..."` skips it, and the start can be made
+  again.
+
+The new run reuses the task's branch when its workflow names the same one,
+so it can pick up where the old run stopped.
 
 In the `single` runtime one session does every step, so a completion opens
 the next agent step itself and prints that step's page: the `next` it would

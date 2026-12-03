@@ -445,6 +445,34 @@ class WorkflowPlanCompiler:
                 boundary_hints=summary_hints,
                 annotations=step_annotations(terminal_step),
             )
+        abandon_items: list[PlanItem] = []
+        self._append_hooks(
+            abandon_items,
+            workflow,
+            terminal_step,
+            terminal_step.name,
+            None,
+            "before_abandon_workflow",
+            (),
+            available_values,
+            boundary_hints=workflow_hints,
+        )
+        for item in abandon_items:
+            # ww runs these inside the start that abandons the run, where no
+            # agent is there to take a step or answer for a value.
+            if (
+                item.execution != "automatic"
+                or item.owner != "ww"
+                or item.requires_agent_input
+                or item.on_failure == "fix"
+                or workflow_transition(item) is not None
+                or child_workflow(item) is not None
+            ):
+                raise ConfigurationError(
+                    f"{workflow.name}: before_abandon_workflow hook "
+                    f"{item.name!r} must be a command or an extension handler "
+                    "that needs no agent and no provided value"
+                )
         items = self._mark_child_identity(items)
         items = _resolve_rule_selections(items)
         items = self._verification_templates(workflow, items)
@@ -460,6 +488,7 @@ class WorkflowPlanCompiler:
             recommended_next_workflow=workflow.recommended_next_workflow,
             hooks_from=workflow.hooks_from,
             readonly=workflow.readonly,
+            abandon_items=number_step_paths(tuple(abandon_items)),
         )
         plan = replace(plan, gotos=planned_gotos(workflow, plan.items))
         from ww.assessment_repeats import validate_repeats

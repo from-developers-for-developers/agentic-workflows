@@ -662,6 +662,17 @@ shape. Filters remove an item from the plan entirely. Because `init` is an
 ordinary artifact-producing step in the compiled plan, a first
 declared step can consume its artifact with `artifact_from: init`.
 
+`before_abandon_workflow` hooks compile into the plan's separate
+`abandon_items`, which the run's cursor never reaches on its own. When a later
+`start` abandons the run, `../src/ww/abandonment.py` appends them after the
+run's items with fresh records, points the cursor at the first and sets
+`abandoned_by`; `drain` then runs them with the ordinary executor, so their
+commands keep the durable, recoverable ledger every automatic item has, and
+closes the run as `abandoned` instead of `completed` when the cursor reaches
+the end. Keeping them out of `items` leaves every rule that reads the plan's
+end as completion untouched. They are restricted to automatic items because
+no agent is present inside `start`.
+
 The compiler carries declared values forward after both steps and hooks,
 validates `{{name}}` interpolation data flow, binds available built-ins, and
 preserves unresolved declared inputs for future execution. A plan is therefore

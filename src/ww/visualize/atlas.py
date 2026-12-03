@@ -42,6 +42,7 @@ JSON = dict[str, Any]
 _LANES = {
     "before_start_workflow": "before_start",
     "before_complete_workflow": "before_complete",
+    "before_abandon_workflow": "before_abandon",
 }
 _STEP_HOOK_PHASE = {
     "before_start": "before start",
@@ -126,7 +127,6 @@ def _workflow_header(
         "hooks_from": workflow.hooks_from,
         "runtime": workflow.runtime,
         "manual": workflow.manual,
-        "restartable": workflow.restartable,
         "readonly": workflow.readonly,
         "modes": list(workflow.modes),
         "recommended_next": workflow.recommended_next_workflow,
@@ -160,7 +160,11 @@ class _Workflow:
     nodes: dict[str, JSON] = field(default_factory=dict)
     roots: list[JSON] = field(default_factory=list)
     lanes: dict[str, list[JSON]] = field(
-        default_factory=lambda: {"before_start": [], "before_complete": []}
+        default_factory=lambda: {
+            "before_start": [],
+            "before_complete": [],
+            "before_abandon": [],
+        }
     )
     # The steps a rule selection chooses for, by the selecting step's path.
     selections: dict[str, list[str]] = field(default_factory=dict)
@@ -178,6 +182,8 @@ class _Workflow:
                 self._step_hook(item, by_id)
             elif item.step != "init":
                 self._step(item, definitions)
+        for item in self.plan.abandon_items:
+            self.lanes["before_abandon"].append(_hook(item))
         self._place_gotos()
         for chooser, chosen in self.selections.items():
             for path in chosen:

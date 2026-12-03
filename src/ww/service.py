@@ -13,6 +13,12 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ww.abandonment import (
+    begin_abandonment,
+    finish_abandonment,
+    run_workspace,
+    uncommitted_files,
+)
 from ww.action_execution import (
     ActionExecutor,
 )
@@ -289,7 +295,6 @@ from ww.workflow_config import (
     ConfigurationLoader,
     DocumentDefinition,
     WorkflowConfiguration,
-    WorkflowDefinition,
 )
 from ww.workflow_validation import validate_configuration
 from ww.workspace import relative_workspace, resolve_workspace
@@ -427,6 +432,10 @@ def _headless_pending(page: Instruction) -> bool:
     )
 
 
+# The uncommitted files a refused start names; the rest are counted.
+_SHOWN_FILES = 20
+
+
 class WorkflowService:
     """Advance exactly the immutable plan snapshot persisted for each task."""
 
@@ -535,6 +544,7 @@ class WorkflowService:
         fresh_items: bool = False,
         description: str | None = None,
         codename: str | None = None,
+        keep_uncommitted: bool = False,
     ) -> Instruction:
         self._require_manager("start", caller_role)
         # ``"on_request"`` allows it: an agent starts a task only when asked.
@@ -638,6 +648,7 @@ class WorkflowService:
                         fresh_items=fresh_items,
                         description=description,
                         codename=codename,
+                        keep_uncommitted=keep_uncommitted,
                     ),
                     caller_role,
                 ),
@@ -763,6 +774,7 @@ class WorkflowService:
         fresh_items: bool = False,
         description: str | None = None,
         codename: str | None = None,
+        keep_uncommitted: bool = False,
     ) -> Instruction:
         require_id_not_a_codename(self.tasks, task_id)
         configuration = self._load_configuration()
@@ -803,7 +815,7 @@ class WorkflowService:
             raise ConfigurationError(
                 f"workflow {workflow_name!r} has no executable plan items"
             )
-        self._abandon_for_restart(task_id, workflow)
+        self._abandon_open_run(task_id, workflow_name, keep_uncommitted)
         run_id = self.tasks.next_execution_run_id(task_id, workflow_name)
         workflow_values = dict(bootstrap_values or (("task_id", task_id),))
         if branch_naming_strategy is not None:
@@ -876,12 +888,15 @@ class WorkflowService:
                 + "; update its records, then retry this completion"
             )
 
-    def _abandon_for_restart(self, task_id: str, workflow: WorkflowDefinition) -> None:
-        """Close an unfinished run of a restartable workflow before a new start.
+    def _abandon_open_run(
+        self, task_id: str, workflow_name: str, keep_uncommitted: bool
+    ) -> None:
+        """Abandon the task's unfinished run before a new start (:mod:`ww.abandonment`).
 
-        The run stays in the task's history with everything it recorded; it
-        is only no longer the open run.  An unfinished run of another
-        workflow is never abandoned this way.
+        The run's ``before_abandon_workflow`` hooks run first. A hook that
+        fails leaves the run open, waiting for the operator, and refuses the
+        start; so do uncommitted changes in the run's workspace, unless the
+        operator chose to keep them for the new run.
         """
         runs, _handoff, _revision = self.tasks.read_task_record(task_id)
         active = next(
@@ -889,22 +904,43 @@ class WorkflowService:
         )
         if active is None:
             return
-        if not workflow.restartable or active.workflow != workflow.name:
+        state, snapshot = self.runs.resolve(task_id, runs, active.run_id)
+        if state.abandoned_by is None:
+            if not keep_uncommitted:
+                self._refuse_uncommitted(state, workflow_name)
+            state, snapshot = begin_abandonment(state, snapshot, workflow_name, _now)
+            self.commit(state, snapshot)
+            state, snapshot = self.drain(state, snapshot)
+        if state.status != "abandoned":
             raise StateError(
-                f"task {task_id!r} already has an unfinished run {active.run_id!r} "
-                f"of workflow {active.workflow!r}; continue it with "
-                f"{instruction_command(task_id, role='manager')}. Only the "
-                "operator decides to reset the task instead, or to declare the "
-                "workflow restartable so a new start abandons its earlier run"
+                f"task {task_id!r} cannot start {workflow_name!r} yet: run "
+                f"{state.run_id!r} of {state.workflow!r} stopped in its "
+                "before_abandon_workflow hook"
+                + (f": {state.last_error}" if state.last_error else "")
+                + ". Report this to the operator; when they decide, run "
+                f"{ww_command()} next {task_id} --retry to run the hook again, "
+                f'or {ww_command()} next {task_id} --force --reason "<why>" '
+                "to skip it, then start again"
             )
-        self.commit(
-            replace(
-                active.state,
-                status="abandoned",
-                last_error=f"abandoned by a new start of {workflow.name!r}",
-                updated_at=_now(),
-            ),
-            active.snapshot,
+
+    def _refuse_uncommitted(self, state: ExecutionState, workflow_name: str) -> None:
+        """Stop a start while the abandoned run's workspace has uncommitted changes."""
+        workspace = run_workspace(self.storage.root, state)
+        changed = uncommitted_files(workspace)
+        if not changed:
+            return
+        shown = ", ".join(f"`{path}`" for path in changed[:_SHOWN_FILES]) + (
+            f" and {len(changed) - _SHOWN_FILES} more"
+            if len(changed) > _SHOWN_FILES
+            else ""
+        )
+        raise StateError(
+            f"starting {workflow_name!r} abandons run {state.run_id!r} of "
+            f"{state.workflow!r} on task {state.task_id!r}, and its workspace "
+            f"{workspace} has uncommitted changes: {shown}. Ask the operator what "
+            "to do with them: commit them on the current branch, set them "
+            "aside, discard them, or keep them for the new run. Do what they "
+            "choose, then start again; to keep them, add --keep-uncommitted"
         )
 
     def _seed_shared_items(
@@ -1679,7 +1715,7 @@ class WorkflowService:
                     state, snapshot, model, reasoning, selected_agent
                 )
             return self.render(state, snapshot)
-        if state.status in {"completed", "awaiting_input", "failed"}:
+        if state.status in {"completed", "awaiting_input", "failed", "abandoned"}:
             return self.render(state, snapshot)
         if (
             state.active_item_id
@@ -4310,6 +4346,8 @@ class WorkflowService:
                     self.commit(state, snapshot)
                 return state, snapshot
         state = complete_run(state, plan, _now)
+        if state.abandoned_by is not None:
+            state = finish_abandonment(state, _now)
         self.commit(state, snapshot)
         return state, snapshot
 

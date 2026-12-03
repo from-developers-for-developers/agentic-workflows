@@ -439,6 +439,9 @@ class InstructionBuilder:
             return self._awaiting_input(state, plan)
         if state.status in {"failed", "interrupted"}:
             return self._stopped(state, plan)
+        if state.status == "abandoned" and state.cursor >= len(plan.items):
+            # Its abandon hooks ran to the end of the plan; it is not complete.
+            return _base(state, None)
         if state.cursor >= len(plan.items):
             return replace(
                 _base(state, None, status="completed"),

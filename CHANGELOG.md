@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-03
+
+- Changed: a start on a task whose run is unfinished now abandons that run whatever its workflow, not only for a `restartable` one. It runs the run's new `before_abandon_workflow` hooks first (automatic handlers only; a failure keeps the run open and refuses the start until `next --retry` or `next --force`), and stops first when the run's workspace has uncommitted changes, which the agent settles with the operator (`start --keep-uncommitted` keeps them). `restartable` is deprecated and ignored; `ww migrate --apply` removes it.
+
 ## 2026-12-02
 
 - Added: direct work respects ww/git's task branches and worktrees: `lookup` says to work in the checkout when it is on the task's branch, in the task's worktree when it has one, and otherwise has the agent ask whether to open them, which `ww extension ww/git open-task-workspace <task>` does as a workflow would; commits in a task's worktree are registered on it by the session hooks. `25b6f31`

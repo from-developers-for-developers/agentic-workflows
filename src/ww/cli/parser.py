@@ -414,6 +414,16 @@ def build_parser() -> argparse.ArgumentParser:
     start.add_argument("task_id", nargs="?")
     start.add_argument("-w", "--workflow", required=True)
     start.add_argument(
+        "--keep-uncommitted",
+        action="store_true",
+        dest="keep_uncommitted",
+        help=(
+            "Start even though the run this start abandons left uncommitted "
+            "changes in its workspace; only when the operator chose to keep "
+            "them for the new run."
+        ),
+    )
+    start.add_argument(
         "--fresh-items",
         action="store_true",
         dest="fresh_items",
