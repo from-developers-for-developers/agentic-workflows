@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-03
 
+- Fixed: abandoning a run closes the step it stood on as failed rather than leaving it in progress; a changed workflow no longer stops a run being abandoned, and it is never replanned; the check for uncommitted changes reads renamed and unusually named files correctly, and skips a run whose workspace is gone instead of checking the project root.
 - Fixed: headless runs. A run whose supervisor died (ww stopped, a crash, a restart) is recorded `lost` instead of going on forever, and ww signals a process only while it holds its run's lock, so a process ID the system gave to another program is never stopped. The supervisor always records how a run ended, and its timeouts hold after the agent closes its output. Reassigning a step, forcing past it or abandoning its run stops its headless agent, and one lock lets only one launch at a time check and start, so no step is launched twice and no agent runs past `max_parallel`. Launches made in the same second keep their order, agent logs are readable by their owner only, and a session ID that does not look like one is never put on a command line.
 - Fixed: a Codex worker with `edit` permissions in a worktree may write only what a commit needs in the repository's Git directory, no longer its `hooks/` or `config`, which Git runs or reads outside the sandbox.
 - Fixed: a transcript line with an unreadable time is skipped, rather than stopping usage collection for good.

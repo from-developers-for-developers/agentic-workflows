@@ -76,6 +76,12 @@ def test_a_new_start_abandons_the_unfinished_run_and_keeps_its_history(
     assert first_state is not None
     assert first_state.status == "abandoned"
     assert first_state.last_error == "abandoned by a new start of 'manual'"
+    # The step it stood on is not left in progress in an abandoned run.
+    assert "in_progress" not in {r.status for r in first_state.item_executions}
+    assert any(
+        record.error == "the run was abandoned for 'manual' before this finished"
+        for record in first_state.item_executions
+    )
     assert [item.id for item in service.items("TASK-1", "01-manual")] == ["case-1"]
     assert [item.id for item in service.items("TASK-1")] == ["case-1"]  # seeded
     old = service.instruction("TASK-1", "01-manual")
@@ -229,3 +235,19 @@ def test_restartable_is_deprecated_ignored_and_migrated(
     ) in capsys.readouterr().err
     assert main(["--root", str(tmp_path), "migrate", "--apply"]) == 0
     assert "restartable" not in (tmp_path / "ww.yaml").read_text(encoding="utf-8")
+
+
+def test_uncommitted_files_reads_renames_and_unusual_names(tmp_path: Path) -> None:
+    from ww.abandonment import uncommitted_files
+
+    _git(tmp_path, "init", "-q", "-b", "main", ".")
+    (tmp_path / "old name.txt").write_text("a", encoding="utf-8")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-qm", "s")
+    _git(tmp_path, "mv", "old name.txt", "new -> name.txt")
+    (tmp_path / "caf\u00e9.txt").write_text("b", encoding="utf-8")
+
+    assert set(uncommitted_files(tmp_path) or ()) == {
+        "new -> name.txt",
+        "caf\u00e9.txt",
+    }

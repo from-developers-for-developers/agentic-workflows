@@ -988,8 +988,10 @@ class WorkflowService:
             and state.cursor < len(items)
             and items[state.cursor].owner == "agent"
         ):
+            # Named after this start: the one that began abandoning the run
+            # may have been another workflow's.
             raise AbandonmentAwaitsAgentError(
-                task_id, state.run_id, state.workflow, state.abandoned_by or ""
+                task_id, state.run_id, state.workflow, workflow_name
             )
         if state.status != "abandoned":
             raise StateError(
@@ -1006,7 +1008,7 @@ class WorkflowService:
     def _refuse_uncommitted(self, state: ExecutionState, workflow_name: str) -> None:
         """Stop a start while the abandoned run's workspace has uncommitted changes."""
         workspace = run_workspace(self.storage.root, state)
-        changed = uncommitted_files(workspace)
+        changed = uncommitted_files(workspace) if workspace is not None else None
         if not changed:
             return
         shown = ", ".join(f"`{path}`" for path in changed[:_SHOWN_FILES]) + (
@@ -5999,6 +6001,15 @@ class WorkflowService:
         validate_task_id(task_id)
         with self.tasks.lock_task(task_id):
             state, snapshot = self.load(task_id)
+            if state.abandoned_by is not None:
+                # A run being abandoned only runs the hooks it compiled when it
+                # started; a changed workflow is the next run's business.
+                if replan:
+                    raise StateError(
+                        f"run {state.run_id!r} is being abandoned; it is not "
+                        "replanned"
+                    )
+                return None
             digest, template, change = self._compare_plan(state, snapshot)
             if digest is not None and template is not None:
                 if change is None or keep_plan:

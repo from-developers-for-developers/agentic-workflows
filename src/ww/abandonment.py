@@ -31,14 +31,17 @@ import subprocess
 from dataclasses import replace
 from pathlib import Path
 
+from ww.errors import WwError
 from ww.execution_models import ExecutionState, PlanSnapshot, operation_scope_for
 from ww.execution_models.construction import build_step_projection, new_item_execution
 from ww.plan.models import number_step_paths
 from ww.transitions import Clock, project_steps
 from ww.workspace import resolve_workspace
 
+_UNFINISHED = frozenset({"in_progress", "awaiting_input", "interrupted"})
 
-class AbandonmentAwaitsAgentError(Exception):
+
+class AbandonmentAwaitsAgentError(WwError):
     """The run being abandoned asks the agent for its reports first.
 
     ``start`` catches it outside the task lock and shows the run's page; the
@@ -68,11 +71,20 @@ def begin_abandonment(
 ) -> tuple[ExecutionState, PlanSnapshot]:
     """Append the run's abandon hooks after its items and point the run at them.
 
-    Every earlier record stays as it is: the run's history keeps what it had
-    done and where it stood. Whatever the run was waiting on (an agent, an
+    Every earlier record stays as it is, but for the one the run stood on:
+    left unfinished, it is closed as failed, so no reader takes an abandoned
+    run for one still working. Whatever the run was waiting on (an agent, an
     answer, the operator) is dropped with it.
     """
     plan = snapshot.plan
+    earlier = list(state.item_executions)
+    if state.cursor < len(earlier) and earlier[state.cursor].status in _UNFINISHED:
+        earlier[state.cursor] = replace(
+            earlier[state.cursor],
+            status="failed",
+            error=f"the run was abandoned for {by!r} before this finished",
+            completed_at=now(),
+        )
     start = len(plan.items)
     appended = tuple(
         replace(item, position=start + index)
@@ -83,7 +95,7 @@ def begin_abandonment(
     revised = replace(snapshot, plan=revised_plan)
     scope = f"{operation_scope_for(state)}:abandon"
     records = (
-        *state.item_executions,
+        *earlier,
         *(new_item_execution(state.task_id, scope, item) for item in items[start:]),
     )
     state = replace(
@@ -131,7 +143,7 @@ def uncommitted_files(directory: Path) -> tuple[str, ...] | None:
     """
     try:
         result = subprocess.run(
-            ["git", "status", "--porcelain=v1", "--untracked-files=normal"],
+            ["git", "status", "--porcelain=v1", "-z", "--untracked-files=normal"],
             cwd=directory,
             capture_output=True,
             text=True,
@@ -141,10 +153,25 @@ def uncommitted_files(directory: Path) -> tuple[str, ...] | None:
         return None
     if result.returncode != 0:
         return None
-    return tuple(line[3:] for line in result.stdout.splitlines() if line.strip())
+    # NUL-separated: names are not quoted, and a rename's source follows it.
+    entries = iter(result.stdout.split("\0"))
+    files = []
+    for entry in entries:
+        if len(entry) < 4:  # noqa: PLR2004 - "XY " and at least one character
+            continue
+        files.append(entry[3:])
+        if entry[0] in "RC":
+            next(entries, None)
+    return tuple(files)
 
 
-def run_workspace(root: Path, state: ExecutionState) -> Path:
-    """The directory the run works in: its recorded workspace, else the root."""
+def run_workspace(root: Path, state: ExecutionState) -> Path | None:
+    """The directory the run works in: its recorded workspace, else the root.
+
+    ``None`` when its recorded workspace is gone: nothing there to lose, and
+    the root's changes are not the run's.
+    """
+    if state.working_directory is None:
+        return root
     workspace = resolve_workspace(root, state.working_directory)
-    return workspace if workspace is not None and workspace.is_dir() else root
+    return workspace if workspace is not None and workspace.is_dir() else None
