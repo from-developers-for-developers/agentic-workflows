@@ -24,6 +24,7 @@ from ww.run_reports import (
     issue_title,
     new_issue_url,
     public_name,
+    published,
     record_id,
     redact,
     render_listing,
@@ -210,7 +211,7 @@ def test_the_store_keeps_one_record_per_run_and_marks_reports(tmp_path: Path) ->
     assert path.is_file()
     assert record["id"] == RECORD_1
     assert "task_id" not in record and record["run_id"] == "01-task"
-    assert record["workflow"] == public_name("task")
+    assert record["workflow"] == "task"
     assert record["recorded_at"] == "2026-10-06T07:45:13Z"
     assert record["modes"] == ["economy"]
     assert record["plan_schema_version"] == PLAN_SCHEMA_VERSION
@@ -282,15 +283,13 @@ def test_feedback_records_use_their_own_arrays_and_directory(tmp_path: Path) -> 
     assert record["improvements"] == [{"summary": "Add a test step"}]
     assert "errors" not in record
     rendered = render_record(record, FEEDBACK)
-    assert rendered.startswith(
-        f"# Workflow feedback record: `{public_name('task')}` at 2026-10-06"
-    )
+    assert rendered.startswith("# Workflow feedback record: `task` at 2026-10-06")
     assert "## Workflow improvements\n\n- **Add a test step**" in rendered
     assert "## Application and code problems met during the run\n\nNone." in rendered
 
 
 def test_the_issue_carries_the_record_and_fits_a_prefilled_url(tmp_path: Path) -> None:
-    record = _record(tmp_path)
+    record = published(_record(tmp_path))
 
     assert issue_title(record) == (
         f"Debug report: `{public_name('task')}` run, ww {__version__}, 1 error"
@@ -299,7 +298,11 @@ def test_the_issue_carries_the_record_and_fits_a_prefilled_url(tmp_path: Path) -
     assert f"| Workflow | `{public_name('task')}` |" in body
     assert "- **complete refused a valid artifact** (step `work`): ww error" in body
     assert "<details><summary>Workflow shape</summary>" in body
-    assert "```json\n" + json.dumps(SHAPE, indent=2) + "\n```" in body
+    shape = {
+        "workflow": public_name("task"),
+        "items": [{"name": public_name("work"), "kind": "prompt"}],
+    }
+    assert "```json\n" + json.dumps(shape, indent=2) + "\n```" in body
     assert body.rstrip().endswith("with `ww debug report`._")
 
     url = new_issue_url(record)
@@ -359,8 +362,11 @@ def test_reporting_shows_confirms_and_marks_each_record(tmp_path: Path) -> None:
     assert len(shown) == 2
     assert shown[0].startswith(f"## Report `{RECORD_1}`")
     assert "as a new issue titled `Debug report:" in shown[0]
-    assert issue_body(first) in shown[0]
-    assert created == [(issue_title(first), issue_body(first))]
+    # What is shown and sent hides the project's names; the store keeps them.
+    sent = published(first)
+    assert issue_body(sent) in shown[0] and "`task`" not in shown[0]
+    assert created == [(issue_title(sent), issue_body(sent))]
+    assert store.get(RECORD_1)["workflow"] == "task"
     assert store.get(RECORD_1)["reported"]["url"] == "https://github.com/x/issues/1"
     assert [r["id"] for r in store.unreported()] == [RECORD_2]
 
@@ -383,7 +389,7 @@ def test_without_gh_the_browser_opens_the_prefilled_issue(tmp_path: Path) -> Non
     )
 
     assert [o.status for o in outcomes] == ["cancelled"]
-    assert opened == [new_issue_url(record)]
+    assert opened == [new_issue_url(published(record))]
     assert "Opened the prefilled new-issue page" in shown[1]
     assert store.get(record["id"])["reported"] is None
 
@@ -506,3 +512,33 @@ def test_a_record_keeps_no_project_or_task_data(tmp_path: Path) -> None:
     assert latest is not None
     assert latest["events"][-1]["summary"] == "<task> again, in <path>"
     assert store.latest_for("PROJ-124") is None
+
+
+def test_only_ww_s_own_names_are_published_as_they_are() -> None:
+    assert public_name("ww-plan") == "ww-plan"
+    assert public_name("ww/git") == "ww/git"
+    assert public_name("init") == "init"
+    for name in ("www-site", "wwise-audio", "task"):
+        assert public_name(name).startswith("custom-")
+    assert public_name("task") == public_name("task") != public_name("work")
+
+
+def test_publishing_leaves_the_stored_record_unchanged() -> None:
+    record = {
+        "workflow": "billing",
+        "workflow_shape": {
+            "workflow": "billing",
+            "items": [{"name": "charge", "step": "charge", "handler": "ww-git"}],
+        },
+    }
+    public = published(record)
+    assert public["workflow"] == public_name("billing")
+    assert public["workflow_shape"]["items"] == [
+        {
+            "name": public_name("charge"),
+            "step": public_name("charge"),
+            "handler": "ww-git",
+        }
+    ]
+    assert record["workflow"] == "billing"
+    assert record["workflow_shape"]["items"][0]["name"] == "charge"

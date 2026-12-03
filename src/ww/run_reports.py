@@ -356,13 +356,13 @@ def workflow_shape(plan: WorkflowPlan) -> dict[str, Any]:
     Each item is its name, step, phase, source, kind, owner and role, with
     the handler it registered and its items and children markers; the
     counts come first. Descriptions, prompts, rules, checks and artifacts
-    stay out. Names the project gave, of its workflows, steps and handlers,
-    are replaced by stable pseudonyms (:func:`public_name`): they can tell
-    what the project is about.
+    stay out. The names are kept as the project gave them, for the
+    operator's own records; :func:`published` hides them before a record
+    leaves the machine.
     """
     items = [_item_shape(item) for item in plan.items]
     return {
-        "workflow": public_name(plan.workflow),
+        "workflow": plan.workflow,
         "handoff": plan.handoff,
         "counts": {
             "items": len(items),
@@ -381,18 +381,52 @@ _OWN_ITEMS = frozenset(
 def public_name(name: str) -> str:
     """``name`` if ww gave it, else a pseudonym that is the same for one name.
 
-    ww's own workflows, items and handlers are named ``ww…`` or are the
-    report items; everything else is the project's.
+    ww's own workflows and handlers are named ``ww-…`` or ``ww/…``, and its
+    own items are the ones it adds to every plan; everything else is the
+    project's.
     """
-    if name.startswith("ww") or name in _OWN_ITEMS:
+    if name.startswith(("ww-", "ww/")) or name in _OWN_ITEMS:
         return name
     return "custom-" + hashlib.sha256(name.encode()).hexdigest()[:8]
 
 
+def published(record: Mapping[str, Any]) -> dict[str, Any]:
+    """``record`` as it leaves the machine: the project's names hidden.
+
+    The workflow, and each step, item and handler name of its shape, become
+    :func:`public_name` pseudonyms, since a name can say what the project is
+    about.
+    """
+    public = dict(record)
+    workflow = record.get("workflow")
+    if isinstance(workflow, str) and workflow != "unknown":
+        public["workflow"] = public_name(workflow)
+    shape = record.get("workflow_shape")
+    if isinstance(shape, Mapping):
+        hidden = dict(shape)
+        if isinstance(shape.get("workflow"), str):
+            hidden["workflow"] = public_name(shape["workflow"])
+        hidden["items"] = [
+            {
+                **item,
+                **{
+                    key: public_name(item[key])
+                    for key in ("name", "step", "handler")
+                    if isinstance(item.get(key), str)
+                },
+            }
+            if isinstance(item, Mapping)
+            else item
+            for item in shape.get("items") or []
+        ]
+        public["workflow_shape"] = hidden
+    return public
+
+
 def _item_shape(item: PlanItem) -> dict[str, Any]:
     shape: dict[str, Any] = {
-        "name": public_name(item.name),
-        "step": public_name(item.step) if item.step else item.step,
+        "name": item.name,
+        "step": item.step,
         "phase": item.phase,
         "source": item.source,
         "kind": item.kind,
@@ -400,9 +434,7 @@ def _item_shape(item: PlanItem) -> dict[str, Any]:
         "role": item.role,
     }
     markers: dict[str, Any] = {
-        "handler": public_name(item.registered_handler)
-        if item.registered_handler
-        else None,
+        "handler": item.registered_handler,
         "items": item.item_operation,
         "children": item.child_operation or item.child_stage,
         "interactive": item.interactive or None,
@@ -526,13 +558,13 @@ class RunReportStore:
     ) -> dict[str, Any] | None:
         """Write the run's record from the supplied values; none without them.
 
-        The record names the task by its digest only, the project's workflows
-        and steps by pseudonyms (:func:`public_name`), and every string the
-        agent wrote passes ``redact``. A kind with events takes over the events pending
-        for the task and for ``request_id``, the bootstrap request the run
-        was bound from, and drops their standalone notes records, now that
-        the run's own record holds them. A run that already has its record
-        keeps it: the existing record is returned unchanged.
+        The record names the task by its digest only, and every string the agent
+        wrote passes ``redact``; the project's names are hidden only when it is
+        published (:func:`published`). A kind with events takes over the events
+        pending for the task and for ``request_id``, the bootstrap request the
+        run was bound from, and drops their standalone notes records, now that
+        the run's own record holds them. A run that already has its record keeps
+        it: the existing record is returned unchanged.
         """
         parsed = validate_report_values(
             {
@@ -594,7 +626,7 @@ class RunReportStore:
             **header("run report"),
             "id": record_id(task_id, run_id),
             "kind": self.kind.name,
-            "workflow": public_name(workflow) if workflow else "unknown",
+            "workflow": workflow or "unknown",
             "recorded_at": now or _now(),
             "run_id": run_id,
             "agent": agent,
@@ -1054,7 +1086,9 @@ def report_records(
     """
     outcomes: list[ReportOutcome] = []
     use_gh = gh_available()
-    for record in records:
+    for stored in records:
+        # What is shown is what is sent: the project's names hidden.
+        record = published(stored)
         body = issue_body(record)
         show(
             f"## Report `{record['id']}`\n\nThis will be sent to "

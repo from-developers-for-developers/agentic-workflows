@@ -137,7 +137,7 @@ def test_collection_is_announced_once_asked_at_the_end_and_kept_locally(
     debug = json.loads(
         (tmp_path / ".ww" / "debug" / f"{RECORD_1}.json").read_text("utf-8")
     )
-    assert debug["workflow"] == public_name("task")
+    assert debug["workflow"] == "task"
     assert debug["id"] == RECORD_1 and debug["run_id"] == "01-task"
     assert "task_id" not in debug and "TASK-1" not in json.dumps(debug)
     assert debug["agent"] == "codex"
@@ -149,17 +149,17 @@ def test_collection_is_announced_once_asked_at_the_end_and_kept_locally(
         json.dumps(debug)
     )
     shape = debug["workflow_shape"]
-    assert shape["workflow"] == public_name("task") and shape["handoff"] is False
+    assert shape["workflow"] == "task" and shape["handoff"] is False
     assert shape["counts"] == {"items": 4, "steps": 2, "hooks": 2}
     assert [(item["name"], item["phase"], item["role"]) for item in shape["items"]] == [
         ("init", "step", "worker"),
-        (public_name("work"), "step", "worker"),
+        ("work", "step", "worker"),
         ("assess-ww", "before_complete_workflow", "manager"),
         ("update-workflow-summary", "before_complete_workflow", "worker"),
     ]
     assert shape["items"][1] == {
-        "name": public_name("work"),
-        "step": public_name("work"),
+        "name": "work",
+        "step": "work",
         "phase": "step",
         "source": "step",
         "kind": "prompt",
@@ -369,12 +369,10 @@ def test_the_commands_list_show_and_report_records(
 
     code, out, _ = _run(tmp_path, capsys, "debug", "list")
     assert code == 0
-    assert (
-        f"- `{RECORD_1}` — `{public_name('task')}` at" in out and "not reported" in out
-    )
+    assert f"- `{RECORD_1}` — `task` at" in out and "not reported" in out
     assert "TASK-1" not in out
     code, out, _ = _run(tmp_path, capsys, "debug", "show", RECORD_1)
-    assert code == 0 and out.startswith(f"# Debug record: `{public_name('task')}` at ")
+    assert code == 0 and out.startswith("# Debug record: `task` at ")
     assert "- **next showed a stale page** (step `work`): page named init" in out
     assert "<details><summary>Workflow shape</summary>" in out
     code, out, _ = _run(
