@@ -3284,13 +3284,24 @@ class WorkflowService:
             )
         with self.tasks.lock_task(task_id):
             self._authorize_worker(task_id, caller_role, assignment)
-            state, _ = self.load(task_id)
+            state, snapshot = self.load(task_id)
             if state.status == "completed":
                 raise StateError(
                     f"task {task_id!r} is already completed; its requirements "
                     "cannot be amended"
                 )
-            amendment = Amendment(_now(), caller_role or "operator", amendment_text)
+            # A step whose completion ww accepted and holds records its
+            # artifact as it was written, without this amendment.
+            held = tuple(
+                item.name
+                for item, record in zip(
+                    snapshot.plan.items, state.item_executions, strict=True
+                )
+                if record.held_completion is not None
+            )
+            amendment = Amendment(
+                _now(), caller_role or "operator", amendment_text, held
+            )
             self.tasks.append_amendment(task_id, amendment)
         return amendment
 

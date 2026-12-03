@@ -856,7 +856,17 @@ def _task_requirements(lines: Lines, instruction: Instruction) -> None:
     if amendments:
         lines.extend(["", "Amendments to the requirements, oldest first:", ""])
         lines.extend(
-            f"- {entry.at} · {entry.role}: {entry.text}" for entry in amendments
+            f"- {entry.at} · {entry.role}: {entry.text}"
+            + (
+                " (arrived after ww accepted the completion of "
+                + ", ".join(f"`{step}`" for step in entry.not_reflected_in)
+                + "; not reflected in "
+                + ("its artifact" if len(entry.not_reflected_in) == 1 else "theirs")
+                + ")"
+                if entry.not_reflected_in
+                else ""
+            )
+            for entry in amendments
         )
 
 

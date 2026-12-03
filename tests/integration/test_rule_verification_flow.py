@@ -1016,3 +1016,24 @@ def test_forcing_past_a_failed_verifier_records_the_step_without_its_rules(
     artifact = _artifact(root)
     assert "## Result\n\nBuilt." in artifact
     assert "(`develop/1`): cannot be judged" in artifact
+
+
+def test_an_amendment_after_a_held_completion_says_that_step_missed_it(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    service, held = _developed(root)
+    assert held.completion_held is True
+
+    amendment = service.amend("TASK-1", "Also log every greeting.")
+
+    assert amendment.not_reflected_in == ("develop",)
+    _report(service, PASS)
+    page = service.instruction("TASK-1")
+    assert page.item_name == "check"
+    assert (
+        ": Also log every greeting. (arrived after ww accepted the completion of "
+        "`develop`; not reflected in its artifact)"
+    ) in _markdown(page)
+    stored = service.tasks.read_amendments("TASK-1")
+    assert stored[0].not_reflected_in == ("develop",)

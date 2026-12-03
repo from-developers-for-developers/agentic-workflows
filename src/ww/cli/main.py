@@ -1731,10 +1731,19 @@ def _amend(context: _Context) -> _Outcome:
     )
     if args.json_output:
         return _Outcome(_json(amendment.to_dict()))
+    held = ", ".join(f"`{step}`" for step in amendment.not_reflected_in)
     return _Outcome(
         f"Recorded an amendment to the requirements of {context.task_id} "
         f"({amendment.role}, {amendment.at}). Later pages list it under the "
-        "task requirements.\n"
+        "task requirements."
+        + (
+            f" ww had already accepted the completion of {held}, so it is not "
+            "reflected there; later pages say so, for the next steps to "
+            "account for it."
+            if held
+            else ""
+        )
+        + "\n"
     )
 
 
