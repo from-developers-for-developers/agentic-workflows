@@ -981,3 +981,38 @@ def test_a_parallel_step_s_verifier_is_a_plain_step(tmp_path: Path) -> None:
     state, _ = service.load("TASK-1")
     review = next(each for each in state.steps if each.path == "review")
     assert review.status == "completed"
+
+
+def test_forcing_past_a_failed_verifier_records_the_step_without_its_rules(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    service = _started(root, runtime="auto")
+    service.next("TASK-1", caller_role="manager")
+    (root / "app.py").write_text("print(1)\n", encoding="utf-8")
+    service.complete(
+        "TASK-1",
+        artifact="Built.",
+        summary_for_next="Built.",
+        caller_role="worker",
+        assignment=assignment_token(service, "TASK-1"),
+    )
+    service.next("TASK-1", caller_role="manager")
+    service.fail(
+        "TASK-1",
+        "the verifier cannot judge this change",
+        caller_role="worker",
+        assignment=assignment_token(service, "TASK-1"),
+    )
+    assert "waive the rules it judges for `develop`" in service.force_target("TASK-1")
+
+    service.next(
+        "TASK-1", caller_role="manager", force=True, force_reason="cannot be judged"
+    )
+    page = service.next("TASK-1", caller_role="manager")
+
+    # The held completion is recorded, not verified again by a new verifier.
+    assert page.item_name == "check"
+    artifact = _artifact(root)
+    assert "## Result\n\nBuilt." in artifact
+    assert "(`develop/1`): cannot be judged" in artifact

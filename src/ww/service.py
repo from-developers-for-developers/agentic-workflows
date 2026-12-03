@@ -189,10 +189,12 @@ from ww.rule_stats import RuleStatsStore, evaluations
 from ww.rule_store import RuleStore
 from ww.rule_verification import (
     close_round,
+    effective_hints,
     hold_completion,
     index_of,
     judged_now,
     judged_report,
+    judged_rules,
     open_verification_round,
     parse_rule_results,
     record_not_applicable,
@@ -1726,6 +1728,7 @@ class WorkflowService:
                 if state.cursor >= len(snapshot.plan.items):
                     raise StateError("failed task has no current item to force past")
                 self._stop_skipped(state, snapshot)
+                state = self._waive_verified_rules(state, snapshot, force_reason)
                 state = skip_failed_item(state, snapshot.plan, _now, force_reason)
                 self.commit(state, snapshot)
             else:
@@ -1906,6 +1909,15 @@ class WorkflowService:
             if state.cursor >= len(items):
                 raise StateError(
                     f"{state.status} task has no current item to force past"
+                )
+            verifies = items[state.cursor].verifies
+            if verifies is not None and state.status == "failed":
+                step = items[index_of(snapshot.plan, verifies.item_id)]
+                return (
+                    f"skip the failed verifier `{items[state.cursor].name}` and "
+                    f"waive the rules it judges for `{step.name}`: its held "
+                    "completion is recorded without them, and the artifact "
+                    "records the waiver"
                 )
             return (
                 f"skip the {state.status} item `{items[state.cursor].name}` "
@@ -5531,6 +5543,37 @@ class WorkflowService:
     def _validate_caller_role(caller_role: CallerRole | None) -> None:
         if caller_role is not None and caller_role not in CALLER_ROLES:
             raise StateError("caller role must be 'manager' or 'worker'")
+
+    @staticmethod
+    def _waive_verified_rules(
+        state: ExecutionState, snapshot: PlanSnapshot, reason: str | None
+    ) -> ExecutionState:
+        """Waive, for the step it verifies, the rules a forced-past verifier judged.
+
+        Its step's completion is held for them; skipping the verifier alone
+        would send that completion to a new verifier of the same rules. Waived,
+        the completion is recorded without them, and its artifact names the
+        waiver with ``reason``, as a waived check's does.
+        """
+        plan = snapshot.plan
+        verifier = plan.items[state.cursor]
+        target = verifier.verifies
+        if target is None:
+            return state
+        index = index_of(plan, target.item_id)
+        step = plan.items[index]
+        waived = [
+            rule.id
+            for rule in judged_rules(step)
+            if effective_hints(rule, step) == target.hints
+        ]
+        records = list(state.item_executions)
+        waivers = dict(records[index].checks_waived)
+        waivers.update(
+            dict.fromkeys(waived, reason or "the operator forced the verifier past")
+        )
+        records[index] = replace(records[index], checks_waived=tuple(waivers.items()))
+        return replace(state, item_executions=tuple(records))
 
     def _stop_skipped(self, state: ExecutionState, snapshot: PlanSnapshot) -> None:
         """Stop the headless runs of the item ``--force`` skips."""
