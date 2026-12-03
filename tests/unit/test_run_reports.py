@@ -296,7 +296,10 @@ def test_the_issue_carries_the_record_and_fits_a_prefilled_url(tmp_path: Path) -
     )
     body = issue_body(record)
     assert f"| Workflow | `{public_name('task')}` |" in body
-    assert "- **complete refused a valid artifact** (step `work`): ww error" in body
+    assert (
+        f"- **complete refused a valid artifact** (step `{public_name('work')}`): "
+        "ww error" in body
+    )
     assert "<details><summary>Workflow shape</summary>" in body
     shape = {
         "workflow": public_name("task"),
@@ -521,11 +524,17 @@ def test_only_ww_s_own_names_are_published_as_they_are() -> None:
     for name in ("www-site", "wwise-audio", "task"):
         assert public_name(name).startswith("custom-")
     assert public_name("task") == public_name("task") != public_name("work")
+    for own in ("fix-rule-violations", "children", "assess", "assess-ww"):
+        assert public_name(own) == own
+    assert public_name("work-verify-2") == public_name("work") + "-verify-2"
 
 
 def test_publishing_leaves_the_stored_record_unchanged() -> None:
     record = {
         "workflow": "billing",
+        "modes": ["economy"],
+        "errors": [{"summary": "Broke", "step": "charge"}, {"summary": "No step"}],
+        "events": [{"source": "operator", "summary": "Slow", "step": "refund"}],
         "workflow_shape": {
             "workflow": "billing",
             "items": [{"name": "charge", "step": "charge", "handler": "ww-git"}],
@@ -540,5 +549,12 @@ def test_publishing_leaves_the_stored_record_unchanged() -> None:
             "handler": "ww-git",
         }
     ]
+    assert public["errors"] == [
+        {"summary": "Broke", "step": public_name("charge")},
+        {"summary": "No step"},
+    ]
+    assert public["events"][0]["step"] == public_name("refund")
+    assert public["modes"] == ["economy"]
     assert record["workflow"] == "billing"
     assert record["workflow_shape"]["items"][0]["name"] == "charge"
+    assert record["errors"][0]["step"] == "charge"

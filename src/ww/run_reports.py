@@ -35,7 +35,12 @@ from ww.errors import StateError
 from ww.migrations.data import current_version, header, upgrade
 from ww.project_config import ProjectConfig, load_project_config
 from ww.variables import task_slug
-from ww.workflow_config import INIT_STEP_NAME, HandlerDefinition, ProvidedVariable
+from ww.workflow_config import (
+    FIX_RULE_VIOLATIONS,
+    INIT_STEP_NAME,
+    HandlerDefinition,
+    ProvidedVariable,
+)
 
 if TYPE_CHECKING:
     from ww.plan.models import PlanItem, WorkflowPlan
@@ -374,8 +379,20 @@ def workflow_shape(plan: WorkflowPlan) -> dict[str, Any]:
 
 
 _OWN_ITEMS = frozenset(
-    {INIT_STEP_NAME, "assess-ww", ABANDON_FEEDBACK_ITEM, "update-workflow-summary"}
+    {
+        INIT_STEP_NAME,
+        "assess-ww",
+        ABANDON_FEEDBACK_ITEM,
+        "update-workflow-summary",
+        FIX_RULE_VIOLATIONS,
+        # ``plan.constructs.CHILDREN_RUN_STEP_NAME``: a children flow's run.
+        "children",
+        # The name ww reserves for a step's assessment.
+        "assess",
+    }
 )
+# A judged rule's verifier: the step's own name, then ww's suffix.
+_VERIFIER = re.compile(r"(.+)(-verify-\d+)")
 
 
 def public_name(name: str) -> str:
@@ -387,17 +404,31 @@ def public_name(name: str) -> str:
     """
     if name.startswith(("ww-", "ww/")) or name in _OWN_ITEMS:
         return name
+    verifier = _VERIFIER.fullmatch(name)
+    if verifier is not None:
+        return public_name(verifier.group(1)) + verifier.group(2)
     return "custom-" + hashlib.sha256(name.encode()).hexdigest()[:8]
 
 
 def published(record: Mapping[str, Any]) -> dict[str, Any]:
     """``record`` as it leaves the machine: the project's names hidden.
 
-    The workflow, and each step, item and handler name of its shape, become
-    :func:`public_name` pseudonyms, since a name can say what the project is
-    about.
+    The workflow, each step, item and handler name of its shape, and the
+    step each entry and event names become :func:`public_name` pseudonyms,
+    since a name can say what the project is about; an entry's step and the
+    shape's then match.
     """
-    public = dict(record)
+    public = {
+        key: [
+            {**entry, "step": public_name(entry["step"])}
+            if isinstance(entry, Mapping) and isinstance(entry.get("step"), str)
+            else entry
+            for entry in value
+        ]
+        if isinstance(value, list)
+        else value
+        for key, value in record.items()
+    }
     workflow = record.get("workflow")
     if isinstance(workflow, str) and workflow != "unknown":
         public["workflow"] = public_name(workflow)
