@@ -25,6 +25,8 @@ from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from packaging.version import InvalidVersion, Version
+
 from ww import __version__
 from ww.errors import StateError
 from ww.executable import ww_command
@@ -106,6 +108,13 @@ def upgrade(
     if _editable_install():
         raise StateError("This editable ww installation has no Git checkout to update")
     include_pre = allows_prereleases(__version__, pre=pre)
+    target = _package_target(include_pre)
+    if target == _NOTHING_NEWER:
+        return f"ww {__version__} is already the newest version.\n"
+    notes = _gate(project, __version__, target, force)
+    # What was checked is what is installed: the release itself, or without
+    # one, nothing past the installed major version unless forced.
+    requirement = _requirement(target, force)
     metadata = Path(sys.prefix) / "pipx_metadata.json"
     if metadata.is_file():
         try:
@@ -125,11 +134,13 @@ def upgrade(
         pipx = shutil.which("pipx")
         if pipx is None:
             raise StateError("This ww is managed by pipx, but pipx is not on PATH")
-        command = [pipx, "upgrade", environment]
+        # ``runpip`` keeps what was injected into the environment, and unlike
+        # ``pipx upgrade`` takes a pinned requirement.
+        command = [pipx, "runpip", environment, "install", "--upgrade", requirement]
         if include_pre:
-            command.append("--pip-args=--pre")
+            command.append("--pre")
     else:
-        command = [sys.executable, "-m", "pip", "install", "--upgrade", PACKAGE_NAME]
+        command = [sys.executable, "-m", "pip", "install", "--upgrade", requirement]
         if include_pre:
             command.append("--pre")
     environment_variables = None
@@ -138,18 +149,36 @@ def upgrade(
             **os.environ,
             "PIPX_HOME": str(Path(sys.prefix).parent.parent),
         }
-    target = _package_target(include_pre) if project else None
-    notes = _gate(project, __version__, target, force)
     output = _run(command, env=environment_variables)
     return f"ww upgrade finished.\n{output}\n{notes}{_after(project)}"
 
 
+_NOTHING_NEWER = ""
+
+
 def _package_target(include_pre: bool) -> str | None:
-    """The release pip or pipx is about to install, or ``None`` offline."""
+    """The release to install; ``None`` offline, ``_NOTHING_NEWER`` when current."""
     releases = fetch_releases()
     if releases is None:
         return None
-    return latest_compatible(releases, __version__, pre=include_pre)
+    return latest_compatible(releases, __version__, pre=include_pre) or _NOTHING_NEWER
+
+
+def _requirement(target: str | None, force: bool) -> str:
+    """The pip requirement that installs ``target``, the release the gate checked.
+
+    Unknown, it stays within the installed major version, which the gate
+    never has to check, unless ``force`` lets it cross.
+    """
+    if target:
+        return f"{PACKAGE_NAME}=={target}"
+    if force:
+        return PACKAGE_NAME
+    try:
+        major = Version(__version__).major
+    except InvalidVersion:
+        return PACKAGE_NAME
+    return f"{PACKAGE_NAME}<{major + 1}"
 
 
 def _checkout_version(checkout: Path, ref: str) -> str | None:
@@ -182,8 +211,10 @@ def _gate(
         return ""
     if target is None:
         return (
-            "ww could not tell which version this installs, so it did not check "
-            "this project against a new major version.\n"
+            "ww could not reach the package index to tell which version this "
+            "installs, so it did not check this project against a new major "
+            "version"
+            + (" (--force).\n" if force else "; it stays within the installed one.\n")
         )
     if not crosses_major(current, target):
         return ""

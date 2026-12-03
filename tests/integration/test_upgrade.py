@@ -71,7 +71,15 @@ def test_cli_upgrade_preserves_channel(
     monkeypatch.setattr(upgrades, "__version__", version)
     assert main(["--root", str(tmp_path), "upgrade"]) == 0
     command, _ = package_install[0]
-    assert command[:5] == [upgrades.sys.executable, "-m", "pip", "install", "--upgrade"]
+    major = int(version.split(".")[0])
+    assert command[:6] == [
+        upgrades.sys.executable,
+        "-m",
+        "pip",
+        "install",
+        "--upgrade",
+        f"ww-agentic-workflows<{major + 1}",
+    ]
     assert ("--pre" in command) is pre
     assert "finished" in capsys.readouterr().out
     assert not (tmp_path / ".ww").exists()
@@ -94,7 +102,15 @@ def test_explicit_pre_and_pipx_suffix_use_the_owning_environment(
     monkeypatch.setattr(upgrades.shutil, "which", lambda _: "/bin/pipx")
     upgrades.upgrade(pre=True)
     command, kwargs = package_install[0]
-    assert command == ["/bin/pipx", "upgrade", prefix.name, "--pip-args=--pre"]
+    assert command == [
+        "/bin/pipx",
+        "runpip",
+        prefix.name,
+        "install",
+        "--upgrade",
+        f"ww-agentic-workflows<{int(upgrades.__version__.split('.')[0]) + 1}",
+        "--pre",
+    ]
     assert kwargs["env"]["PIPX_HOME"] == str(tmp_path / "pipx")
 
 
@@ -240,6 +256,7 @@ def test_force_installs_the_new_major_version_and_says_what_it_overrode(
     assert package_install
     assert "ww upgrade finished." in output
     assert "Upgraded with --force although ww 2.0.0 refuses:" in output
+    assert "ww-agentic-workflows==2.0.0" in package_install[0][0]
     assert "- L-1 (open run " in output
 
 
@@ -276,7 +293,29 @@ def test_an_unknown_target_is_said_rather_than_checked(
     (tmp_path / "ww.yaml").write_text(LEGACY, encoding="utf-8")
 
     assert main(["--root", str(tmp_path), "upgrade"]) == 0
-    assert "ww could not tell which version this installs" in capsys.readouterr().out
+    assert "did not check this project against a new major version; it stays " in (
+        capsys.readouterr().out
+    )
+
+
+def test_the_checked_release_is_the_one_installed(
+    tmp_path: Path, package_install, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _target(monkeypatch, "1.10.0")
+
+    assert main(["--root", str(tmp_path), "upgrade"]) == 0
+    command, _ = package_install[0]
+    assert "ww-agentic-workflows==1.10.0" in command
+
+
+def test_nothing_is_installed_when_ww_is_already_the_newest(
+    tmp_path: Path, package_install, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    _target(monkeypatch, "")
+
+    assert main(["--root", str(tmp_path), "upgrade"]) == 0
+    assert not package_install
+    assert "is already the newest version" in capsys.readouterr().out
 
 
 def test_the_readiness_rule_uses_this_builds_removed_in(
