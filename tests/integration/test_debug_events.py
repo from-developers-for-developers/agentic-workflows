@@ -11,7 +11,7 @@ import pytest
 from tests.workflow_helpers import configured_service
 from ww.cli import main
 from ww.errors import StateError
-from ww.run_reports import DEBUG, record_id, render_listing, render_record
+from ww.run_reports import DEBUG, public_name, record_id, render_listing, render_record
 from ww.service import WorkflowService
 
 WORKFLOW = """workflows:
@@ -210,7 +210,7 @@ def test_the_operator_notes_a_task_without_a_completed_run(
     assert event["summary"] == "The start page repeated itself"
     assert event["detail"] == "Twice."
     notes = _record(tmp_path, NOTES_1)
-    assert notes["kind"] == "debug" and notes["workflow"] == "task"
+    assert notes["kind"] == "debug" and notes["workflow"] == public_name("task")
     assert notes["agent"] == "codex" and notes["run_id"] == "notes"
     assert "task_id" not in notes
     assert notes["errors"] == [] and notes["events"] == [event]
@@ -252,7 +252,7 @@ def test_the_operator_notes_a_request_and_a_record(
     notes_id = record_id(request_id, "notes")
     assert code == 0 and f"standalone record `{notes_id}`" in out
     notes = _record(tmp_path, notes_id)
-    assert notes["workflow"] == "jira-task" and "task_id" not in notes
+    assert notes["workflow"] == public_name("jira-task") and "task_id" not in notes
     assert notes["events"][0]["summary"] == "Jira page unclear"
 
     code, out, _ = _run(

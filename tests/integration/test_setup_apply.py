@@ -419,7 +419,7 @@ def test_a_failed_write_puts_every_file_back_and_leaves_no_temporary_file(
     replace = Path.replace
 
     def failing_replace(self: Path, target: Path) -> Path:
-        if self.name.endswith(".json.ww-tmp"):
+        if ".json." in self.name and self.name.endswith(".ww-tmp"):
             raise PermissionError(13, "Permission denied", str(target))
         return replace(self, target)
 
