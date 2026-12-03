@@ -52,7 +52,6 @@ from ww.direct_work import (
     DirectCommit,
     DirectWork,
     reconciled_summary,
-    unseen_commits,
 )
 from ww.errors import StateError
 from ww.extensions.store import ExtensionStore
@@ -171,6 +170,10 @@ def begin_session(
     head = (_git(where, "rev-parse", "HEAD") or "").strip()
     if not top or not head:
         return "not registering: not a git checkout with a commit"
+    if not _same_repository(where, storage.root):
+        # A submodule, a vendored or a sibling checkout: its commits are not
+        # this project's work.
+        return "not registering: the session works outside this project"
     if not (_git(where, "config", "user.email") or "").strip():
         return "not registering: git has no user.email"
     _prune(path.parent.parent)
@@ -227,7 +230,9 @@ def register_session_commits(
         owner = branches.get(branch)
         if owner is None or branch == current or previous.get(branch) == sha:
             continue
-        commits = _branch_commits(storage, extensions, owner, record.started_at)
+        commits = _branch_commits(
+            storage, where, record, owner, previous.get(branch), sha, authored
+        )
         if commits:
             _append(storage, extensions, owner, commits)
             counts.append(f"{len(commits)} commit(s) on {owner}")
@@ -299,36 +304,52 @@ def _register_checkout(
 
 
 def _branch_commits(
-    storage: Storage, extensions: ExtensionRegistry, task_id: str, since: str
+    storage: Storage,
+    where: Path,
+    record: SessionRecord,
+    task_id: str,
+    previous: str | None,
+    tip: str,
+    authored: list[str],
 ) -> tuple[DirectCommit, ...]:
-    """The commits on ``task_id``'s branch ww has not seen, made since ``since``.
+    """The local user's new commits on ``task_id``'s branch since the last check.
 
-    The same search ``record`` makes: the branch since its base, less what ww
-    knows and what a run of the task made.
+    Read from the tip the branch had at the last check, on its first-parent
+    line, with the same filters as the session's own checkout: the commit's
+    author is the local user and its author date is after the last check. A
+    rebase or a pull moves the tip with commits that fail them (rebased ones
+    keep their author date, pulled ones their author), so neither is
+    registered as the session's work.
     """
-    tasks = storage.task_persistence
-    try:
-        runs, _, _ = tasks.read_task_record(task_id)
-        registered = tasks.read_direct_work(task_id)
-    except (StateError, ValueError, OSError):
+    since = previous if previous is not None else record.head
+    candidates = _new_commits(where, f"{since}..{tip}", record.checked_at)
+    if not candidates:
         return ()
+    try:
+        runs, _, _ = storage.task_persistence.read_task_record(task_id)
+    except (StateError, ValueError, OSError):
+        runs = ()
     windows = []
     for run in runs:
         start = _moment(run.state.created_at)
-        end = _moment(run.state.updated_at)
-        if start is not None:
-            closed = run.state.status in CLOSED_RUN_STATUSES
-            windows.append((start, end if closed else None))
-    started = _moment(since)
-    return tuple(
-        commit
-        for commit in unseen_commits(
-            storage.root, extensions.config, task_id, registered, windows
-        )
-        if started is not None
-        and (moment := _moment(commit.committed_at)) is not None
-        and moment >= started
-    )
+        last = _moment(run.state.updated_at)
+        if start is None or last is None:
+            continue
+        closed = run.state.status in CLOSED_RUN_STATUSES
+        windows.append((start, last if closed else last + OPEN_RUN_GRACE))
+    registered = _registered_commits(storage)
+    commits = []
+    for commit, authored_at, _ in candidates:
+        key = f"{authored_at} {commit.subject}"
+        if (
+            commit.sha in registered
+            or key in authored
+            or _inside(commit.committed_at, tuple(windows))
+        ):
+            continue
+        authored.append(key)
+        commits.append(commit)
+    return tuple(commits)
 
 
 def _task_branches(storage: Storage) -> dict[str, str]:
@@ -370,11 +391,22 @@ def _append(
 ) -> str:
     """Append one ``session`` entry; without a task, claim a new one for it."""
     tasks = storage.task_persistence
-    entry = DirectWork(_now(), reconciled_summary(commits), "session", commits)
     if task_id is not None:
         with tasks.lock_task(task_id):
-            tasks.append_direct_work(task_id, entry)
+            # Another session's hook may have registered them meanwhile.
+            known = {
+                commit.sha
+                for work in tasks.read_direct_work(task_id)
+                for commit in work.commits
+            }
+            fresh = tuple(commit for commit in commits if commit.sha not in known)
+            if fresh:
+                tasks.append_direct_work(
+                    task_id,
+                    DirectWork(_now(), reconciled_summary(fresh), "session", fresh),
+                )
         return task_id
+    entry = DirectWork(_now(), reconciled_summary(commits), "session", commits)
     for candidate in candidate_task_ids(extensions.task_format()):
         with tasks.lock_task(candidate):
             if task_id_claimed(candidate, tasks=tasks, extensions=extensions):
@@ -418,9 +450,16 @@ def _prune(sessions: Path) -> None:
 def _session_commits(
     where: Path, record: SessionRecord
 ) -> tuple[tuple[DirectCommit, str, str], ...]:
-    """The local user's commits written since the last check.
+    """The local user's commits written in the checkout since the last check."""
+    return _new_commits(where, f"{record.head}..HEAD", record.checked_at)
 
-    Each with its author date and its message.
+
+def _new_commits(
+    where: Path, revisions: str, since: str
+) -> tuple[tuple[DirectCommit, str, str], ...]:
+    """The local user's first-parent commits in ``revisions`` authored after ``since``.
+
+    Each with its author date and its message, oldest first.
     """
     user = (_git(where, "config", "user.email") or "").strip().lower()
     output = _git(
@@ -429,9 +468,10 @@ def _session_commits(
         "--reverse",
         "--first-parent",
         f"--format={_LOG_FORMAT}",
-        f"{record.head}..HEAD",
+        "--end-of-options",
+        revisions,
     )
-    checked = _moment(record.checked_at)
+    checked = _moment(since)
     commits = []
     for chunk in (output or "").split("\x1e"):
         fields = chunk.strip("\n").split("\x1f")
@@ -445,6 +485,19 @@ def _session_commits(
             continue
         commits.append((DirectCommit(sha, subject, committed_at), authored_at, message))
     return tuple(commits)
+
+
+def _same_repository(where: Path, root: Path) -> bool:
+    """Whether ``where`` is a checkout or worktree of the repository at ``root``."""
+
+    def common(directory: Path) -> str:
+        found = _git(
+            directory, "rev-parse", "--path-format=absolute", "--git-common-dir"
+        )
+        return str(Path(found.strip()).resolve()) if found and found.strip() else ""
+
+    mine = common(root)
+    return bool(mine) and common(where) == mine
 
 
 def _registered_commits(storage: Storage) -> dict[str, tuple[str, str]]:

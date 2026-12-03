@@ -403,3 +403,70 @@ def test_a_commit_in_a_tasks_worktree_is_registered_on_that_task(
         "registered 1 commit(s) on TASK-5",
         "no new commits",
     ]
+
+
+def test_a_session_in_another_repository_is_not_registered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path / "project")
+    other = _project(tmp_path / "vendored")
+    _hook(root, monkeypatch, capsys, "session-start", cwd=other)
+    _commit(other, "a.txt", "Not this project's work")
+    _hook(root, monkeypatch, capsys, "stop", cwd=other)
+
+    assert Storage(root).task_persistence.task_ids() == ()
+    assert "not registering: the session works outside this project" in _decisions(root)
+
+
+def _commit_as(
+    root: Path, name: str, message: str, email: str, authored_at: str | None = None
+) -> str:
+    (root / name).write_text(name, encoding="utf-8")
+    _git(root, "add", "-A")
+    environment = {
+        **os.environ,
+        "GIT_AUTHOR_EMAIL": email,
+        "GIT_COMMITTER_EMAIL": email,
+    }
+    if authored_at is not None:
+        environment["GIT_AUTHOR_DATE"] = authored_at
+    subprocess.run(
+        ["git", "commit", "-qm", message],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        env=environment,
+    )
+    return _git(root, "rev-parse", "HEAD")
+
+
+def test_a_task_branch_moved_by_others_or_a_rebase_registers_only_new_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, WORKTREES)
+    (root / ".gitignore").write_text(".ww/\n.claude/\nwt/\n", encoding="utf-8")
+    _hook(root, monkeypatch, capsys, "session-start")
+    _open(root, capsys, "TASK-5")
+    worktree = root / "wt/TASK-5"
+    _hook(root, monkeypatch, capsys, "stop")
+    # A pulled commit by someone else, and one of mine written long ago (as a
+    # rebase keeps it): neither is this session's work.
+    _commit_as(worktree, "x.txt", "TASK-5: A colleague's change", "them@e.st")
+    _commit_as(worktree, "y.txt", "TASK-5: Rebased", "me@e.st", "2001-01-01T00:00:00")
+    mine = _commit(worktree, "z.txt", "TASK-5: My change")
+    _hook(root, monkeypatch, capsys, "stop")
+    _hook(root, monkeypatch, capsys, "stop")
+
+    assert _sha_lists(root, "TASK-5") == [[mine]]
+
+
+def test_commits_registered_meanwhile_are_not_appended_twice(project: Path) -> None:
+    from ww.direct_work import DirectCommit
+    from ww.session_work import _append
+
+    storage = Storage(project)
+    commit = DirectCommit("a" * 40, "Fix it", "2026-12-03T10:00:00Z")
+    for _ in range(2):
+        _append(storage, None, "TASK-7", (commit,))  # type: ignore[arg-type]
+
+    assert _sha_lists(project, "TASK-7") == [["a" * 40]]
