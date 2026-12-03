@@ -9,6 +9,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -895,16 +896,21 @@ class WorkflowService:
         )
         if fresh_items:
             self.tasks.write_shared_items(task_id, ())
-        self.commit(
-            state,
-            snapshot,
-            items=self._seed_shared_items(task_id, plan),
-            bootstrap_request_id=bootstrap_request_id,
-        )
-        if codename is not None:
-            set_codename(
-                self.tasks, task_id, codename, self.extensions.task_format(project)
+        # The codename is checked again and written under its lock, with the
+        # run: never a committed run whose start then fails on its codename.
+        with self.tasks.lock_codenames() if codename is not None else nullcontext():
+            if codename is not None:
+                codename = check_codename(
+                    self.tasks, task_id, codename, self.extensions.task_format(project)
+                )
+            self.commit(
+                state,
+                snapshot,
+                items=self._seed_shared_items(task_id, plan),
+                bootstrap_request_id=bootstrap_request_id,
             )
+            if codename is not None:
+                self.tasks.write_codename(task_id, codename)
         state, snapshot = self._complete_initialization(state, snapshot)
         return self.render(state, snapshot)
 
@@ -6006,8 +6012,7 @@ class WorkflowService:
                 # started; a changed workflow is the next run's business.
                 if replan:
                     raise StateError(
-                        f"run {state.run_id!r} is being abandoned; it is not "
-                        "replanned"
+                        f"run {state.run_id!r} is being abandoned; it is not replanned"
                     )
                 return None
             digest, template, change = self._compare_plan(state, snapshot)
