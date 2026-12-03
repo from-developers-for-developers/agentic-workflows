@@ -663,10 +663,15 @@ ordinary artifact-producing step in the compiled plan, a first
 declared step can consume its artifact with `artifact_from: init`.
 
 `before_abandon_workflow` hooks compile into the plan's separate
-`abandon_items`, which the run's cursor never reaches on its own. When a later
-`start` abandons the run, `../src/ww/abandonment.py` appends them after the
-run's items with fresh records, points the cursor at the first and sets
-`abandoned_by`; `drain` then runs them with the ordinary executor, so their
+`abandon_items`, which the run's cursor never reaches on its own. A `start` on
+a task with an unfinished run is refused unless it carries
+`--abandon-open-run` (`WorkflowService._abandon_open_run`), so abandoning is
+never the side effect of a retried start. Given it,
+`../src/ww/abandonment.py` closes the step the run stood on as `failed`,
+appends the hooks after the run's items with fresh records, points the cursor
+at the first and sets `abandoned_by`, and the service stops the run's
+headless agents (`HeadlessRuns.stop`); `_plan_gate` neither replans nor stops
+a run while `abandoned_by` is set; `drain` then runs them with the ordinary executor, so their
 commands keep the durable, recoverable ledger every automatic item has, and
 closes the run as `abandoned` instead of `completed` when the cursor reaches
 the end. Keeping them out of `items` leaves every rule that reads the plan's
@@ -2487,10 +2492,13 @@ does not rewrite its record (`record` keeps the first write). The workflow
 in a record is `workflow_shape(plan)`: a structural digest of the compiled
 plan (names, steps, phases, sources, kinds, owners, roles, registered
 handlers, items and children markers, rule and check counts, and the
-counts of items, steps and hooks), never the `ww.yaml` text. The names the
-project gave, of its workflow, steps and handlers, appear as stable
-pseudonyms (`public_name`: `custom-` and eight hex digits of their SHA-256);
-ww's own (`ww…`, `init` and the report items) appear as they are.
+counts of items, steps and hooks), never the `ww.yaml` text. The record
+keeps the project's names, for the operator's own `ww debug list` and
+`show`; `report_records` sends `published(record)`, in which the names the
+project gave, of its workflow, steps, items and handlers, are stable
+pseudonyms (`public_name`: `custom-` and eight hex digits of their SHA-256),
+and shows the operator exactly that. ww's own names (`ww-…`, `ww/…`, `init`
+and the report items) are sent as they are.
 
 A record holds ww-related data only. It stores no task ID: `record_id` is the
 task's `task_digest` (twelve hex digits of its SHA-256) and the run, and
@@ -2641,7 +2649,10 @@ headless agent, an ordinary worker that runs `./ww complete` itself, and
 `ResultRecording.WW` for an agent that cannot run ww's commands. A
 `LaunchRequest` carries the worker bootstrap as the prompt, the workspace,
 the model and reasoning, the directories outside the workspace the agent must
-be able to write (`writable`: ww's state and the repository's Git directory),
+be able to write (`writable`: ww's state and, in a worktree, the existing
+`objects`, `refs` and `logs` of the repository's Git directory and the
+worktree's own, from `_commit_directories`; never `hooks` or `config`, which
+Git runs or reads outside any sandbox),
 and the agent's `HeadlessSettings`, whose every value has a neutral default.
 
 `headless.py` holds what every program shares. A `HeadlessLauncher`
@@ -2706,9 +2717,27 @@ settings' `env` and `WW_HEADLESS_LAUNCH`. The supervisor starts the agent in
 another session with no input and the workspace as its directory, copies its
 output to the log, feeds each JSON line to the launcher's `stream_facts` for
 the session ID and usage, stops the agent's process group past
-`timeout_minutes` or `idle_timeout_minutes`, and records the exit. Nothing
-else writes a record while its run goes on, except `stop_all`, which `reset`
-calls after killing the supervisor and the agent.
+`timeout_minutes` or `idle_timeout_minutes` (also once the agent has closed
+its output), and records how the run ended, whatever ends it. A session ID
+must match a fixed pattern before it is recorded, since `relaunch` puts it on
+a command line, and both logs are created readable by their owner only.
+
+A record says a run is going; only its locks say whether anything still
+runs. The supervisor holds `<id>.supervisor.lock` (`flock`) for its whole
+life and hands the agent `<id>.agent.lock` through `pass_fds`, closing its
+own copy, so the agent and anything it starts hold it; the system frees both
+however a process ends. `LaunchStore.reconcile`, applied on every read,
+records a run whose locks are both free as `lost` (after `STARTUP_SECONDS`
+for a just-written record; a lock-less record of an earlier ww is trusted
+while its supervisor's pid lives). `HeadlessRuns.stop` signals a process
+only while it holds its lock, so a reused process ID is never signalled; it
+stops the supervisor first, which then cannot record the agent's end as an
+exit of its own, and keeps an end the run recorded by itself just before.
+`stop_all` (`reset`), `_reassign`, `--force` past a step and abandoning a run
+call it. Each check-then-launch (`dispatch` with `launch=True`, `relaunch`)
+holds `.ww/agents/launch.lock`, so no step is launched twice and no agent
+past its `max_parallel`; records are ordered by `sequence`, the launch's
+nanosecond time.
 
 A run's `Target` is what it works on: a step (its bootstrap with the
 assignment token), or one branch of a parallel step in progress (the branch's
