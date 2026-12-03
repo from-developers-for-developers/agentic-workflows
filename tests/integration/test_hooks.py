@@ -131,7 +131,9 @@ def test_session_start_after_compaction_says_state_is_authoritative(
     )
 
     assert context.splitlines()[0] == (
-        "Context was compacted; ww's task state is authoritative."
+        "Context was compacted; ww's task state is authoritative. If this "
+        "session already started or recorded a task, keep working on it "
+        "(`./ww tasks` lists them) without running `discover` again."
     )
     assert len(context.splitlines()) == 2
 

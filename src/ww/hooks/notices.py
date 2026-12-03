@@ -16,15 +16,22 @@ def session_context(
 ) -> str:
     """What a session learns about ww when it starts, resumes, or compacts.
 
-    One short line (two after a compaction): that ww coordinates file
-    changes here and when to run ``discover``, and, when the agent's ``stop``
-    hook is installed (``registers_commits``), that ww registers the
-    session's commits itself. No task is listed.
+    One short line: that ww coordinates file changes here and when to run
+    ``discover``, and, when the agent's ``stop`` hook is installed
+    (``registers_commits``), that ww registers the session's commits itself.
+    After a compaction a line comes first saying a session that already
+    knows its task keeps it, without ``discover``. No task is listed.
     """
     ww = ww_command()
     lines = []
     if compacted:
-        lines.append("Context was compacted; ww's task state is authoritative.")
+        # ``discover`` runs once per session, and a compaction does not start
+        # a new one: a session that already knows its task keeps it.
+        lines.append(
+            "Context was compacted; ww's task state is authoritative. If this "
+            "session already started or recorded a task, keep working on it "
+            f"(`{ww} tasks` lists them) without running `discover` again."
+        )
     lines.append(
         "This project has ww available on request only: use it only when the "
         "user explicitly asks for ww; otherwise work without it and do not "
