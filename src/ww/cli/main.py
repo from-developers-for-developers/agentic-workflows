@@ -1924,7 +1924,24 @@ def _setup(context: _Context) -> _Outcome:
     setup_apply.apply_setup(plan)
     if args.json_output:
         return _Outcome(_json(setup_apply.plan_to_dict(plan, root, applied=True)))
-    return _Outcome("Applied.\n" + summary)
+    shared = _commit_first(root) if args.audience == "team" else ""
+    return _Outcome("Applied.\n" + summary + shared)
+
+
+def _commit_first(root: Path) -> str:
+    """The reminder that a written configuration counts once it is committed.
+
+    Tasks read the configuration of the ref ``config_ref`` names, so ``plan``
+    and ``start`` see a change only once it is committed there; nothing when
+    they read the checkout.
+    """
+    ref = ConfigSnapshots(root).ref()
+    if ref is None:
+        return ""
+    return (
+        f"\nww reads workflows from the configuration committed to `{ref}`: "
+        f"commit these files to `{ref}` before `plan` or `start` can see them.\n"
+    )
 
 
 def _inspected_plan(context: _Context, writes: tuple[FileWrite, ...]) -> str:

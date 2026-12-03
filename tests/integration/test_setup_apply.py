@@ -434,3 +434,25 @@ def test_a_failed_write_puts_every_file_back_and_leaves_no_temporary_file(
     assert "Traceback" not in err
     assert _snapshot(root) == before
     assert not [path.name for path in root.iterdir() if path.name.endswith(".ww-tmp")]
+
+
+def test_applying_for_the_team_says_to_commit_to_the_configuration_ref(
+    root: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import subprocess
+
+    def git(*arguments: str) -> None:
+        subprocess.run(["git", *arguments], cwd=root, check=True, capture_output=True)
+
+    (root / "ww.json").write_text(
+        json.dumps({"limits": {"fixes": 3}, "config_ref": "main"}), encoding="utf-8"
+    )
+    git("init", "-q", "-b", "main", ".")
+    git("add", "-A")
+    git("-c", "user.email=t@e.st", "-c", "user.name=T", "commit", "-qm", "seed")
+    fragment = _fragment(tmp_path, FRAGMENT)
+
+    assert _apply(root, str(fragment), "--for", "team", "--yes") == 0
+
+    out = capsys.readouterr().out
+    assert "commit these files to `main` before `plan` or `start`" in out
