@@ -169,9 +169,7 @@ def _commit_directories(workspace: Path) -> tuple[Path, ...]:
     # Only folders that exist: reflogs may be off, and a sandbox may refuse
     # to start with a writable root it cannot find.
     shared = tuple(
-        path
-        for name in ("objects", "refs", "logs")
-        if (path := common / name).is_dir()
+        path for name in ("objects", "refs", "logs") if (path := common / name).is_dir()
     )
     return (*shared, own) if own != common and own.is_dir() else shared
 
