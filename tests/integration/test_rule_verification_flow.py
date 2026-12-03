@@ -945,3 +945,39 @@ def test_next_no_longer_takes_rule_decisions(
         with pytest.raises(SystemExit):
             main(["--root", str(root), "next", "TASK-1", *flags])
         assert "unrecognized arguments" in capsys.readouterr().err
+
+
+PARALLEL = f"""workflows:
+  - name: task
+    steps:
+      - name: review
+        description: Merge the reviews.
+        parallel: true
+        rules:
+          - {CLI}
+        steps:
+          - security: Review for security issues.
+          - quality: Review readability and tests.
+      - check: Check it.
+"""
+
+
+def test_a_parallel_step_s_verifier_is_a_plain_step(tmp_path: Path) -> None:
+    root = _project(tmp_path, PARALLEL)
+    service = _started(root)
+    service.next("TASK-1")
+    for branch in ("security", "quality"):
+        service.complete_branch("TASK-1", branch, f"# {branch}\n\nNo findings.")
+    (root / "app.py").write_text("print(1)\n", encoding="utf-8")
+
+    held = service.complete("TASK-1", artifact="Merged.", summary_for_next="Merged.")
+
+    # The verifier judges the rules; it never runs the step's branches.
+    assert held.item_name == "review-verify-1"
+    assert held.parallel_branches == ()
+    assert "### Parallel branches" not in _markdown(held)
+    done = _report(service, {**PASS, "id": "review/1"})
+    assert done.item_name == "check"
+    state, _ = service.load("TASK-1")
+    review = next(each for each in state.steps if each.path == "review")
+    assert review.status == "completed"
