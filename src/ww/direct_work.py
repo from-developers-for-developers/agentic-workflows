@@ -319,7 +319,9 @@ def _mentioning(root: Path, base: str | None, task_id: str) -> tuple[DirectCommi
     mention = re.compile(rf"(?<![\w/-]){re.escape(task_id)}(?![\w/-])")
     commits = _log(root, [f"{base}..HEAD"])
     head = _git(root, "rev-parse", "HEAD")
-    if not commits and head is not None and head == _git(root, "rev-parse", base):
+    # ``rev-parse`` takes no --end-of-options: a ref is never an option here.
+    based = None if base.startswith("-") else _git(root, "rev-parse", base)
+    if not commits and head is not None and head == based:
         # HEAD is the base itself, so the range is empty: look at its recent
         # history instead.
         commits = _log(root, ["HEAD"], _RECENT_LIMIT)
@@ -331,7 +333,7 @@ def _mentioning(root: Path, base: str | None, task_id: str) -> tuple[DirectCommi
 
 
 def _body(root: Path, sha: str) -> str:
-    return _git(root, "show", "-s", "--format=%B", sha) or ""
+    return _git(root, "show", "-s", "--format=%B", "--end-of-options", sha) or ""
 
 
 def _log(
@@ -341,7 +343,13 @@ def _log(
         return ()
     bound = [] if limit is None else [f"--max-count={limit}"]
     output = _git(
-        cwd, "log", "--reverse", *bound, f"--format={_LOG_FORMAT}", *revisions
+        cwd,
+        "log",
+        "--reverse",
+        *bound,
+        f"--format={_LOG_FORMAT}",
+        "--end-of-options",
+        *revisions,
     )
     commits: list[DirectCommit] = []
     for line in (output or "").splitlines():
@@ -349,6 +357,10 @@ def _log(
         if len(fields) == _LOG_FIELDS and fields[0]:
             commits.append(DirectCommit(fields[0], fields[1], fields[2]))
     return tuple(commits)
+
+
+# Long enough for a large history; short enough that a hook never hangs on it.
+_GIT_SECONDS = 30
 
 
 def _git(cwd: Path, *arguments: str) -> str | None:
@@ -359,8 +371,9 @@ def _git(cwd: Path, *arguments: str) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout if result.returncode == 0 else None
 

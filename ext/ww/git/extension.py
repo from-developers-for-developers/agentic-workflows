@@ -79,6 +79,7 @@ from ww.extensions.api import (
     ProvidedVariable,
 )
 from ww.interpolation import dependencies, interpolate
+from ww.task_ids import validate_task_id
 from ww.variables import BRANCH_NAMING_STRATEGY, TASK_ID, TASK_WORKSPACE_DIR
 
 COMMITS_FILE = "commits.jsonl"
@@ -1751,6 +1752,9 @@ def _open_task_workspace(context: ExtensionContext) -> str:
     if not context.arguments:
         raise ValueError("usage: open-task-workspace TASK-ID [LANE]")
     task_id = context.arguments[0]
+    # The ID names the branch and the worktree's folder: never a path or an
+    # option.
+    validate_task_id(task_id)
     lane = context.arguments[1] if len(context.arguments) > 1 else None
     task = replace(context, task_id=task_id, lane=lane, arguments=())
     settings = _task_settings(task)

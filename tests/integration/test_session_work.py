@@ -470,3 +470,15 @@ def test_commits_registered_meanwhile_are_not_appended_twice(project: Path) -> N
         _append(storage, None, "TASK-7", (commit,))  # type: ignore[arg-type]
 
     assert _sha_lists(project, "TASK-7") == [["a" * 40]]
+
+
+def test_a_task_workspace_is_opened_only_for_a_valid_task_id(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path, WORKTREES)
+    command = ["--root", str(root), "extension", "ww/git", "open-task-workspace"]
+
+    for bad in ("../outside", "a/b/c", "x/-orphan"):
+        assert main([*command, bad]) != 0
+    assert "invalid task ID" in capsys.readouterr().err
+    assert _git(root, "branch", "--list") == "* main"
