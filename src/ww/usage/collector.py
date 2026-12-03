@@ -284,8 +284,10 @@ class Collector:
                         record = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(record, dict) and isinstance(
-                        record.get("timestamp"), str
+                    if (
+                        isinstance(record, dict)
+                        and isinstance(record.get("timestamp"), str)
+                        and _readable(record["timestamp"])
                     ):
                         found.append(
                             Invocation(
@@ -404,6 +406,10 @@ class Collector:
             current.carry = reading.carry
             current.directory = current.directory or reading.directory
             for event in reading.events:
+                if not _readable(event.at):
+                    # One bad line must not stop every later collection: the
+                    # offset already moved past it, so skipping it is final.
+                    continue
                 if isinstance(event, Spawn):
                     current.spawns[event.tool] = instant(event.at)
                 elif isinstance(event, Call):
@@ -718,6 +724,15 @@ def _spawner(
 
 def _text(value: object) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def _readable(at: object) -> bool:
+    """Whether a transcript's time can be placed at all."""
+    try:
+        _moment(instant(at))  # type: ignore[arg-type]
+    except (ValueError, TypeError, AttributeError):
+        return False
+    return True
 
 
 def _moment(at: str) -> datetime:

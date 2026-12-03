@@ -601,3 +601,27 @@ def test_a_command_the_execution_log_never_saw_moves_nothing(
 
     assert _by_place(tmp_path, "TASK-1") == {("develop", "manager", SESSION): 12}
     assert _by_place(tmp_path, "TASK-2") == {}
+
+
+def test_a_line_with_an_unreadable_time_is_skipped_not_fatal(
+    tmp_path: Path, home: Path
+) -> None:
+    _log(tmp_path, _invocation("2026-11-01T10:02:00Z", "next", "TASK-1"))
+    claude_session(
+        home,
+        [
+            claude_assistant(
+                "not a time", "m0", usage=_tokens(3), bash="./ww next TASK-1"
+            ),
+            claude_assistant(
+                "2026-11-01T10:02:00Z",
+                "m1",
+                usage=_tokens(5),
+                bash="./ww next TASK-1 --role manager",
+            ),
+        ],
+    )
+
+    _collector(tmp_path, home, TASKS).collect()
+
+    assert _by_place(tmp_path, "TASK-1") == {("develop", "manager", SESSION): 5}
