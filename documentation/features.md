@@ -5107,6 +5107,36 @@ and run the printed retry command to continue that task. The printed force
 command skips the failed handler when you explicitly choose to do so.
 Use `--json` to read the completion or stopped instruction programmatically.
 
+Add `--verbose` (`-v`) to watch what ww does while the workflow runs. Each
+line goes to standard error as it happens, prefixed `ww: `, so `--json` output
+on standard output stays parseable. It covers:
+
+- the plan ww checked, item by item, and any handoff target it checked
+- each item it runs, with its kind and attempt
+- each command, with its directory and the names of the variables the action
+  adds; values are left out because they may be secret
+- each command's exit status, duration and whole output, every line marked
+  `stdout|` or `stderr|`
+- each extension handler call with its arguments
+- each retry ww makes by itself, each failure, and the values an item
+  produced
+- each state the task reaches, and the recording of the workflow summary
+
+```console
+$ ./ww run release --verbose
+ww: starting release as custom:terminal-invoked
+ww: checking that every item of release is automated
+ww: plan release: 4 item(s), all automated
+...
+ww: run release/check (step, check): cli, attempt 1
+ww:   command 1 (attempt 1): make check
+ww:     in /path/to/project
+ww:     exit status 0 after 3.12s
+ww:     stdout| all checks passed
+ww:   completed release/check (step, check)
+...
+```
+
 ## Execute a workflow
 
 ```console

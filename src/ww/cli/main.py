@@ -919,6 +919,12 @@ def _collect_usage(storage: Storage, extensions: ExtensionRegistry) -> None:
         project_collector(storage, extensions).collect()
 
 
+def _verbose_trace(line: str) -> None:
+    """Write one line of ``run --verbose`` to standard error as it happens."""
+    sys.stderr.write(f"ww: {line}\n")
+    sys.stderr.flush()
+
+
 def _run_terminal(context: _Context) -> _Outcome:
     args = context.args
     page = run_terminal(
@@ -929,6 +935,7 @@ def _run_terminal(context: _Context) -> _Outcome:
         args.project,
         args.requirements,
         args.description,
+        _verbose_trace if args.verbose else None,
     )
     if page.status == "completed":
         text = (
