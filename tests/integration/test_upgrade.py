@@ -100,6 +100,7 @@ def test_explicit_pre_and_pipx_suffix_use_the_owning_environment(
     )
     monkeypatch.setattr(upgrades.sys, "prefix", str(prefix))
     monkeypatch.setattr(upgrades.shutil, "which", lambda _: "/bin/pipx")
+    monkeypatch.setattr(upgrades, "__version__", "1.0.0b2")
     upgrades.upgrade(pre=True)
     command, kwargs = package_install[0]
     assert command == [
@@ -108,7 +109,7 @@ def test_explicit_pre_and_pipx_suffix_use_the_owning_environment(
         prefix.name,
         "install",
         "--upgrade",
-        f"ww-agentic-workflows<{int(upgrades.__version__.split('.')[0]) + 1}",
+        "ww-agentic-workflows<2",
         "--pre",
     ]
     assert kwargs["env"]["PIPX_HOME"] == str(tmp_path / "pipx")

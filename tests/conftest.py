@@ -9,6 +9,21 @@ from unittest.mock import patch
 
 import pytest
 
+INHERITED_GIT_VARIABLES = (
+    "GIT_AUTHOR_NAME",
+    "GIT_AUTHOR_EMAIL",
+    "GIT_AUTHOR_DATE",
+    "GIT_COMMITTER_NAME",
+    "GIT_COMMITTER_EMAIL",
+    "GIT_COMMITTER_DATE",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CEILING_DIRECTORIES",
+)
+
 
 @pytest.fixture(scope="session", autouse=True)
 def isolated_git_configuration(
@@ -21,7 +36,12 @@ def isolated_git_configuration(
         "GIT_CONFIG_GLOBAL": str(config),
         "GIT_CONFIG_NOSYSTEM": "1",
     }
+    # Identity and repository variables outrank any configuration, so a shell
+    # that sets them would author test commits or point Git at its own repo.
+    # ``patch.dict`` restores the whole environment, the removed names too.
     with patch.dict(os.environ, environment):
+        for name in INHERITED_GIT_VARIABLES:
+            os.environ.pop(name, None)
         yield
 
 
@@ -51,7 +71,10 @@ def isolated_user_configuration(
     environment = {
         "WW_USER_CONFIG_DIR": str(tmp_path_factory.mktemp("ww-user")),
     }
+    # The operator's choice of test environment, which tests of scripts/test
+    # would otherwise inherit in place of the projects they build.
     with patch.dict(os.environ, environment):
+        os.environ.pop("WW_VENV", None)
         yield
 
 
