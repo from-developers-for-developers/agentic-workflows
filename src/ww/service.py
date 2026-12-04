@@ -1384,7 +1384,17 @@ class WorkflowService:
         if reassign:
             if force or retry or outcome:
                 raise StateError("next --reassign takes no other decision")
-            return self._tag_caller(self._reassign(task_id), caller_role)
+            self._validate_execution_metadata(model, reasoning)
+            self._validate_selected_agent(selected_agent)
+            return self._tag_caller(
+                self._reassign(
+                    task_id,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                ),
+                caller_role,
+            )
         if force and (force_reason is None or not force_reason.strip()):
             raise StateError("next --force requires --reason")
         if force_reason is not None and not force:
@@ -1762,6 +1772,16 @@ class WorkflowService:
                 # single runtime, its own items as the manager. Asking again
                 # for it is harmless, so show it instead of refusing.
                 return self.render(state, snapshot)
+            if caller_role == "manager":
+                orphaned = self._dispatch_orphaned(
+                    state,
+                    snapshot,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                )
+                if orphaned is not None:
+                    return orphaned
             raise StateError(
                 f"{item.name!r} is in progress with a worker: `instruction "
                 f"{task_id}` shows its page, `complete` finishes it, `next "
@@ -5596,12 +5616,76 @@ class WorkflowService:
                 reason="the operator forced the step past",
             )
 
-    def _reassign(self, task_id: str) -> Instruction:
-        """Close the open assignment's token and issue a new one."""
+    def _dispatch_orphaned(
+        self,
+        state: ExecutionState,
+        snapshot: PlanSnapshot,
+        *,
+        model: str,
+        reasoning: str,
+        selected_agent: str | None,
+    ) -> Instruction | None:
+        """Dispatch a worker's step left in progress with no open assignment.
+
+        In ``auto`` a worker acts only on the open assignment's token, so
+        such a step can never be completed: a run an earlier ww left so, or
+        any other path that closed the assignment without the step. The
+        manager's ``next`` and ``--reassign`` open a fresh assignment on it,
+        rather than each sending the operator to the other. ``None`` when the
+        step is not orphaned.
+        """
+        if (
+            state.workflow_runtime != "auto"
+            or state.assignment_item_id is not None
+            or state.active_item_id is None
+            or state.cursor >= len(snapshot.plan.items)
+        ):
+            return None
+        item = snapshot.plan.items[state.cursor]
+        if (
+            item.owner != "agent"
+            or item.role == "manager"
+            or child_workflow(item) is not None
+            or state.item_executions[state.cursor].status != "in_progress"
+        ):
+            return None
+        state = self._begin_assignment(
+            state,
+            snapshot,
+            model=model,
+            reasoning=reasoning,
+            selected_agent=selected_agent,
+        )
+        if state.assignment_item_id is None:
+            return None
+        return self.render(state, snapshot)
+
+    def _reassign(
+        self,
+        task_id: str,
+        *,
+        model: str = "auto",
+        reasoning: str = "auto",
+        selected_agent: str | None = None,
+    ) -> Instruction:
+        """Close the open assignment's token and issue a new one.
+
+        A worker's step left in progress with no assignment open gets a fresh
+        one instead.
+        """
         validate_task_id(task_id)
         with self.tasks.lock_task(task_id):
             state, snapshot = self.load(task_id)
             if state.assignment_item_id is None:
+                orphaned = self._dispatch_orphaned(
+                    state,
+                    snapshot,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                )
+                if orphaned is not None:
+                    return orphaned
                 raise StateError(
                     f"task {task_id!r} has no open assignment to reassign; "
                     "run next to dispatch one"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -653,3 +654,84 @@ def test_a_step_an_outcome_goto_reaches_again_gets_its_own_assignment(
     assert dispatch(outcome="positive").item_name == "self-review"
     work("Nothing left.")
     assert dispatch(outcome="negative").item_name == "publish"
+
+
+APPROVED = """workflows:
+  - name: task
+    steps:
+      - name: architecture
+        steps:
+          - architect: Design it.
+          - name: approve
+            description: Approve it with the operator.
+            interactive: true
+            assess:
+              assess: Did the operator ask for changes?
+              positive:
+                goto: architecture/architect
+      - build: Build it.
+"""
+
+
+@pytest.mark.parametrize("reassign", [False, True])
+def test_a_worker_step_left_in_progress_without_an_assignment_is_dispatched_again(
+    tmp_path: Path, reassign: bool
+) -> None:
+    (tmp_path / "ww.yaml").write_text(APPROVED, encoding="utf-8")
+    service = WorkflowService(Storage(tmp_path))
+    service.start(
+        "task",
+        TASK,
+        agent="codex",
+        workflow_runtime="auto",
+        init_artifact="Do it.",
+        caller_role="manager",
+    )
+    service.next(TASK, caller_role="manager")
+    service.complete(
+        TASK,
+        artifact="Designed.",
+        summary_for_next="Designed.",
+        caller_role="worker",
+        assignment=assignment_token(service, TASK),
+    )
+    service.next(TASK, caller_role="manager")
+    service.interact(TASK, operator="Refine it.", caller_role="manager")
+    service.interact(TASK, end=True, caller_role="manager")
+    service.complete(
+        TASK, artifact="Refine.", summary_for_next="Refine.", caller_role="manager"
+    )
+    assert service.next(TASK, caller_role="manager", outcome="positive").item_name == (
+        "architect"
+    )
+
+    # The state an earlier ww left: the step the goto reached is in progress
+    # for a worker, but no assignment is open, so no worker can complete it.
+    state, snapshot = service.load(TASK)
+    service.commit(
+        replace(state, assignment_item_id=None, assignment_token=None), snapshot
+    )
+    with pytest.raises(StateError, match="no assignment is open"):
+        service.complete(
+            TASK,
+            artifact="x",
+            summary_for_next="x",
+            caller_role="worker",
+            assignment="stale",
+        )
+
+    page = service.next(TASK, caller_role="manager", reassign=reassign)
+    token = assignment_token(service, TASK)
+    assert page.item_name == "architect"
+    assert token is not None
+    assert f"--assignment {token}" in MarkdownOutputAdapter().render_instruction(page)
+    assert (
+        service.complete(
+            TASK,
+            artifact="Redesigned.",
+            summary_for_next="Redesigned.",
+            caller_role="worker",
+            assignment=token,
+        ).item_name
+        == "approve"
+    )
