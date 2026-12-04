@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from ww.action_execution import Trace, item_label
 from ww.config import load_configuration
 from ww.control import child_workflow, workflow_transition
 from ww.errors import StateError, WwError
@@ -25,9 +26,29 @@ TERMINAL_AGENT = "custom:terminal-invoked"
 
 def _refuse(item: PlanItem, reason: str) -> StateError:
     return StateError(
-        f"{item.workflow}/{item.step} ({item.phase}, {item.name}): {reason}. "
-        f"Use {ww_command()} start for this workflow."
+        f"{item_label(item)}: {reason}. Use {ww_command()} start for this workflow."
     )
+
+
+def _quiet(line: str) -> None:
+    """The account of a run without ``--verbose``: nothing."""
+
+
+def _trace_plan(trace: Trace, plan: WorkflowPlan) -> None:
+    trace(f"plan {plan.workflow}: {len(plan.items)} item(s), all automated")
+    for item in plan.items:
+        trace(f"  {item.position}. {item_label(item)}: {item.kind}")
+
+
+def _trace_page(trace: Trace, page: Instruction) -> None:
+    where = (
+        f" at {page.workflow}/{page.step} ({page.stage}, {page.item_name})"
+        if page.item_id is not None
+        else f" in {page.workflow}"
+    )
+    trace(f"task {page.task_id}{where}: {page.status}")
+    if page.error:
+        trace(f"  error: {page.error}")
 
 
 def _validate_item(item: PlanItem) -> None:
@@ -61,7 +82,10 @@ def run_terminal(
     project: str | None,
     requirements: str | None,
     description: str | None,
+    trace: Trace | None = None,
 ) -> Instruction:
+    """Run ``workflow`` to its end; ``trace`` hears what ww does, line by line."""
+    emit = trace or _quiet
     configuration = load_configuration(storage.config_path, extensions)
     declared = configuration.workflows_by_name.get(workflow)
     if declared and binds_task_identity(declared):
@@ -74,6 +98,7 @@ def run_terminal(
     def validate(plan: WorkflowPlan) -> None:
         """Check the actual plan before init, including every static successor."""
         visited = {plan.workflow}
+        emit(f"checking that every item of {plan.workflow} is automated")
         while True:
             target = None
             for item in plan.items:
@@ -88,8 +113,10 @@ def run_terminal(
                     raise _refuse(
                         item, "cannot prove the handoff target is fully automated"
                     )
+            _trace_plan(emit, plan)
             if target is None:
                 return
+            emit(f"checking the handoff target {target}")
             visited.add(target)
             plan = compile_workflow_plan(
                 configuration,
@@ -110,6 +137,8 @@ def run_terminal(
         configuration_loader=lambda: configuration,
         validate_start_plan=validate,
     )
+    service.actions.trace = trace
+    emit(f"starting {workflow} as {TERMINAL_AGENT}")
     page = service.start(
         workflow,
         None,
@@ -123,9 +152,12 @@ def run_terminal(
         project=project,
     )
     task_id = page.task_id
+    _trace_page(emit, page)
     try:
         while page.status == "pending" and page.control != "awaiting_operator":
+            emit(f"next: ww advances {task_id}")
             page = service.next(task_id, caller_role="manager")
+            _trace_page(emit, page)
         if page.status == "in_progress" and page.control != "awaiting_operator":
             state, snapshot = service.load(task_id)
             item = snapshot.plan.items[state.cursor]
@@ -138,11 +170,13 @@ def run_terminal(
                     if step.owner == "ww"
                 ]
                 summary = f"Ran {state.workflow} from the terminal."
+                emit(f"recording the workflow summary of {task_id}")
                 page = service.complete(
                     task_id,
                     (("summary", summary),),
                     artifact="\n".join((summary, *results)),
                 )
+                _trace_page(emit, page)
         return page
     except WwError as error:
         raise StateError(

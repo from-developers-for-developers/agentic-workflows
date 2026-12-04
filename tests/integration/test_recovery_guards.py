@@ -255,3 +255,46 @@ workflows:
     # Both routes out, with the force needing a recorded reason.
     assert "--retry --yes --role manager" in page
     assert '--force --reason "<reason>" --yes' in page
+
+
+@pytest.mark.parametrize("runtime", ["auto", "single"])
+def test_a_failed_handler_runs_exactly_once_per_next(
+    tmp_path: Path, runtime: str
+) -> None:
+    # ``next`` drains, then hands the assignment on, which drained again and
+    # ran the failed command a second time, side effects included.
+    (tmp_path / "ww.yaml").write_text(
+        """handlers:
+  - name: send
+    shell: "echo sent >> sent; exit 1"
+workflows:
+  - name: task
+    steps:
+      - send: ~
+""",
+        encoding="utf-8",
+    )
+    service = WorkflowService(Storage(tmp_path))
+    service.start(
+        "task",
+        TASK,
+        agent="codex",
+        workflow_runtime=runtime,
+        init_artifact="Do it.",
+        caller_role="manager",
+    )
+
+    def sent() -> int:
+        return len((tmp_path / "sent").read_text(encoding="utf-8").splitlines())
+
+    service.next(TASK, caller_role="manager")
+    state, _ = service.load(TASK)
+    assert (state.status, state.item_executions[state.cursor].attempts) == (
+        "failed",
+        1,
+    )
+    assert sent() == 1
+    # ``next`` on the failed run retries it: once more, not twice.
+    service.next(TASK, caller_role="manager")
+    assert sent() == 2
+    assert service.load(TASK)[0].item_executions[state.cursor].attempts == 2
