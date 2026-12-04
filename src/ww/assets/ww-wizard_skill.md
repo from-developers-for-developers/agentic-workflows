@@ -103,6 +103,12 @@ branch.
    configuration another way.
 4. Run `./ww lint`, tell the operator which files changed, and that shared
    ones are left uncommitted for them to review and commit.
+5. When a workflow was created, renamed, removed or its description changed,
+   suggest exporting the workflows as skills: `./ww export-skills` writes one
+   generated `ww-start-<workflow>` skill per workflow, which only says how to
+   start it, into the agent directories `ww init` installed ww's skills into,
+   and removes the ones whose workflow is gone. Run it only when the operator
+   confirms; then tell them which skill files it wrote or removed.
 
 For items, place normal work in `items.steps`; it runs once over the collection.
 Use item-field saves for every record and explicit resolve/report transitions.

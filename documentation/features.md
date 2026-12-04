@@ -1209,7 +1209,7 @@ for one of them.
 | `ww-learn-project` | `ww-learn-project` | Learns the repository: what it is for, and how its work is organised. It reads an existing `project.md` first, so a rerun refreshes it. It starts from [`ww inspect`](#inspect-the-project)'s profile and reads only what the profile cannot see, such as what `AGENTS.md` allows and what the pull request template demands. First the setup facts, each with its evidence or "not found": the default and integration branches and the branch patterns in use, merge or rebase, required pull requests, the test, lint, type check, format and build commands as exact argument lists, how and where those commands run (on the host or through a container exec, virtual environment or task runner, given as an exact argument list, and whether each worktree has its own environment), the tracker's key format as a `task_format` candidate, the commit convention as a `commit_format` candidate, CI gates and releases, the workflows and conventions already in use, and what agents may already do. Then agent tooling, infrastructure and stack, other conventions, and recurring pitfalls, starting from the profile's fix commits and adding review comments where `gh`, `glab` or a tracker is signed in, each as a candidate rule with its evidence and, where a command could verify it, a check. `project.md` keeps the trimmed profile as its "Profile" section, above "Setup facts". Changes no project file but `project.md`. |
 | `ww-suggest` | `ww-suggest` | Gathers the setup facts from `project.md`, running `ww inspect` when it has no profile, and reads the [specification](specification.md), this guide and the [examples](examples.md) for what a setup can be made of. In the guided path it asks a few process questions: what is painful, what outcome would help, where the operator wants to be involved and what may run automatically, skipping what the project already answers. Then it designs a minimal setup with the operator in one set of questions, proposes it in full, with the step features each kind of work calls for (an `items` step for cases, interactive steps and the operator page for what the operator performs, a document or item fields for a template such as a test case, an ordinary step with a clear completion condition), shows it with `setup apply --dry-run`'s list of changes, walks through a realistic task, and places it on confirmation; see below. It follows one method per proposed workflow: trigger, result and operator involvement; the smallest structure; concise YAML with a walkthrough and a failure path; validation with the compiled plan inspected; then apply. Commands come from repository evidence, never guessed. |
 | `ww-refresh` | `ww-learn-project` | Runs the project learning again; see below. |
-| `ww-wizard` | — | Shapes the setup with the operator: asks which of four branches (create a workflow, change an existing workflow, create or improve rules, choose an approach) unless the request says, adapts the depth of its questions, reads the `ww docs` sections, challenges needless complexity with a simpler alternative, drafts, validates with `--dry-run --inspect`, and places the change with `setup apply` or, for an existing workflow, `setup update` at the level `discover` reports. Rule work goes to the rules skills. |
+| `ww-wizard` | — | Shapes the setup with the operator: asks which of four branches (create a workflow, change an existing workflow, create or improve rules, choose an approach) unless the request says, adapts the depth of its questions, reads the `ww docs` sections, challenges needless complexity with a simpler alternative, drafts, validates with `--dry-run --inspect`, and places the change with `setup apply` or, for an existing workflow, `setup update` at the level `discover` reports; after a workflow change it suggests [`export-skills`](#exporting-workflows-as-skills), run on the operator's confirmation. Rule work goes to the rules skills. |
 | `ww-solve` | `ww-solve` | Listens to a problem, proposes the smallest change that addresses it, using the step features that fit the kind of work, and applies it for the operator or the team on confirmation. |
 | `ww-rules-from-artifacts` | `ww-rules-from-artifacts` | Reads the artifacts of chosen steps across recent tasks and proposes rules from the lessons that recur, added with `rules add` on confirmation. |
 | `ww-scriptize` | `ww-scriptize-rules` | Turns every rule with no check yet into checks for the whole project: collects the `unscriptized` rules and groups them into the fewest checks, agrees them with the operator in one conversation, builds and proves them (each check reads the step's changed files from `WW_STEP_CHANGED_FILES` and examines only those, never a diff against a base branch or the whole repository; the proof is a deliberate violation, failing with the variable naming that file and passing with it naming a clean one, then a sample of real files, with real violations reported and a baseline offered), previews each `rules convert` and `rules decline` with `--dry-run` in a second conversation, and records the approved ones in a step of its own after it. It automatically creates a branch from `extensions.ww/git.base_branches.default`, which must be configured, and follows ww/git worktree settings, so its tool installs and configuration land on a branch of their own. The store it records into, `ww-rule-automation.json`, is in the main checkout: commit it there with, or right after, merging the run's branch; until then `is-git-clean` refuses the next task. |
@@ -5618,6 +5618,38 @@ in your agents' permissions is shown the first time only (and again under
 `--force`), and the steps for getting started only while
 `ww.yaml` defines no workflow. The documentation links and
 the closing next step, the `ww-setup` skill, are always shown.
+
+## Exporting workflows as skills
+
+`ww export-skills` writes one skill per workflow, named `ww-start-<workflow>`
+(`ww-start-feature`, `ww-start-hotfix`), so an agent can start a workflow
+with `/ww-start-feature` like any skill. It exports the workflows `discover`
+lists, leaving out ww's own and `manual` ones, into the same agent directories
+`init` installed ww's skills into: those remembered in
+`.ww/init-choices.json`, and any holding the `ww` skill. Without any, it asks
+to run `init` first.
+
+Each skill only says how to start its workflow: the `ww start` command with
+the workflow, the directory's agent (`--agent claudecode` in `.claude`, a
+`<agent>` to fill in under the shared `.agents`), `--runtime auto` when the
+workflow requests specific workers, and placeholders for the requirements and
+description; ww's pages say everything after that. A name becomes lowercase
+letters, digits and hyphens.
+
+```text
+$ ./ww export-skills
+Wrote .claude/skills/ww-start-feature/SKILL.md
+Unchanged .claude/skills/ww-start-hotfix/SKILL.md
+Removed .claude/skills/ww-start-old/SKILL.md (its workflow is gone)
+```
+
+The skills are generated and not meant to be edited: each says so, and
+carries a marker comment. Run the command again after changing workflows: it
+rewrites a generated skill that changed, leaves an identical one alone, and
+removes a generated skill whose workflow is gone. A file at a skill's place
+without the marker, such as one written by hand, is kept and reported, never
+overwritten. The `ww-wizard` skill suggests the export after it creates,
+renames or removes a workflow, and runs it once the operator confirms.
 
 ## Agents
 
