@@ -93,6 +93,9 @@ from ww.plan import (
     compile_workflow_plan,
 )
 from ww.project_config import ProjectConfig, compose_settings, load_project_config
+from ww.reviews import KINDS as REVIEW_KINDS
+from ww.reviews import SNOOZE_RUNS
+from ww.reviews import render_status as render_review_status
 from ww.rule_disputes import DisputeLog
 from ww.rule_runs import checkout_directory, render_rule_run, run_rules
 from ww.rule_stats import RuleStatsStore, never_applied_rules
@@ -1730,6 +1733,33 @@ def _workflow_feedback(context: _Context) -> _Outcome:
     )
 
 
+def _review(context: _Context) -> _Outcome:
+    """The gathered feedback awaiting review: status, done or decline."""
+    args = context.args
+    store = context.service.reviews
+    if args.review_action == "status":
+        status = store.status(args.review_kind)
+        return _Outcome(
+            _json(status) if args.json_output else render_review_status(status)
+        )
+    if not args.review_kind:
+        raise StateError(
+            f"review {args.review_action} needs a kind: " + ", ".join(REVIEW_KINDS)
+        )
+    if args.review_action == "done":
+        status = store.mark_reviewed(args.review_kind)
+        text = (
+            f"Marked `{args.review_kind}` reviewed; its count starts again from zero.\n"
+        )
+    else:
+        status = store.decline(args.review_kind)
+        text = (
+            f"Recorded that the operator declined the `{args.review_kind}` review; "
+            f"its suggestion is snoozed for the next {SNOOZE_RUNS} completed runs.\n"
+        )
+    return _Outcome(_json(status) if args.json_output else text)
+
+
 def _interactions(context: _Context) -> _Outcome:
     text = context.service.interactions_text(context.task_id)
     return _Outcome(text if text.endswith("\n") or not text else text + "\n")
@@ -2357,6 +2387,7 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "feedback": _feedback,
     "debug": _debug,
     "workflow-feedback": _workflow_feedback,
+    "review": _review,
     "fail": _fail,
     "status": _status,
     "wait": _wait,
@@ -2487,6 +2518,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         or (args.command == "onboarding" and not args.assignments)
         or (args.command == "debug" and args.debug_action not in {"report", "note"})
+        or (args.command == "review" and args.review_action == "status")
         or (args.command == "migrate" and not args.apply)
     )
 

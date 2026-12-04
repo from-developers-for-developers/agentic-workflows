@@ -15,6 +15,7 @@ from ww.contracts import CALLER_ROLES
 from ww.design_docs import DOCUMENTS
 from ww.errors import StateError
 from ww.inspect import DEFAULT_COMMITS
+from ww.reviews import KINDS as REVIEW_KINDS
 from ww.runtimes import RUNTIME_INSTRUCTIONS
 
 HOOK_SETUP_ACTIONS = ("install", "uninstall", "show")
@@ -764,6 +765,30 @@ def build_parser() -> argparse.ArgumentParser:
         "workflow_feedback_action", choices=["list", "show"], nargs="?", default="list"
     )
     workflow_feedback.add_argument("record_id", nargs="?")
+    review = subparsers.add_parser(
+        "review",
+        parents=[json_output],
+        help=(
+            "Show how much gathered feedback each review skill has not reviewed "
+            "yet; done marks a kind reviewed, decline snoozes its suggestion "
+            "for the next completed runs."
+        ),
+    )
+    review.add_argument(
+        "review_action",
+        choices=["status", "done", "decline"],
+        nargs="?",
+        default="status",
+    )
+    review.add_argument(
+        "review_kind",
+        nargs="?",
+        choices=list(REVIEW_KINDS),
+        help=(
+            "debug (ww-debug-report), workflow-feedback (ww-workflow-feedback) "
+            "or feedback-candidates (ww-feedback-rules)."
+        ),
+    )
     interact = subparsers.add_parser(
         "interact",
         parents=[json_and_role],

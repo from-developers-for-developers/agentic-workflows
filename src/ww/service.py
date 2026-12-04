@@ -176,6 +176,10 @@ from ww.results import (
     ResetResult,
     TaskStatus,
 )
+from ww.reviews import DEBUG as REVIEW_DEBUG
+from ww.reviews import FEEDBACK_CANDIDATES as REVIEW_FEEDBACK_CANDIDATES
+from ww.reviews import WORKFLOW_FEEDBACK as REVIEW_WORKFLOW_FEEDBACK
+from ww.reviews import ReviewStore
 from ww.rule_checks import (
     CheckScope,
     RuleChecker,
@@ -218,6 +222,7 @@ from ww.rule_views import (
 from ww.run_coordination import RunCoordinator
 from ww.run_reports import (
     DEBUG,
+    FEEDBACK,
     KINDS,
     RunReportStore,
     asks_for_reports,
@@ -454,6 +459,7 @@ class WorkflowService:
         configuration_loader: ConfigurationLoader | None = None,
         project_metadata: ProjectMetadataStorage | None = None,
         feedback_store: FeedbackStore | None = None,
+        review_store: type[ReviewStore] = ReviewStore,
         validate_start_plan: Callable[[WorkflowPlan], None] | None = None,
     ) -> None:
         self.validate_start_plan = validate_start_plan
@@ -477,6 +483,22 @@ class WorkflowService:
         self.run_reports = {
             name: RunReportStore(self.storage, kind) for name, kind in KINDS.items()
         }
+        self.reviews = review_store(
+            self.storage,
+            {
+                REVIEW_DEBUG.name: lambda: (
+                    str(record["id"])
+                    for record in self.run_reports[DEBUG.name].records()
+                ),
+                REVIEW_WORKFLOW_FEEDBACK.name: lambda: (
+                    str(record["id"])
+                    for record in self.run_reports[FEEDBACK.name].records()
+                ),
+                REVIEW_FEEDBACK_CANDIDATES.name: lambda: (
+                    str(point["id"]) for point in _points(self.feedback.listing())
+                ),
+            },
+        )
         # Read only: the store a task's checks come from is its configuration's.
         self.rule_store = RuleStore(self.storage.config_root)
         self.rule_disputes = DisputeLog(self.storage.root)
@@ -490,6 +512,7 @@ class WorkflowService:
                     self.storage.project_config_path
                 ).pages.worker_requirements
             ),
+            review_suggestions=lambda: self.reviews.suggestions(ww_command()),
             root=self.storage.root,
             config=self.storage.config,
             documents=self.documents,
@@ -1095,6 +1118,7 @@ class WorkflowService:
         if state.status == "completed":
             if load_project_config(self.storage.project_config_path).feedback_learning:
                 self.feedback.complete_task(state.task_id)
+            self.reviews.complete_run(state.task_id, state.run_id)
             self._write_run_reports(state, snapshot)
         elif state.status == "abandoned":
             # An abandoned run's reports, asked before it closed, as a
@@ -6575,3 +6599,10 @@ def _index_for_id(plan: WorkflowPlan, item_id: str) -> int:
         if item.id == item_id:
             return index
     raise StateError(f"plan item {item_id!r} is not in the task snapshot")
+
+
+def _points(listing: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The candidate points of a feedback listing."""
+    points = listing["points"]
+    assert isinstance(points, list)
+    return points

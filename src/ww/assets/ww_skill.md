@@ -105,6 +105,10 @@ you against the files it names, and fix nothing; the user decides.
    follow only its `--branch` page; complete the step once every branch has
    recorded its artifact. After completion, relay any optional
    `ww-deduce-feedback` suggestion; do not insert learning into the plan.
+   Relay any optional review suggestion (`ww-debug-report`,
+   `ww-workflow-feedback`, `ww-feedback-rules`) to the operator without
+   running it; if they decline one, run the page's `ww review decline`
+   command for it.
    Deduction uses ww commands and explicit existing point IDs; rule review
    and pruning are separate, and rules require operator approval.
 5. Never run a ww-owned handler yourself, edit ww state, or read

@@ -62,6 +62,7 @@ from ww.results import (
     InitializationResult,
     ResetResult,
 )
+from ww.reviews import SNOOZE_RUNS
 from ww.runtimes import requested_setting
 
 Lines = list[str]
@@ -517,6 +518,7 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
                 "```",
             ]
         )
+    _review_suggestions(lines, instruction)
     if instruction.handoff:
         lines.extend(["", f"Handoff: `{instruction.handoff}`"])
     if instruction.parent_task_id is not None:
@@ -534,6 +536,41 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
     elif instruction.control == "handoff_manager":
         lines.extend(["", "Control is with the manager for final reporting."])
     _recommendation(lines, instruction)
+
+
+def _review_suggestions(lines: Lines, instruction: Instruction) -> None:
+    """Suggest reviewing gathered feedback that piled up; the operator decides."""
+    if not instruction.review_suggestions:
+        return
+    lines.extend(
+        [
+            "",
+            "Gathered feedback has piled up since its last review. Optionally, "
+            "suggest these reviews to the operator in your final report; run "
+            "none of them on your own:",
+            "",
+        ]
+    )
+    lines.extend(
+        f"- {suggestion.unreviewed} unreviewed {suggestion.entries}: the "
+        f"`{suggestion.skill}` skill reviews them."
+        for suggestion in instruction.review_suggestions
+    )
+    lines.extend(
+        [
+            "",
+            "If the operator declines one, record it with that kind's command "
+            f"below, which snoozes its suggestion for the next {SNOOZE_RUNS} "
+            "completed runs:",
+            "",
+            "```console",
+            *(
+                suggestion.decline_command
+                for suggestion in instruction.review_suggestions
+            ),
+            "```",
+        ]
+    )
 
 
 def _recommendation(lines: Lines, instruction: Instruction) -> None:

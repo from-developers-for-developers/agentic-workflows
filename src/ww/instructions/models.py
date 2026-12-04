@@ -23,6 +23,7 @@ from ww.contracts import (
 )
 from ww.execution_models import WorkflowRunSummary
 from ww.plan import PlannedMode
+from ww.reviews import ReviewSuggestion
 
 if TYPE_CHECKING:
     from ww.replanning import PlanChange
@@ -740,6 +741,8 @@ class Instruction:
     feature_maps_due: FeatureMapsDue | None = None
     # Optional suggestion after completion; never a plan item or assignment.
     feedback_deduction_command: str | None = None
+    # Optional reviews of gathered feedback data due after completion.
+    review_suggestions: tuple[ReviewSuggestion, ...] = ()
     interaction_entries: int = 0
     interaction_ended: bool = False
     interact_commands: InteractCommands | None = None
@@ -948,6 +951,9 @@ class Instruction:
                 self.feature_maps_due.to_dict() if self.feature_maps_due else None
             ),
             "feedback_deduction_command": self.feedback_deduction_command,
+            "review_suggestions": [
+                suggestion.to_dict() for suggestion in self.review_suggestions
+            ],
             "interaction_entries": self.interaction_entries,
             "interaction_ended": self.interaction_ended,
             "interact_commands": (

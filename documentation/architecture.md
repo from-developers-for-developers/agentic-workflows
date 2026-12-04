@@ -2578,6 +2578,28 @@ while tests pass stubs. `gh` is used when it is installed and `gh auth
 status` succeeds; otherwise the prefilled new-issue URL is opened and the
 operator submits it. ww never holds a credential of its own.
 
+### Suggested reviews
+
+`reviews` decides when the completed-workflow page suggests a review of the
+gathered data: debug records, workflow feedback records and feedback
+candidates, each a `ReviewKind` naming the skill that reviews it.
+`ReviewStore` keeps `.ww/reviews.json` (format `review state`) under the
+project's lock manager: per kind the entry IDs that existed at its last
+review (`mark_reviewed`) and the completed-run number its declined
+suggestion is snoozed until (`decline`), plus the count of completed runs.
+It owns no entries: the service hands it one callable per kind that lists the
+current IDs from `RunReportStore.records` or `FeedbackStore.listing`, so an
+entry is unreviewed when its ID is not in the reviewed set, and one pruned or
+replaced since drops out. The service's `commit` counts a completed run
+through `complete_run`, keyed by task and run and remembered for the last
+hundred runs, so a run committed again as completed counts once. The
+instruction builder asks `suggestions` for the completed page; a kind is due
+at `THRESHOLD` (5) unreviewed entries once the completed-run count is past
+its snooze, `SNOOZE_RUNS` (5) runs after the decline. Both are constants, not
+settings. The Markdown adapter renders the due kinds after the
+`ww-deduce-feedback` suggestion with one `ww review decline <kind>` command
+each; the skills call `ww review done <kind>` when they finish.
+
 ## Token usage
 
 `../src/ww/usage/` places the agents' tokens on tasks, for every agent the
