@@ -22,6 +22,7 @@ from typing import cast
 from ww import rule_conversion, rule_writes, run_reports, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
 from ww.agents import HOOK_EVENTS, Agent, AgentRegistry, HookPayload
+from ww.builtin_workflows import is_builtin
 from ww.config import load_configuration
 from ww.config.composition import compose_configuration
 from ww.config_files import (
@@ -112,10 +113,15 @@ from ww.rule_views import (
 from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
 from ww.session_work import begin_session, register_session_commits
+from ww.skill_export import (
+    ExportedWorkflow,
+    SkillDirectory,
+    export_skills,
+)
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
 from ww.task_codenames import resolve_task
-from ww.task_ids import bare_request_id
+from ww.task_ids import EXPLICIT_TASK_FORMAT, bare_request_id
 from ww.task_list import render_task_rows, task_ids_in_order, task_rows
 from ww.upgrade import upgrade
 from ww.usage import (
@@ -134,6 +140,7 @@ from ww.workflow_config import (
     NameFilter,
     RuleDefinition,
     WorkflowConfiguration,
+    delegation_requests,
     every_step,
 )
 
@@ -155,6 +162,7 @@ from .initialization import (
     _link_agent_instructions,
     install_agent_hooks,
     install_agent_permissions,
+    installed_skill_directories,
 )
 from .lookup import render_lookup
 from .migrate import migrate_command
@@ -376,6 +384,39 @@ def _agents(context: _Context) -> _Outcome:
         context.storage, context.extensions, context.args.names
     )
     return _Outcome(text, exit_code=0 if ok else 1)
+
+
+def _export_skills(context: _Context) -> _Outcome:
+    """Write one ``ww-start-<workflow>`` skill per workflow ``discover`` lists."""
+    storage, extensions = context.storage, context.extensions
+    configuration = load_configuration(storage.config_path, extensions)
+    known = AgentRegistry.of(extensions).known()
+    directories = []
+    for directory in installed_skill_directories(storage):
+        readers = {
+            agent.name
+            for agent in known
+            if agent.layout is not None and agent.layout.directory == directory
+        }
+        agent = next(iter(readers)) if len(readers) == 1 else None
+        directories.append(SkillDirectory(directory, agent))
+    result = export_skills(
+        storage.root,
+        tuple(directories),
+        tuple(
+            ExportedWorkflow(
+                workflow.name,
+                workflow.description,
+                auto_runtime=bool(delegation_requests(workflow)),
+            )
+            for workflow in configuration.workflows
+            if not workflow.manual and not is_builtin(workflow)
+        ),
+        tuple(agent.name for agent in known),
+        command=ww_command(),
+        explicit_task_id=extensions.task_format() == EXPLICIT_TASK_FORMAT,
+    )
+    return _Outcome(result.render())
 
 
 def _lint(context: _Context) -> _Outcome:
@@ -2295,6 +2336,7 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "extension": _extension,
     "plan": _plan,
     "lint": _lint,
+    "export-skills": _export_skills,
     "start": _start,
     "run": _run_terminal,
     "next": _next,

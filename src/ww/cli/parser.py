@@ -331,6 +331,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Print the page's address without opening a browser.",
     )
+    subparsers.add_parser(
+        "export-skills",
+        help=(
+            "Write one ww-start-<workflow> skill per workflow into the agent "
+            "directories ww init installed its skills into."
+        ),
+    )
     for name, help_text in (
         ("modes", "List configured modes as JSON."),
         ("workflows", "List configured workflows as JSON."),
