@@ -15,8 +15,9 @@ handlers:
     model: cheapest
     reasoning: lowest
     description: >-
-      Run `.venv/bin/python -m ruff check src tests scripts ext/ww/git`
-      and `.venv/bin/python -m mypy` with no arguments, and fix all findings.
+      Run `"${WW_VENV:-.venv}/bin/python" -m ruff check src tests scripts ext/ww/git`
+      and `"${WW_VENV:-.venv}/bin/python" -m mypy` with no arguments, and fix
+      all findings.
       Complete only when both tools report no findings.
 
   - run-tests: >-

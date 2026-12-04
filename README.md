@@ -685,7 +685,9 @@ scripts/test
 `scripts/test` creates or reuses `.venv` with a Python version supported by
 `pyproject.toml`, repairs a partial development install, then runs ruff, mypy
 and the test suite. Set `WW_PYTHON` to choose the interpreter for a new
-environment. It preserves existing environments when setup fails.
+environment, and `WW_VENV` to use an environment elsewhere than `.venv`, such as
+a sandbox's own beside the host's. The checks always import the checkout's own
+`src`. It preserves existing environments when setup fails.
 
 Pushes to `dev` run the same checks in CI and publish nothing; releases are
 published from `main`. See

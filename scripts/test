@@ -1,10 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Run the development checks from a virtual environment at the repository root.
+# Run the development checks from a virtual environment, .venv at the
+# repository root unless WW_VENV names another one, such as a sandbox's own
+# Linux environment beside a host's .venv.
 #
-# The first run creates .venv and installs the project with its development
-# dependencies; later runs reuse it. With no arguments it runs ruff, mypy and
+# The first run creates the environment and installs the project with its
+# development dependencies; later runs reuse it. The checks always import this
+# checkout's src, so one environment serves every worktree. With no arguments it runs ruff, mypy and
 # the whole test suite; any arguments are passed to pytest alone, as in
 # `scripts/test tests/unit -k assignments`.
 set -eu
@@ -18,7 +21,8 @@ if [ -z "$MINIMUM_PYTHON" ]; then
 fi
 MINIMUM_MAJOR=${MINIMUM_PYTHON%.*}
 MINIMUM_MINOR=${MINIMUM_PYTHON#*.}
-VENV_PYTHON=.venv/bin/python
+VENV=${WW_VENV:-.venv}
+VENV_PYTHON=$VENV/bin/python
 created_venv=0
 
 supports_project_python() {
@@ -30,7 +34,7 @@ supports_project_python() {
 
 if [ -e "$VENV_PYTHON" ]; then
     if ! supports_project_python "$VENV_PYTHON"; then
-        printf '%s\n' "Existing $VENV_PYTHON is unsupported and was left untouched. Move or remove .venv yourself, then set WW_PYTHON to a Python >= $MINIMUM_PYTHON and rerun." >&2
+        printf '%s\n' "Existing $VENV_PYTHON is unsupported and was left untouched. Move or remove $VENV yourself, then set WW_PYTHON to a Python >= $MINIMUM_PYTHON and rerun." >&2
         exit 1
     fi
     selected_python=$VENV_PYTHON
@@ -54,12 +58,12 @@ else
         printf '%s\n' "Python >= $MINIMUM_PYTHON is required. Install one or set WW_PYTHON to its executable." >&2
         exit 1
     fi
-    if [ -e .venv ]; then
-        printf '%s\n' "Cannot create .venv because that path already exists without $VENV_PYTHON; preserve it and repair or move it yourself." >&2
+    if [ -e "$VENV" ]; then
+        printf '%s\n' "Cannot create $VENV because that path already exists without $VENV_PYTHON; preserve it and repair or move it yourself." >&2
         exit 1
     fi
-    if ! "$selected_python" -m venv .venv; then
-        rm -rf .venv
+    if ! "$selected_python" -m venv "$VENV"; then
+        rm -rf "$VENV"
         exit 1
     fi
     created_venv=1
@@ -77,17 +81,20 @@ sys.exit(bool(pin) and importlib.metadata.version("ruff") != pin.group(1))
     if ! { "$VENV_PYTHON" -m pip install -q --upgrade pip &&
         "$VENV_PYTHON" -m pip install -q -e '.[dev]'; }; then
         if [ "$created_venv" -eq 1 ]; then
-            rm -rf .venv
+            rm -rf "$VENV"
         fi
         exit 1
     fi
 fi
 
+PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+
 if [ "$#" -gt 0 ]; then
-    exec .venv/bin/python -m pytest "$@"
+    exec "$VENV_PYTHON" -m pytest "$@"
 fi
 
-.venv/bin/python -m ruff format --check src tests scripts ext/ww/git
-.venv/bin/python -m ruff check src tests scripts ext/ww/git
-.venv/bin/python -m mypy
-exec .venv/bin/python -m pytest
+"$VENV_PYTHON" -m ruff format --check src tests scripts ext/ww/git
+"$VENV_PYTHON" -m ruff check src tests scripts ext/ww/git
+"$VENV_PYTHON" -m mypy
+exec "$VENV_PYTHON" -m pytest
