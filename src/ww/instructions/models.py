@@ -743,6 +743,9 @@ class Instruction:
     feedback_deduction_command: str | None = None
     # Optional reviews of gathered feedback data due after completion.
     review_suggestions: tuple[ReviewSuggestion, ...] = ()
+    # The run's debug report awaiting its sensitivity check: its ID and the
+    # command that starts the check (``auto`` runs only).
+    debug_report_check: tuple[str, str] | None = None
     interaction_entries: int = 0
     interaction_ended: bool = False
     interact_commands: InteractCommands | None = None
@@ -954,6 +957,14 @@ class Instruction:
             "review_suggestions": [
                 suggestion.to_dict() for suggestion in self.review_suggestions
             ],
+            "debug_report_check": (
+                {
+                    "report": self.debug_report_check[0],
+                    "command": self.debug_report_check[1],
+                }
+                if self.debug_report_check
+                else None
+            ),
             "interaction_entries": self.interaction_entries,
             "interaction_ended": self.interaction_ended,
             "interact_commands": (

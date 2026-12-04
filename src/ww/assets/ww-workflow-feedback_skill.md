@@ -11,7 +11,7 @@ application and code problems met during the run, and the improvements the
 run suggested (steps to add, drop, merge or reorder; prompts to clarify; work
 to automate or script). The records live under `.ww/feedback/` and are never
 sent anywhere; this skill is the operator's way of acting on them. ww's own
-defects are not here: they are debug records, reported with
+defects are not here: they are local debug reports, reviewed with
 `ww-debug-report`.
 
 1. Run `./ww workflow-feedback --json` and read every record; `./ww

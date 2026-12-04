@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Debug records keep the events ww observed and the operator's notes."""
+"""The events ww observed and the operator's notes reach a debug report."""
 
 from __future__ import annotations
 
@@ -10,8 +10,7 @@ import pytest
 
 from tests.workflow_helpers import configured_service
 from ww.cli import main
-from ww.errors import StateError
-from ww.run_reports import DEBUG, record_id, render_listing, render_record
+from ww.debug_reports import report_id
 from ww.service import WorkflowService
 
 WORKFLOW = """workflows:
@@ -29,10 +28,15 @@ WORKFLOW = """workflows:
       - name: develop
         description: Implement work for {{task_id}}.
 """
-ASSESSMENT = (("debug_errors", "[]"), ("debug_inconveniences", "[]"))
+REPORT = json.dumps(
+    {
+        "title": "The fail page sent the run back to the operator",
+        "actual": "The run stopped.",
+        "expected": "A retry was offered.",
+    }
+)
 SUMMARY = (("summary", "Done."),)
-RECORD_1 = record_id("TASK-1", "01-task")
-NOTES_1 = record_id("TASK-1", "notes")
+REPORT_1 = report_id("TASK-1", "01-task")
 
 
 def _project(root: Path, settings: dict[str, object] | None = None) -> WorkflowService:
@@ -50,21 +54,15 @@ def _pending(root: Path, owner: str) -> list[dict]:
     return [json.loads(line) for line in path.read_text("utf-8").splitlines()]
 
 
-def _record(root: Path, identifier: str) -> dict:
-    return json.loads(
-        (root / ".ww" / "debug" / f"{identifier}.json").read_text("utf-8")
-    )
-
-
 def _failed_work(service: WorkflowService, task_id: str = "TASK-1") -> None:
     service.start("task", task_id, agent="codex", init_artifact="Do it.")
     service.next(task_id)
     service.fail(task_id, "The build exploded.")
 
 
-def _finish(service: WorkflowService, task_id: str = "TASK-1"):
+def _finish(service: WorkflowService, task_id: str = "TASK-1", report: str = REPORT):
     service.complete(task_id, artifact="Worked.", summary_for_next="Done.")
-    service.complete(task_id, variables=ASSESSMENT)
+    service.complete(task_id, variables=(("debug_report", report),))
     return service.complete(task_id, variables=SUMMARY)
 
 
@@ -76,7 +74,7 @@ def _run(
     return code, captured.out, captured.err
 
 
-def test_fail_on_a_task_is_kept_and_reaches_the_run_record(tmp_path: Path) -> None:
+def test_fail_on_a_task_is_kept_and_reaches_the_report(tmp_path: Path) -> None:
     service = _project(tmp_path)
     _failed_work(service)
 
@@ -85,24 +83,30 @@ def test_fail_on_a_task_is_kept_and_reaches_the_run_record(tmp_path: Path) -> No
     assert events[0]["summary"] == "Stopped for the operator (work_failed) at `work`"
     assert events[0]["detail"] == "agent item 'work' failed: The build exploded."
     assert events[1]["summary"] == "Worker reported `work` failed"
-    assert events[1]["detail"] == "The build exploded."
 
     service.next("TASK-1")
     done = _finish(service)
 
     assert done.status == "completed"
-    record = _record(tmp_path, RECORD_1)
-    assert record["errors"] == [] and record["inconveniences"] == []
-    # The record keeps the events redacted: quoted step names included.
-    assert [event["summary"] for event in record["events"]] == [
-        "Stopped for the operator (work_failed) at <value>",
-        "Worker reported <value> failed",
-    ]
-    assert record["events"][0]["detail"] == (
-        "agent item <value> failed: The build exploded."
-    )
-    assert "task_id" not in record and "TASK-1" not in json.dumps(record)
+    body = service.debug_reports.get(REPORT_1).body
+    # The report keeps the events with the step as its placeholder.
+    assert "(ww) Stopped for the operator (work_failed) at `step-1`" in body
+    assert "(ww) Worker reported `step-1` failed: The build exploded." in body
+    assert "agent item 'step-1' failed: The build exploded." in body
+    assert "TASK-1" not in body and "`work`" not in body
     assert not (tmp_path / ".ww" / "debug" / "pending" / "TASK-1.jsonl").exists()
+
+
+def test_a_no_drops_the_events_and_writes_nothing(tmp_path: Path) -> None:
+    service = _project(tmp_path)
+    _failed_work(service)
+    service.next("TASK-1")
+
+    done = _finish(service, report="none")
+
+    assert done.status == "completed"
+    assert not list((tmp_path / ".ww" / "debug").glob("*.md"))
+    assert not _pending(tmp_path, "TASK-1")
 
 
 def test_nothing_is_observed_unless_debug_is_collected(tmp_path: Path) -> None:
@@ -151,7 +155,7 @@ def test_next_force_records_what_the_operator_forced(tmp_path: Path) -> None:
     }
 
 
-def test_fail_on_a_request_reaches_the_record_of_the_task_it_binds(
+def test_fail_on_a_request_reaches_the_report_of_the_task_it_binds(
     tmp_path: Path,
 ) -> None:
     service = _project(tmp_path)
@@ -164,7 +168,6 @@ def test_fail_on_a_request_reaches_the_record_of_the_task_it_binds(
     assert stop.control == "awaiting_operator"
     (event,) = _pending(tmp_path, request_id)
     assert event["summary"] == "Worker reported the bootstrap step failed"
-    assert event["detail"] == "Jira refused the issue."
 
     service.next(request_id, retry=True)
     bound = service.complete(
@@ -175,14 +178,13 @@ def test_fail_on_a_request_reaches_the_record_of_the_task_it_binds(
     done = _finish(service, "PROJ-123")
 
     assert done.status == "completed"
-    record = _record(tmp_path, record_id("PROJ-123", "01-jira-task"))
-    assert [event["summary"] for event in record["events"]] == [
-        "Worker reported the bootstrap step failed"
-    ]
+    body = service.debug_reports.get(report_id("PROJ-123", "01-jira-task")).body
+    assert "(ww) Worker reported the bootstrap step failed" in body
+    assert "PROJ-123" not in body and "jira-task" not in body
     assert not (tmp_path / ".ww" / "debug" / "pending" / f"{request_id}.jsonl").exists()
 
 
-def test_the_operator_notes_a_task_without_a_completed_run(
+def test_the_operator_notes_a_task_before_and_after_its_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = _project(tmp_path)
@@ -201,45 +203,35 @@ def test_the_operator_notes_a_task_without_a_completed_run(
     )
 
     assert code == 0
-    assert (
-        "Note kept with the pending events of `TASK-1` and in the standalone "
-        f"record `{NOTES_1}` until its run completes." in out
-    )
+    assert "Note kept with the pending events of `TASK-1`" in out
     (event,) = _pending(tmp_path, "TASK-1")
     assert event["source"] == "operator"
     assert event["summary"] == "The start page repeated itself"
-    assert event["detail"] == "Twice."
-    notes = _record(tmp_path, NOTES_1)
-    assert notes["kind"] == "debug" and notes["workflow"] == "task"
-    assert notes["agent"] == "codex" and notes["run_id"] == "notes"
-    assert "task_id" not in notes
-    assert notes["errors"] == [] and notes["events"] == [event]
+    # No report is written for a note on its own.
+    assert not list((tmp_path / ".ww" / "debug").glob("*.md"))
 
-    # The run's own record takes the note over and replaces the standalone one.
     service.next("TASK-1")
-    _finish(service)
-    record = _record(tmp_path, RECORD_1)
-    assert record["events"] == [event]
-    assert not (tmp_path / ".ww" / "debug" / f"{NOTES_1}.json").exists()
+    asked = service.complete("TASK-1", artifact="Worked.", summary_for_next="Done.")
+    assert asked.item_name == "assess-ww"
+    assert any(
+        "(operator) The start page repeated itself: Twice." in notice
+        for notice in asked.notices
+    )
+    service.complete("TASK-1", variables=(("debug_report", REPORT),))
+    service.complete("TASK-1", variables=SUMMARY)
+    body = service.debug_reports.get(REPORT_1).body
+    assert "(operator) The start page repeated itself: Twice." in body
 
-    # A later note goes onto the completed run's record.
     code, out, _ = _run(
         tmp_path, capsys, "debug", "note", "TASK-1", "--summary", "Afterwards", "--json"
     )
     assert code == 0
-    assert json.loads(out) == {
-        "target": "TASK-1",
-        "record": RECORD_1,
-        "pending": False,
-    }
-    assert [event["summary"] for event in _record(tmp_path, RECORD_1)["events"]] == [
-        "The start page repeated itself",
-        "Afterwards",
-    ]
+    assert json.loads(out) == {"target": "TASK-1", "report": REPORT_1, "pending": False}
+    assert "## Operator notes" in service.debug_reports.get(REPORT_1).body
     assert not _pending(tmp_path, "TASK-1")
 
 
-def test_the_operator_notes_a_request_and_a_record(
+def test_the_operator_notes_a_request(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     service = _project(tmp_path)
@@ -249,48 +241,9 @@ def test_the_operator_notes_a_request_and_a_record(
         tmp_path, capsys, "debug", "note", request_id, "--summary", "Jira page unclear"
     )
 
-    notes_id = record_id(request_id, "notes")
-    assert code == 0 and f"standalone record `{notes_id}`" in out
-    notes = _record(tmp_path, notes_id)
-    assert notes["workflow"] == "jira-task" and "task_id" not in notes
-    assert notes["events"][0]["summary"] == "Jira page unclear"
-
-    code, out, _ = _run(
-        tmp_path, capsys, "debug", "note", notes_id, "--summary", "Second thought"
-    )
-    assert code == 0 and f"Note added to record `{notes_id}`." in out
-    assert [event["summary"] for event in _record(tmp_path, notes_id)["events"]] == [
-        "Jira page unclear",
-        "Second thought",
-    ]
-    # A note on the record itself does not wait with the pending events.
-    assert len(_pending(tmp_path, request_id)) == 1
-
+    assert code == 0 and f"pending events of `{request_id}`" in out
+    assert _pending(tmp_path, request_id)[0]["summary"] == "Jira page unclear"
     code, _, err = _run(tmp_path, capsys, "debug", "note", request_id)
     assert code == 1 and "debug note needs --summary" in err
     code, _, err = _run(tmp_path, capsys, "debug", "note", "--summary", "x")
-    assert code == 1 and "debug note needs a record, task or request ID" in err
-
-
-def test_rendering_lists_the_events_under_their_own_heading(tmp_path: Path) -> None:
-    service = _project(tmp_path)
-    _failed_work(service)
-    service.debug_note("TASK-1", summary="I saw it too", detail="Twice.")
-    service.next("TASK-1")
-    _finish(service)
-    record = service.run_reports[DEBUG.name].get(RECORD_1)
-
-    page = render_record(record, DEBUG)
-
-    assert "## Events ww observed and the operator noted" in page
-    assert "(ww) **Worker reported <value> failed**: The build exploded." in page
-    assert "(operator) **I saw it too**: Twice." in page
-    assert page.index("## Inconveniences") < page.index("## Events ww observed")
-    listing = render_listing(service.run_reports[DEBUG.name])
-    assert "inconveniences: 0, events: 3" in listing
-
-
-def test_a_feedback_store_keeps_no_events(tmp_path: Path) -> None:
-    service = _project(tmp_path)
-    with pytest.raises(StateError, match="carry no events"):
-        service.run_reports["feedback"].note("TASK-1", source="ww", summary="x")
+    assert code == 1 and "debug note needs a report, task or request ID" in err

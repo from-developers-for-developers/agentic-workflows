@@ -28,17 +28,13 @@ from ww.contracts import (
     StepRole,
 )
 from ww.control import child_workflow, workflow_transition
+from ww.debug_reports import abandon_report_items, debug_item
 from ww.errors import ConfigurationError
 from ww.extensions import ExtensionRegistry, is_extension_reference
 from ww.interpolation import dependencies, interpolate
 from ww.operations import PlanOperation, WorkflowHandoff
 from ww.project_config import ProjectConfig
-from ww.run_reports import (
-    abandon_report_items,
-    debug_item,
-    summary_prompt,
-    summary_variables,
-)
+from ww.run_reports import summary_prompt, summary_variables
 from ww.variables import (
     CHILD_FIELD_PREFIX,
     CHILD_VALUE_NAMES,
@@ -393,10 +389,11 @@ class WorkflowPlanCompiler:
         summary_hints = ExecutionHints.builtin(
             self.agent, self.project_config.builtin_settings("workflow_summary")
         )
-        assessment = debug_item(self.project_config)
+        assessment = debug_item(self.project_config, workflow.name)
         if not workflow.hands_off and assessment is not None:
             # With ``debug.collect`` on, the session that drove the run, the
-            # manager under ``auto``, says how ww behaved before the summary.
+            # manager under ``auto``, asks the operator about a debug report
+            # before the summary.
             self._append_handler(
                 items,
                 workflow,
@@ -481,7 +478,7 @@ class WorkflowPlanCompiler:
         if not workflow.hands_off:
             # After the hooks, the reports a finished run would collect, asked
             # of the session that drove the run (the manager under ``auto``).
-            for report in abandon_report_items(self.project_config):
+            for report in abandon_report_items(self.project_config, workflow.name):
                 self._append_handler(
                     abandon_items,
                     workflow,

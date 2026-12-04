@@ -308,20 +308,19 @@ class Pages:
 
 @dataclass(frozen=True)
 class DebugSettings:
-    """``debug`` in ``ww.json``: ww's self-assessment of each run, kept locally.
+    """``debug`` in ``ww.json``: local debug reports about ww itself.
 
-    ``collect`` asks the agent, at the end of every run, how ww itself behaved
-    and keeps the answer under ``.ww/debug/``; ``report`` enables the
-    operator's ``ww debug report``, which publishes a record to ww's GitHub
-    issues; ww never offers it on its own. Both are off by default: nothing
-    is collected or sent unless the operator switches it on.
+    ``collect`` has the end of every run look for anything about ww worth
+    reporting and, only when the operator says yes, write a report under
+    ``.ww/debug/`` that names the project by placeholders alone. Off by
+    default; nothing is ever sent anywhere. The former ``report`` switch is
+    removed by a configuration migration.
     """
 
     collect: bool = False
-    report: bool = False
 
     def to_dict(self) -> dict[str, bool]:
-        return {"collect": self.collect, "report": self.report}
+        return {"collect": self.collect}
 
 
 @dataclass(frozen=True)
@@ -682,7 +681,7 @@ def _parse_switches(
 
 
 def _parse_debug(raw: object, path: str) -> DebugSettings:
-    return DebugSettings(**_parse_switches(raw, path, "debug", ("collect", "report")))
+    return DebugSettings(**_parse_switches(raw, path, "debug", ("collect",)))
 
 
 def _parse_feedback(raw: object, path: str) -> FeedbackSettings:

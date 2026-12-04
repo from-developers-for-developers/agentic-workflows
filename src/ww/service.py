@@ -9,7 +9,7 @@ import secrets
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +70,16 @@ from ww.contracts import (
     run_is_open,
 )
 from ww.control import child_workflow, workflow_transition
+from ww.debug_reports import (
+    CHECK_PENDING,
+    CHECK_WORKFLOW,
+    REPORT_VARIABLE,
+    DebugReportStore,
+    asks_for_reports,
+    check_command,
+    report_id,
+    validate_report_value,
+)
 from ww.defaults import (
     AGENT_INSTRUCTIONS,
     DEFAULT_PROJECT_CONFIG_JSON,
@@ -221,11 +231,9 @@ from ww.rule_views import (
 )
 from ww.run_coordination import RunCoordinator
 from ww.run_reports import (
-    DEBUG,
+    DEBUG_ITEM,
     FEEDBACK,
-    KINDS,
     RunReportStore,
-    asks_for_reports,
     start_notice,
     validate_report_values,
     workflow_shape,
@@ -480,19 +488,16 @@ class WorkflowService:
         )
         self.interactions = InteractionLog(self.storage)
         self.feedback = feedback_store or FeedbackStore(self.storage)
-        self.run_reports = {
-            name: RunReportStore(self.storage, kind) for name, kind in KINDS.items()
-        }
+        self.workflow_feedback = RunReportStore(self.storage, FEEDBACK)
+        self.debug_reports = DebugReportStore(self.storage)
         self.reviews = review_store(
             self.storage,
             {
                 REVIEW_DEBUG.name: lambda: (
-                    str(record["id"])
-                    for record in self.run_reports[DEBUG.name].records()
+                    report.id for report in self.debug_reports.reports()
                 ),
                 REVIEW_WORKFLOW_FEEDBACK.name: lambda: (
-                    str(record["id"])
-                    for record in self.run_reports[FEEDBACK.name].records()
+                    str(record["id"]) for record in self.workflow_feedback.records()
                 ),
                 REVIEW_FEEDBACK_CANDIDATES.name: lambda: (
                     str(point["id"]) for point in _points(self.feedback.listing())
@@ -513,6 +518,7 @@ class WorkflowService:
                 ).pages.worker_requirements
             ),
             review_suggestions=lambda: self.reviews.suggestions(ww_command()),
+            debug_report_check=self.debug_report_check,
             root=self.storage.root,
             config=self.storage.config,
             documents=self.documents,
@@ -755,9 +761,12 @@ class WorkflowService:
         )
 
     def _with_collection_notice(self, instruction: Instruction) -> Instruction:
-        """Say once, on the first page, what the run collects and where it stays."""
+        """Say once, on the first page, what the run collects and where it stays.
+
+        The sensitivity check of a debug report asks for none of it.
+        """
         notice = start_notice(load_project_config(self.storage.project_config_path))
-        if notice is None:
+        if notice is None or instruction.workflow == CHECK_WORKFLOW:
             return instruction
         return replace(instruction, notices=(*instruction.notices, notice))
 
@@ -1158,7 +1167,7 @@ class WorkflowService:
         cannot be kept never fails the command that observed it.
         """
         try:
-            self.run_reports[DEBUG.name].note(
+            self.debug_reports.note(
                 owner, source="ww", summary=summary, detail=detail, once=once
             )
         except (OSError, StateError):
@@ -1167,78 +1176,61 @@ class WorkflowService:
     def debug_note(
         self, target: str, *, summary: str, detail: str | None = None
     ) -> dict[str, object]:
-        """Keep the operator's note on a debug record, a task or a request.
+        """Keep the operator's note on a debug report, a task or a request.
 
-        A record ID takes the note directly, as does the latest record of a
-        task that completed a run. Otherwise the note waits with the target's
-        pending events for the run's record, and a standalone record keeps it
-        meanwhile, so a note on a request or on a run that never completes is
-        not lost. Returns the note's destination for the CLI.
+        A report ID takes the note directly, as does the latest report of a
+        task. Otherwise the note waits with the target's pending events, which
+        the page asking for the run's report lists, and goes into that report
+        if the operator agrees to write one. Returns the note's destination.
         """
-        store = self.run_reports[DEBUG.name]
-        if (store.directory / f"{target}.json").is_file():
-            store.add_event(target, source="operator", summary=summary, detail=detail)
-            return {"target": target, "record": target, "pending": False}
+        store = self.debug_reports
+        if (
+            store.path(target).is_file()
+            or (store.directory / f"{target}.json").is_file()
+        ):
+            store.add_note(target, summary=summary, detail=detail)
+            return {"target": target, "report": target, "pending": False}
         target = bare_request_id(target)
-        request = (
-            self.storage.read_bootstrap(target)
-            if is_bootstrap_request(target)
-            else None
-        )
-        if request is None:
+        if not is_bootstrap_request(target):
             validate_task_id(target)
             latest = store.latest_for(target)
             if latest is not None:
-                store.add_event(
-                    latest["id"],
-                    source="operator",
-                    summary=summary,
-                    detail=detail,
-                    task_id=target,
+                store.add_note(
+                    latest.id, summary=summary, detail=detail, task_id=target
                 )
-                return {"target": target, "record": latest["id"], "pending": False}
+                return {"target": target, "report": latest.id, "pending": False}
         store.note(target, source="operator", summary=summary, detail=detail)
-        if request is not None:
-            record = store.notes_record(
-                target,
-                workflow=str(request.get("workflow") or "") or None,
-                agent=str(request.get("agent") or "") or None,
-                runtime=str(request.get("workflow_runtime") or "") or None,
-                modes=(),
-            )
-        else:
-            try:
-                state, _ = self.load(target)
-            except StateError:
-                state = None
-            record = store.notes_record(
-                target,
-                workflow=state.workflow if state else None,
-                agent=state.agent if state else None,
-                runtime=state.workflow_runtime if state else None,
-                modes=state.modes if state else (),
-            )
-        return {"target": target, "record": record["id"], "pending": True}
+        return {"target": target, "report": None, "pending": True}
 
     def _write_run_reports(self, state: ExecutionState, snapshot: PlanSnapshot) -> None:
-        """Keep the summary's assessments as this run's local records.
+        """Keep the run's debug report and workflow feedback, when supplied.
 
-        The plan asked for them when the run started, so a record is written
-        whenever its values were supplied, whatever the setting says now. The
-        run is committed already: a record that cannot be written is lost
+        The plan asked for them when the run started, so they are written
+        whenever their values were supplied, whatever the setting says now.
+        The run is committed already: a report that cannot be written is lost
         rather than failing the completion.
         """
         values = dict(state.workflow_values)
-        if not any(
-            array.variable in values for kind in KINDS.values() for array in kind.arrays
-        ):
+        report = values.get(REPORT_VARIABLE)
+        has_feedback = any(array.variable in values for array in FEEDBACK.arrays)
+        if report is None and not has_feedback:
             return
-        shape = workflow_shape(snapshot.plan)
         runs, _ = self.tasks.read_task_aggregate(state.task_id)
         run = next((run for run in runs if run.run_id == state.run_id), None)
-        for store in self.run_reports.values():
-            try:
-                store.record(
+        if report is not None:
+            with suppress(OSError, StateError):
+                self.debug_reports.record_run(
+                    task_id=state.task_id,
+                    run_id=state.run_id,
+                    plan=snapshot.plan,
+                    runtime=state.workflow_runtime,
+                    outcome=state.status,
+                    value=report,
+                    request_id=run.bootstrap_request_id if run else None,
+                )
+        if has_feedback:
+            with suppress(OSError, StateError):
+                self.workflow_feedback.record(
                     task_id=state.task_id,
                     run_id=state.run_id,
                     workflow=snapshot.plan.workflow,
@@ -1246,11 +1238,29 @@ class WorkflowService:
                     runtime=state.workflow_runtime,
                     modes=snapshot.plan.modes,
                     values=values,
-                    workflow_shape=shape,
-                    request_id=run.bootstrap_request_id if run else None,
+                    workflow_shape=workflow_shape(snapshot.plan),
                 )
-            except (OSError, StateError):
-                continue
+
+    def debug_report_check(self, state: ExecutionState) -> tuple[str, str] | None:
+        """The report this completed run wrote that awaits its sensitivity
+        check, with the command that starts it; ``None`` when there is none.
+
+        Only an ``auto`` run's report waits for the check, and the check's
+        own runs write none.
+        """
+        identifier = report_id(state.task_id, state.run_id)
+        if (
+            state.workflow_runtime != "auto"
+            or not self.debug_reports.path(identifier).is_file()
+        ):
+            return None
+        try:
+            report = self.debug_reports.get(identifier)
+        except StateError:
+            return None
+        if report.check != CHECK_PENDING:
+            return None
+        return identifier, check_command(identifier, state.agent)
 
     def _commit_items(
         self,
@@ -2529,9 +2539,10 @@ class WorkflowService:
         required, _ = completion_window(completion_plan, state.cursor, window_stop)
         validate_requested_values(supplied, required)
         if asks_for_reports(item):
-            # The run reports' arrays are checked before anything is saved, so
-            # a malformed one comes back to the agent, not into a record.
+            # The run reports' values are checked before anything is saved, so
+            # a malformed one comes back to the agent, not into a report.
             validate_report_values(supplied)
+            validate_report_value(supplied)
         self._validate_supplied_inputs(
             state,
             completion_window_items(completion_plan, state.cursor, window_stop),
@@ -5709,12 +5720,19 @@ class WorkflowService:
     def _with_debug_events(
         self, instruction: Instruction, state: ExecutionState, snapshot: PlanSnapshot
     ) -> Instruction:
-        """List ww's own events on the page that asks for the debug assessment."""
+        """List the placeholders and ww's own events on the page that asks
+        whether to write a debug report."""
         items = snapshot.plan.items
-        if state.cursor >= len(items) or items[state.cursor].name != DEBUG.item:
+        if (
+            state.cursor >= len(items)
+            or items[state.cursor].name != DEBUG_ITEM
+            # A worker's handoff page stops there too; the notice is the
+            # manager's, on the page that asks.
+            or instruction.control == "handoff_manager"
+        ):
             return instruction
         try:
-            notice = self.run_reports[DEBUG.name].events_notice(state.task_id)
+            notice = self.debug_reports.notice(state.task_id, snapshot.plan)
         except (OSError, StateError):
             return instruction
         return replace(instruction, notices=(*instruction.notices, notice))

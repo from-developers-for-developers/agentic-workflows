@@ -2495,100 +2495,107 @@ review; it is never a side effect of workflow completion or deduction. Review
 judgement may retain stale candidates using their IDs. Rule installation still
 requires approval of concrete proposals through validated existing rule commands.
 
-## Run reports: debug info and workflow feedback
+## Run reports: debug reports and workflow feedback
 
-`run_reports` holds the two optional collections `ww.json` switches on
-(`debug.collect`, `feedback.collect`) and the reporting of debug records
-(`debug.report`, `ww debug report`). Each kind is a `ReportKind`: its
-directory under the runtime path, its two `ProvidedVariable`s, the prompt
-that asks for them and, for the debug kind, the ww-generated item that asks
-(`ReportKind.item`, `assess-ww`). The plan compiler reads the kinds from the
-project settings when it compiles the end of the workflow, so a run asks for
-exactly what was switched on when it started, and the saved plan keeps asking
-for it whatever the setting says later. The feedback kind rides on the
-built-in `update-workflow-summary` handler (`summary_variables`,
-`summary_prompt`). The debug kind is its own internal
-`before_complete_workflow` item (`debug_item`), compiled right before the
-summary with `role: manager`, so under `auto` the manager, the session that
-met ww's pages and refusals across the run, answers it itself and the summary
-follows in the same assignment; `active_assignment` ends a worker's span at an
-agent hook the manager performs, as it does at a `role: manager` step. Under
-`single` the one session performs it like any item. Its prompt asks the
-concrete questions one line each and repeats the no-project-data rule; the
-service's `render` adds a notice listing the events ww already observed for
-the run (`RunReportStore.events_notice`, from the pending file), so the agent
-adds to them rather than repeating them.
+Two optional collections `ww.json` switches on, `debug.collect` and
+`feedback.collect`, are asked at the end of each run. The plan compiler reads
+them from the project settings when it compiles the end of the workflow, so a
+run asks for exactly what was switched on when it started, and the saved plan
+keeps asking for it whatever the setting says later.
 
-The service validates the arrays before anything is saved (`complete` on the
-summary item or the debug item, `asks_for_reports`, parses each JSON array
-and refuses a malformed one), writes the records from the run's
-`workflow_values` right after the completing commit, and adds the one-time
-collection notice to the first page of every start (`notices`, beside the
-rules notice). A record that cannot be written is dropped rather than failing
-a run that is already committed, and a completed run that is committed again
-does not rewrite its record (`record` keeps the first write). The workflow
-in a record is `workflow_shape(plan)`: a structural digest of the compiled
-plan (names, steps, phases, sources, kinds, owners, roles, registered
-handlers, items and children markers, rule and check counts, and the
-counts of items, steps and hooks), never the `ww.yaml` text. The record keeps
-the project's names, for the operator's own `ww debug list` and `show`;
-`report_records` sends `published(record)`, in which the names the project
-gave, of its workflow, steps, items and handlers, and the step each entry and
-event names, are stable pseudonyms (`public_name`: `custom-` and eight hex
-digits of their SHA-256), and shows the operator exactly that. ww's own names
-(`ww-…`, `ww/…`, `init`, `fix-rule-violations`, `children`, `assess`, the
-`-verify-N` suffix and the report items) are sent as they are.
+`run_reports` holds the workflow feedback and what both share. The feedback
+kind is a `ReportKind` (directory, two `ProvidedVariable` arrays, prompt) that
+rides on the built-in `update-workflow-summary` handler (`summary_variables`,
+`summary_prompt`), with `abandon_feedback_item` for a run being abandoned.
+`RunReportStore` keeps one JSON file per run under `.ww/feedback/` (format
+`run report`), written atomically under the project's lock manager; a
+completed run that is committed again does not rewrite its record. The module
+also owns the shared helpers: `workflow_shape(plan)`, a structural digest of
+the compiled plan (names, steps, phases, sources, kinds, owners, roles,
+registered handlers, items and children markers, rule and check counts, and
+the counts of items, steps and hooks), never the `ww.yaml` text; `OWN_ITEMS`,
+the item names ww adds itself; `task_digest` and `record_id`; and `redact`,
+which turns the task and run IDs into `<task>` and `<run>`, then emails into
+`<email>`, quoted and backticked values into `<value>` (a backticked ww
+command keeps its words and is redacted inside, and a quoted debug-report
+placeholder such as `step-1` stays, `PLACEHOLDER`), path-like tokens into
+`<path>` and Jira-like keys into `<ticket>`.
 
-A record holds ww-related data only. It stores no task ID: `record_id` is the
-task's `task_digest` (twelve hex digits of its SHA-256) and the run, and
-`latest_for` finds a task's records by that prefix. Every string that reaches
-a record, the agent's arrays, ww's events and the operator's notes, passes
-`redact` at write time (`record`, `notes_record`, `add_event`): the task and
-run IDs become `<task>` and `<run>`, then emails `<email>`, quoted and
-backticked values `<value>` (a backticked ww command keeps its words and is
-redacted inside), path-like tokens `<path>` and Jira-like keys `<ticket>`.
-`render_record` and the GitHub issue body therefore carry the redacted
-content only. The pending events file is local working state and keeps the
-raw words until the record takes them.
+`debug_reports` holds the debug reports. `debug_item` is an internal
+`before_complete_workflow` item, `assess-ww`, compiled right before the
+summary with `role: manager` (and among `abandon_report_items` for a run being
+abandoned), so under `auto` the manager, the session that met ww's pages and
+refusals across the run, performs it itself and the summary follows in the
+same assignment; `active_assignment` ends a worker's span at an agent hook the
+manager performs, as it does at a `role: manager` step. Under `single` the one
+session performs it like any item. It is not compiled into the
+`ww-check-debug-report` workflow (`CHECK_WORKFLOW`). Its prompt has the agent
+look for anything about ww worth reporting, ask the operator in a sentence or
+two and wait, and supply one value, `debug_report`: `none`, or a JSON object
+(`title`, `errors`, `commands`, `actual`, `expected`, `details`) that
+`parse_report_value` checks at `complete` (`asks_for_reports`), so a malformed
+one comes back to the agent. The prompt puts `NO_PROJECT_DATA_RULE` last and in
+bold. The service's `render` adds a notice from `DebugReportStore.notice`: the
+run's `Placeholders`, each project name beside its placeholder, and the events
+ww observed, from the pending file.
 
-`RunReportStore` keeps one JSON file per run under `.ww/debug/` or
-`.ww/feedback/`, written atomically under the project's lock manager, with a
-`reported` field ww fills when a debug record was published. The debug kind
-(`ReportKind.events`) also keeps events: `note` appends one JSON line to a
-pending file per task or request (`.ww/debug/pending/<slug>.jsonl`), keeping
-`ww`-sourced events only while `debug.collect` is on and dropping, with
-`once`, a repeat of an event already pending; `record` takes the pending
-events of the task and of the run's `bootstrap_request_id` into the record's
-`events` array and removes the pending files and any standalone notes record;
-`add_event` appends to an existing record; `notes_record` writes the pending
-events as a standalone `<digest>--notes` record. The service observes through
-one helper (`_observe`, never failing the command): `fail` on a task or a
-request, `next --force` with the resolved target and reason, `dispute`, the
-`plan_changed` gate, and `commit`, which notes every transition whose
-`operator_reason` is set, once per stop. `debug_note` resolves the operator's
-`ww debug note` target to a record, the task's latest record, or the pending
-file plus a standalone record. The CLI's `debug` and `workflow-feedback`
-commands read these stores. ww never asks to send a record during work:
-`discover` neither counts nor offers them, and the skills and agent
-instructions say nothing about reporting. `ww debug report` is refused unless
-`debug.report` is on; publishing goes through `report_records`, which takes
-the confirmation, browser and `gh` callables as parameters, so the CLI wires
-the terminal prompts (`confirm_operator`, `--yes`) and `webbrowser.open`
-while tests pass stubs. `gh` is used when it is installed and `gh auth
-status` succeeds; otherwise the prefilled new-issue URL is opened and the
-operator submits it. ww never holds a credential of its own.
+`Placeholders.of_plan` maps the plan's names in a fixed order: workflows to
+`workflow-a`, `workflow-b`; step path segments and step items to `step-N`;
+hook items and registered handlers to `handler-N`; rule IDs to `rule-N`;
+modes to `mode-N`; a verifier keeps its step's placeholder and its
+`-verify-N` suffix; ww's own names (`ww-…`, `ww/…`, `OWN_ITEMS`) stay.
+`DebugReportStore.record_run`, called by the service right after the
+completing or abandoning commit, takes and removes the pending events of the
+task and of the run's `bootstrap_request_id`; for `none` that is all, so a
+declined report leaves nothing. Otherwise it renders the report: every string
+the agent wrote and every event passes `Placeholders.apply` (each known name,
+whole-word, replaced by its placeholder) and then `redact`; the structure is
+`hidden_shape(workflow_shape(plan))`. The file is `.ww/debug/<report_id>.md`,
+the task's digest and the run's number, so the workflow name stays out of
+it; its first line is an HTML comment with the metadata (`schema`, ID, date,
+title, `check`, `warning`), which `DebugReport.markdown` leaves out and
+replaces with the warning when the report is flagged. A report that exists is
+not rewritten, since a completed run is committed more than once under
+`auto`. `reports` and `get` convert an older JSON debug record first
+(`_converted`: placeholders from its own shape, `check: not-run`) and remove
+it. `note` appends an event to the pending file
+(`.ww/debug/pending/<slug>.jsonl`), keeping `ww`-sourced events only while
+`debug.collect` is on and dropping, with `once`, a repeat of an event already
+pending; `add_note` appends an operator note to a report. The service
+observes through one helper (`_observe`, never failing the command): `fail`
+on a task or a request, `next --force` with the resolved target and reason,
+`dispute`, the `plan_changed` gate, and `commit`, which notes every
+transition whose `operator_reason` is set, once per stop. `debug_note`
+resolves the operator's `ww debug note` target to a report, the task's latest
+report, or the pending file; a note alone writes no report.
+
+The sensitivity check is the built-in `ww-check-debug-report` workflow
+(`check-debug-report.yaml`, `readonly`, `manual`, `runtime: auto`), whose
+`review` step requests `model: cheapest` and `reasoning: low`. A report
+written by an `auto` run starts with `check: pending`, one written under
+`single` with `not-run`. The instruction builder asks the service's
+`debug_report_check` for a completed page; for a pending report of this run
+it returns the report's ID and `check_command`, and the Markdown adapter has
+the manager start the check with it. The check's worker records its verdict
+with `ww debug flag <id> --warning "<text>"` or `--clean`
+(`DebugReportStore.flag`). The CLI's `debug` command lists, shows (`--path`,
+`--json`), notes and flags; `workflow-feedback` lists and shows feedback
+records. ww sends nothing anywhere: there is no GitHub integration, and
+`discover` neither counts nor offers reports. The removed `debug.report`
+switch is dropped on load by the `debug-report` settings migration.
 
 ### Suggested reviews
 
 `reviews` decides when the completed-workflow page suggests a review of the
-gathered data: debug records, workflow feedback records and feedback
+gathered data: debug reports, workflow feedback records and feedback
 candidates, each a `ReviewKind` naming the skill that reviews it.
 `ReviewStore` keeps `.ww/reviews.json` (format `review state`) under the
 project's lock manager: per kind the entry IDs that existed at its last
 review (`mark_reviewed`) and the completed-run number its declined
 suggestion is snoozed until (`decline`), plus the count of completed runs.
 It owns no entries: the service hands it one callable per kind that lists the
-current IDs from `RunReportStore.records` or `FeedbackStore.listing`, so an
+current IDs from `DebugReportStore.reports`, `RunReportStore.records` or
+`FeedbackStore.listing`, so an
 entry is unreviewed when its ID is not in the reviewed set, and one pruned or
 replaced since drops out. The service's `commit` counts a completed run
 through `complete_run`, keyed by task and run and remembered for the last

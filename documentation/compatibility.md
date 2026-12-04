@@ -84,7 +84,8 @@ Finish that task with the ww named, or reset it, before upgrading further.
 | rule dispute log | `.ww/rule-disputes.json` | `schema_version` |
 | rule stats | `.ww/rules/stats.json` | `schema` |
 | feedback store | `.ww/feedback.json` | `schema` |
-| run report | `.ww/debug/<id>.json`, `.ww/feedback/<id>.json` | `schema` |
+| run report | `.ww/feedback/<id>.json`; an older ww's `.ww/debug/<id>.json`, converted to a debug report when read | `schema` |
+| debug report | `.ww/debug/<id>.md`, in the first line's metadata comment | `schema` |
 | review state | `.ww/reviews.json` | `schema` |
 
 Every format is at schema 1 except the plan snapshot, at schema 2: its plan

@@ -719,39 +719,49 @@ def build_parser() -> argparse.ArgumentParser:
         "debug",
         parents=[json_output],
         help=(
-            "List, show, note or report the debug records ww collected about "
-            "its own behaviour (ww.json debug.collect); note keeps the "
-            "operator's observation on a record, task or request; report "
-            "sends one GitHub issue per record, each shown in full and "
-            "confirmed first."
+            "List, show, note or flag the local debug reports about ww itself "
+            "(ww.json debug.collect), each written only on the operator's yes. "
+            "show prints one as Markdown to hand to ww's developers yourself; "
+            "ww sends nothing. note keeps the operator's observation on a "
+            "report, task or request; flag records a sensitivity check's verdict."
         ),
     )
     debug.add_argument(
         "debug_action",
-        choices=["list", "show", "report", "note"],
+        choices=["list", "show", "note", "flag"],
         nargs="?",
         default="list",
     )
     debug.add_argument(
         "record_id",
         nargs="?",
-        help="A record ID; for note, also a task ID or a request ID.",
+        help="A report ID; for note, also a task ID or a request ID.",
+    )
+    debug.add_argument(
+        "--path",
+        action="store_true",
+        help="show: print the report file's path instead of its Markdown.",
     )
     debug.add_argument(
         "--summary",
         help=(
             "note: the operator's one-sentence note on how ww behaved, kept "
-            "on the target's debug record or with its pending events."
+            "on the target's debug report or with its pending events."
         ),
     )
     debug.add_argument("--detail", help="note: what happened, in full.")
-    debug.add_argument(
-        "--yes",
-        action="store_true",
+    flag = debug.add_mutually_exclusive_group()
+    flag.add_argument(
+        "--warning",
         help=(
-            "Send without asking at a terminal: the operator has seen each "
-            "record and agreed to report it."
+            "flag: what in the report may not be shared, shown in debug list "
+            "and at the top of debug show."
         ),
+    )
+    flag.add_argument(
+        "--clean",
+        action="store_true",
+        help="flag: the sensitivity check found nothing that may not be shared.",
     )
     workflow_feedback = subparsers.add_parser(
         "workflow-feedback",

@@ -518,6 +518,7 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
                 "```",
             ]
         )
+    _debug_report_check(lines, instruction)
     _review_suggestions(lines, instruction)
     if instruction.handoff:
         lines.extend(["", f"Handoff: `{instruction.handoff}`"])
@@ -536,6 +537,30 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
     elif instruction.control == "handoff_manager":
         lines.extend(["", "Control is with the manager for final reporting."])
     _recommendation(lines, instruction)
+
+
+def _debug_report_check(lines: Lines, instruction: Instruction) -> None:
+    """Have the manager start the sensitivity check of the run's debug report."""
+    if instruction.debug_report_check is None:
+        return
+    report, command = instruction.debug_report_check
+    lines.extend(
+        [
+            "",
+            f"This run wrote the debug report `{report}`, on the operator's yes. "
+            "Before your final report, check it for anything that may not be "
+            "shared: start ww's `ww-check-debug-report` workflow with the "
+            "command below and follow its pages. Its `review` step goes to a "
+            "separate worker on the cheapest model with low reasoning, which "
+            "flags the report with a warning if it finds project-identifying "
+            "or sensitive content. Tell the operator the verdict; `"
+            + f"{ww_command()} debug show {report}` prints the report.",
+            "",
+            "```console",
+            command,
+            "```",
+        ]
+    )
 
 
 def _review_suggestions(lines: Lines, instruction: Instruction) -> None:

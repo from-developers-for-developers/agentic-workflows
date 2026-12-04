@@ -63,9 +63,10 @@ An installation carries the same-version copies of all three: read them with
   adapter.
 - Atomic persistence, task-level concurrency control, interruption recovery,
   execution logs, and lock cleanup.
-- Optional local run reports, off by default: ww's own assessment of each run
-  (`debug.collect`), published to ww's GitHub issues only on the operator's
-  confirmation, and feedback on the workflow's composition (`feedback.collect`).
+- Optional local run reports, off by default: a debug report about ww itself
+  (`debug.collect`), written only on the operator's yes, in placeholders, for
+  them to hand on themselves, and feedback on the workflow's composition
+  (`feedback.collect`).
 
 ## Designing a workflow
 
@@ -6285,22 +6286,21 @@ independent of that suggestion setting.
 
 ## Collecting debug info and workflow feedback
 
-Two optional modes in `ww.json`, both off by default, make the built-in
-workflow summary ask the agent for an assessment at the end of every run and
-keep it on the operator's machine as one record per run:
+Two optional modes in `ww.json`, both off by default, have the end of every
+run, completed or abandoned, look back at it; what they keep stays on the
+operator's machine:
 
 ```json
 {
-  "debug": {"collect": true, "report": true},
+  "debug": {"collect": true},
   "feedback": {"collect": true}
 }
 ```
 
-- `debug.collect` collects **debug info about ww itself**: how the tool, its
-  pages, commands and handlers behaved during the run. The record holds two
-  arrays, `errors` (errors, bugs and blockers ww caused, first) and
-  `inconveniences` (an assessment of ww's usability), and is kept under
-  `.ww/debug/`.
+- `debug.collect` offers a **debug report about ww itself**, written only when
+  the operator says yes: one Markdown file under `.ww/debug/` describing an
+  error, bug, blocker or inconvenience ww caused, for the operator to hand to
+  ww's developers themselves.
 - `feedback.collect` collects **feedback about the workflow**: how well the
   workflow that ran was composed and how effective it was. Its two arrays are
   `problems` (application or code bugs met while the workflow ran) and
@@ -6309,23 +6309,55 @@ keep it on the operator's machine as one record per run:
   is kept under `.ww/feedback/`, apart from the feedback-learning store
   `.ww/feedback.json`.
 
-Each answer is a value to supply at `complete`, a JSON array of objects with
-`summary`, `detail` and `step` (a bare string counts as a summary; `[]` when
-there is nothing to say); a malformed array is refused at `complete`, so it
-comes back to the agent instead of into a record. The workflow feedback is
-asked on the summary step's page, beside `summary`. The debug questions have
-a ww-generated item of their own, `assess-ww`, compiled right before the
-summary with `role: manager`: under `auto` the manager answers them in its
-own session, since it is the manager that met ww's pages, commands and
-refusals across the run, and the summary follows in the same assignment;
-under `single` the one session answers them like every other item. The
-page asks, one line each, which ww commands errored or were refused, which
-pages misled or lacked a needed command, which steps were retried or forced
-past, whether ww's state was edited by hand, and which rounds were wasted on
-ww; it lists the events ww already observed for the run so the agent adds
-what they miss rather than repeating them, and it repeats the rule that only
-ww's behaviour is described: no project name, path, ticket key, code, commit
-message or user name.
+The agent is told about the collection exactly once: the first page of a run
+asks it to say that it will be asked at the end of the run, that a debug
+report is written only on a yes, that it stays on this machine, and where.
+The collection itself is silent until the end of the run. ww sends nothing
+anywhere: there is no GitHub integration and no command that publishes a
+report. An older `ww.json` that still sets `debug.report` keeps loading: the
+`debug-report` configuration migration drops the switch (see `ww docs
+upgrade#settings-key-debug-report`), and `ww migrate --apply` removes it from
+the file.
+
+### Asking for a debug report
+
+With `debug.collect` on, a ww-generated item, `assess-ww`, is compiled right
+before the workflow summary with `role: manager`: under `auto` the manager
+performs it in its own session, since it is the manager that met ww's pages,
+commands and refusals across the run; under `single` the one session performs
+it like every other item. Its page asks the agent to look back over the whole
+run for anything about ww itself worth reporting: an error, a bug, a blocker,
+an inconvenience, or one of the events ww observed (below). It supplies one
+value, `debug_report`:
+
+- `none` when there is nothing worth reporting, without asking anyone;
+- otherwise the agent asks the operator whether to write a report, saying in
+  one or two sentences what it would cover, and waits for the answer (with
+  the host's choice tool when there is one). Only a yes writes a report; after
+  a no, a dismissal or no answer it supplies `none`, and nothing is written.
+- On a yes, `debug_report` is a JSON object: `title` (one line naming the
+  problem), `errors` (the exact ww error messages seen), `commands` (the ww
+  commands and operations that led to it, in order), `actual` and `expected`
+  (what happened and what should have), and optionally `details` (anything
+  else that helps reproduce it). A malformed value is refused at `complete`,
+  so it comes back to the agent instead of into a report.
+
+**A report never reveals the project.** The page, and the `ww-debug-report`
+skill, put this rule first: no real workflow, step, handler, rule, mode or
+task name, no description, requirement, prompt, path, code, commit message,
+ticket key or person. Every such name is replaced by a neutral placeholder,
+used consistently within the report: workflows become `workflow-a`,
+`workflow-b`; steps `step-1`, `step-2`; hooks and handlers `handler-1`;
+rules `rule-1`; modes `mode-1`; ww's own names (`./ww` commands, `ww-…`
+workflows, `init`, `assess-ww`, `update-workflow-summary`) stay. The page,
+which is local, lists each of the run's names beside its placeholder, so the
+agent describes the bug in those terms alone. ww then makes sure anyway: it
+replaces every name it knows in the agent's text with its placeholder, and
+redacts what is left: the task and run IDs become `<task>` and `<run>`, file
+paths (a token with a slash or a known extension) `<path>`, single-, double-
+and backtick-quoted values `<value>` (a quoted placeholder stays), email
+addresses `<email>` and Jira-like keys such as `PROJ-123` `<ticket>`. That
+redaction is a safety net, not a licence.
 
 A run that a new start abandons is asked the same, before it closes (see
 [Execute a workflow](#execute-a-workflow)): after its `before_abandon_workflow`
@@ -6333,95 +6365,109 @@ hooks, `assess-ww` when debug info is collected and
 `assess-abandoned-workflow`, which asks for the workflow feedback the summary
 would have, when feedback is collected, both `role: manager`. The start shows
 the first of them instead of starting, with a notice that the run is being
-abandoned; once they are answered the run is abandoned, its records are
-written as a finished run's are, and the same `start` is made again. With
+abandoned; once they are answered the run is abandoned, its report and record
+are written as a finished run's are, and the same `start` is made again. With
 collection off, nothing is asked.
 
-Once the run completes, ww writes the record: the workflow's name, the time,
-the run ID, the agent, runtime and modes, the ww version with the plan and
-task-state schema versions, the workflow's *shape* and the two arrays. A
-record holds ww-related data only. It stores no task ID: its ID is a short
-SHA-256 digest of the task ID and the run, such as `05d1ca4b1083--01-task`
-(`debug list` names them). The shape is a structural digest of the compiled
-plan, never the text of `ww.yaml`: the workflow name, each item's name, step,
-phase, source, kind, owner and role, registered handler, items and
-children markers and rule and check counts, plus the counts of items, steps
-and hooks; descriptions, prompts, artifacts, requirements, rule texts, commit
-messages and transcripts never enter a record. Every string that reaches a
-record, the agent's answers, ww's own events and the operator's notes, passes
-one redaction: the task and run IDs become `<task>` and `<run>`, file paths
-(a token with a slash or a known extension) `<path>`, single-, double- and
-backtick-quoted values `<value>`, email addresses `<email>` and Jira-like keys
-such as `PROJ-123` `<ticket>`. ww's own message structure stays, including a
-backticked ww command, which is redacted inside instead.
+### What a report holds
 
-The agent is told about the collection exactly once: the first page of a run
-asks it to say that ww collects debug info or feedback at the end of the run,
-that it stays on this machine, and where. The collection itself is silent
-until the end of the run. Nothing is ever sent by itself.
+A report is one Markdown file, `.ww/debug/<id>.md`. Its ID is a short SHA-256
+digest of the task ID and the run's number, such as `05d1ca4b1083--01`, so
+neither the task nor the workflow is in its name. It holds:
 
-A debug record also carries an `events` array, apart from the agent's two
-arrays, with what ww itself observed while `debug.collect` was on: a `fail`
-(on a task or on an identity request, with the error), a `next --force` with
-what it forced and the operator's reason, a `dispute`, and every stop for the
+- the title, and a table of facts: the ww version, runtime, agent, how the
+  run ended (`completed` or `abandoned`), its modes (as placeholders) and the
+  plan and task-state schema versions;
+- **Errors seen**: the exact messages, in a code block;
+- **ww commands and operations, in order**;
+- **Actual result** and **Expected result**;
+- **Workflow structure**: the compiled plan's shape in placeholders, never the
+  text of `ww.yaml`: the counts of items, steps and hooks, then each item's
+  placeholder, step, phase, kind, owner and role, handler, items and children
+  markers, whether it is interactive, and its rule and check counts;
+- **Events ww observed**, below; **Other details**, when given; and
+  **Operator notes**, once the operator adds one.
+
+The file's first line is an HTML comment with its metadata (ID, date, title
+and the sensitivity check's state); `debug show` leaves it out.
+
+A debug record an earlier ww wrote as JSON (`.ww/debug/<id>.json`) keeps
+working: the first `debug list` or `debug show` converts it to a report of
+the same ID, its names made placeholders by its own shape, and removes the
+JSON file.
+
+### Events ww observes
+
+While `debug.collect` is on, ww keeps what it observes itself: a `fail` (on a
+task or on an identity request, with the error), a `next --force` with what
+it forced and the operator's reason, a `dispute`, and every stop for the
 operator (the `operator_reason` and the error, once per stop, not on every
 reading of the page). Each event has `at`, `source` (`ww`, or `operator` for
-a note) and `summary`, plus `detail`. Events wait under
-`.ww/debug/pending/` until the run completes, when the record takes them
-over; the events of an identity request go to the record of the task the
-request bound.
+a note) and `summary`, plus `detail`. Events wait under `.ww/debug/pending/`
+until the run ends; the `assess-ww` page lists them so the agent counts them,
+and a report takes them, in placeholders and redacted. When the operator
+wants no report, they are dropped. The events of an identity request go to
+the task the request bound.
+
+### The sensitivity check
+
+Under the `auto` runtime, a written report waits for its sensitivity check.
+The workflow-complete page names the report and has the manager start ww's
+built-in `ww-check-debug-report` workflow, whose `review` step goes to a
+separate worker on the cheapest model (`model: cheapest`) with low reasoning:
+
+```console
+./ww start --workflow ww-check-debug-report --agent claudecode --runtime auto \
+  --requirements "Check the debug report 05d1ca4b1083--01 for sensitive or project-identifying content." \
+  --description "Check debug report 05d1ca4b1083--01" --role manager
+```
+
+The worker reads the report and looks for anything that reveals the project
+or a person: a real name instead of a placeholder, a description, path, code,
+commit message, ticket key, URL, email, name or secret. It records its
+verdict with `ww debug flag`: a warning stating what may not be shared,
+naming the section and the kind of content without quoting it, or a clean
+pass. A flagged report shows its warning in `debug list` and at the top of
+`debug show`. The workflow is `readonly` and `manual`: it creates no branch,
+worktree or commit, `discover` does not list it, and its own runs are never
+asked for a debug report. The `single` runtime has no such check: its reports
+are listed as having none.
+
+### The commands
 
 ```console
 ./ww debug list
-./ww debug show 05d1ca4b1083--01-task
+./ww debug show 05d1ca4b1083--01
+./ww debug show 05d1ca4b1083--01 --path
 ./ww debug note TASK-42 --summary "The fix page named the wrong step" --detail "..."
+./ww debug flag 05d1ca4b1083--01 --warning "Other details names a host."
+./ww debug flag 05d1ca4b1083--01 --clean
 ./ww workflow-feedback list
 ./ww workflow-feedback show 05d1ca4b1083--01-task --json
 ```
 
-`list` names every record with its counts and whether it was reported;
-`show` prints one as Markdown, exactly what a report would send; `--json`
-gives the records themselves. `note` keeps the operator's own observation of
-ww's behaviour: given a record ID, or a task whose run completed, the note is
-added to that record's events; given a task still running or an identity
-request, it waits with the pending events for the run's record and is also
-written as a standalone record (`<digest>--notes`, empty agent arrays), which
-the run's own record replaces once it completes, so a note on a run that
-never completes is still kept. The note is written whether or not
-`debug.collect` is on, and redacted like everything else in a record.
+`debug list` names every report with its ID, date, one-line title and its
+sensitivity check (pending, passed, none, or the warning). `debug show`
+prints one as plain Markdown on standard output, with any warning on top,
+ready to copy and hand to ww's developers manually: a GitHub issue, a chat,
+anything; `--path` prints the file's path instead, and `--json` gives its
+metadata and Markdown. `debug note` keeps the operator's own observation of
+ww's behaviour: given a report ID, or a task one of whose runs wrote a
+report, it is appended to that report's operator notes; given a task still
+running or an identity request, it waits with the pending events, so the end
+of the run lists it and a report the operator agrees to includes it. A note
+alone never writes a report. The note is kept whether or not
+`debug.collect` is on, and redacted like everything else in a report.
+`debug flag` records a sensitivity check's verdict; the check's worker runs
+it. `workflow-feedback list` and `show` do the same for the feedback records.
 
-### Reporting debug records
-
-A debug record can be published as a GitHub issue of ww's public repository,
-one issue per record, by ww itself, never by the agent on its own:
-
-```console
-./ww debug report
-./ww debug report 05d1ca4b1083--01-task --yes
-```
-
-The command needs `debug.report` on in `ww.json`; it is refused otherwise.
-Without a record ID, every unreported record is offered in turn. Each report
-is printed in full first, then confirmed on its own at the terminal; `--yes`
-stands for a confirmation the operator already gave, as the `ww-debug-report`
-skill obtains it, and an agent's shell without a terminal is refused without
-it. GitHub accepts no anonymous issue, and ww stores and reads no credentials:
-with the `gh` CLI installed and logged in, ww creates the issue through it and
-keeps the issue's URL on the record; otherwise ww opens the browser on the
-repository's new-issue page with the title and body prefilled, the operator
-reviews and submits it logged in, and the record is marked reported once they
-confirm they did (the prefilled page drops the workflow shape when the URL
-would be too long for GitHub). A declined report stays unreported. The
-command exits non-zero when nothing was sent. The issue body is the record as
-`debug show` prints it: the redacted content and nothing else.
-
-ww never asks to send debug data during work: `discover` does not list
-unreported records, and no page offers to send one. Once enough records have
-piled up, the workflow-complete page suggests reviewing them with the
+ww never offers to send anything during work: `discover` does not list
+reports, and no page offers to send one. Once enough reports have piled up,
+the workflow-complete page suggests reviewing them with the
 `ww-debug-report` skill (see [suggested
 reviews](#suggested-reviews-of-gathered-feedback)), which the agent only
-relays to the operator. Sending is the operator's own `ww debug report`, or
-the `ww-debug-report` skill when the operator invokes it.
+relays to the operator. The skill lists and shows the reports, checks them
+with the operator against the placeholder rule, and marks them reviewed.
 
 ### Reviewing workflow feedback
 
@@ -6437,7 +6483,7 @@ the application problems over as a separate list for the project's backlog.
 ### Suggested reviews of gathered feedback
 
 ww gathers three kinds of data that a skill reviews with the operator: debug
-records (`ww-debug-report`), workflow feedback records
+reports (`ww-debug-report`), workflow feedback records
 (`ww-workflow-feedback`) and learned feedback candidates
 (`ww-feedback-rules`). So that a review is suggested once enough has piled
 up, neither never nor after every run, ww counts per kind the entries
@@ -6450,7 +6496,7 @@ Gathered feedback has piled up since its last review. Optionally, suggest
 these reviews to the operator in your final report; run none of them on your
 own:
 
-- 6 unreviewed debug records: the `ww-debug-report` skill reviews them.
+- 6 unreviewed debug reports: the `ww-debug-report` skill reviews them.
 ```
 
 The agent relays it and runs nothing on its own. Each skill marks its kind

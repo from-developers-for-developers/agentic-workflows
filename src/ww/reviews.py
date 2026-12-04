@@ -2,7 +2,7 @@
 """When the gathered feedback data is due for the operator's review.
 
 ww gathers three kinds of data a skill reviews with the operator: debug
-records (``ww-debug-report``), workflow feedback records
+reports (``ww-debug-report``), workflow feedback records
 (``ww-workflow-feedback``) and learned feedback candidates
 (``ww-feedback-rules``). This store counts, per kind, the entries gathered
 since the kind's last review, and the completed workflow runs, so the
@@ -47,7 +47,7 @@ class ReviewKind:
     entries: str
 
 
-DEBUG = ReviewKind("debug", "ww-debug-report", "debug records")
+DEBUG = ReviewKind("debug", "ww-debug-report", "debug reports")
 WORKFLOW_FEEDBACK = ReviewKind(
     "workflow-feedback", "ww-workflow-feedback", "workflow feedback records"
 )
