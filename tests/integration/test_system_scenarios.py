@@ -24,6 +24,7 @@ from ww.instructions import Instruction
 from ww.items import WorkItem
 from ww.output_adapters.markdown import MarkdownOutputAdapter
 from ww.project_config import ProjectConfig
+from ww.reviews import MemoryReviewStore
 from ww.service import WorkflowService
 from ww.storage import Storage
 from ww.storage_adapters import (
@@ -187,6 +188,7 @@ class Project:
             configuration_loader=lambda: parse_yaml_text(WORKFLOWS, "scenario"),
             project_metadata=MemoryProjectMetadataStorageAdapter(),
             feedback_store=MemoryFeedbackStore(Storage(root)),
+            review_store=MemoryReviewStore,
         )
         self.markdown = MarkdownOutputAdapter()
 

@@ -22,6 +22,7 @@ import pytest
 from ww.execution_models import ExecutionState, PlanSnapshot
 from ww.feedback import FeedbackStore
 from ww.migrations.data import FORMATS, WRITTEN_BY
+from ww.reviews import ReviewStore
 from ww.rule_disputes import DISPUTES_FILE, DisputeLog
 from ww.rule_stats import RuleStatsStore
 from ww.rule_store import STORE_FILE, RuleStore
@@ -74,6 +75,12 @@ def _usage_state(root: Path, data: dict[str, Any]) -> None:
     assert set(loaded.sessions) == set(data["sessions"])
 
 
+def _review_state(root: Path, data: dict[str, Any]) -> None:
+    store = ReviewStore(Storage(root), {})
+    _write(store.path, data)
+    assert store.status()["completed_runs"] == data["completed_runs"]
+
+
 LOADERS: dict[str, Callable[[Path, dict[str, Any]], None]] = {
     "task state": lambda _, data: decode_task_index(data, data["task_id"]),
     "run state": lambda _, data: decode_run_document(
@@ -87,6 +94,7 @@ LOADERS: dict[str, Callable[[Path, dict[str, Any]], None]] = {
     "feedback store": _feedback_store,
     "run report": _run_report,
     "usage state": _usage_state,
+    "review state": _review_state,
 }
 
 

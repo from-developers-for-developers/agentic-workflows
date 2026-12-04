@@ -6416,10 +6416,12 @@ command exits non-zero when nothing was sent. The issue body is the record as
 `debug show` prints it: the redacted content and nothing else.
 
 ww never asks to send debug data during work: `discover` does not list
-unreported records, no page offers a report, and the ww skill and agent
-instructions tell the agent nothing about reporting. Sending is the
-operator's own `ww debug report`, or the `ww-debug-report` skill when the
-operator invokes it.
+unreported records, and no page offers to send one. Once enough records have
+piled up, the workflow-complete page suggests reviewing them with the
+`ww-debug-report` skill (see [suggested
+reviews](#suggested-reviews-of-gathered-feedback)), which the agent only
+relays to the operator. Sending is the operator's own `ww debug report`, or
+the `ww-debug-report` skill when the operator invokes it.
 
 ### Reviewing workflow feedback
 
@@ -6431,3 +6433,42 @@ problems, and proposes concrete `ww.yaml` changes with their evidence. It
 applies only what the operator approves, through the usual ways of changing a
 workflow (`ww-solve`, `ww-automate`, `ww-wizard`, or direct work), and hands
 the application problems over as a separate list for the project's backlog.
+
+### Suggested reviews of gathered feedback
+
+ww gathers three kinds of data that a skill reviews with the operator: debug
+records (`ww-debug-report`), workflow feedback records
+(`ww-workflow-feedback`) and learned feedback candidates
+(`ww-feedback-rules`). So that a review is suggested once enough has piled
+up, neither never nor after every run, ww counts per kind the entries
+gathered since the kind's last review. When a workflow run completes and a
+kind has 5 or more unreviewed entries, the workflow-complete page adds a
+short optional suggestion naming the count and the skill:
+
+```text
+Gathered feedback has piled up since its last review. Optionally, suggest
+these reviews to the operator in your final report; run none of them on your
+own:
+
+- 6 unreviewed debug records: the `ww-debug-report` skill reviews them.
+```
+
+The agent relays it and runs nothing on its own. Each skill marks its kind
+reviewed when it finishes, which starts the count again from zero; an entry
+counts as reviewed when it existed at that review. When the operator
+declines a suggested review, the agent records it with the command the page
+shows, and that kind's suggestion stays quiet for the next 5 completed runs;
+the count is not reset, so it returns after them if nothing was reviewed:
+
+```console
+./ww review                          # each kind's count, last review and snooze
+./ww review done workflow-feedback   # the skill marks its kind reviewed
+./ww review decline debug            # the operator declined the suggestion
+```
+
+The kinds are `debug`, `workflow-feedback` and `feedback-candidates`; `--json`
+prints the same state. The threshold and the snooze are fixed: there is no
+`ww.json` setting for them. The state lives in `.ww/reviews.json`, which also
+counts completed runs, each once. `discover` does not mention reviews, and the
+`ww-deduce-feedback` suggestion for `learnable` artifacts is separate and
+unchanged.

@@ -15,6 +15,7 @@ from tests.integration.test_system_scenarios import MemoryExtensionRegistry, _gi
 from ww.config import parse_yaml_text
 from ww.feedback import MemoryFeedbackStore
 from ww.output_adapters.markdown import MarkdownOutputAdapter
+from ww.reviews import MemoryReviewStore
 from ww.service import WorkflowService
 from ww.storage import Storage
 from ww.storage_adapters import (
@@ -63,6 +64,7 @@ def service(repository: Path) -> WorkflowService:
         configuration_loader=lambda: parse_yaml_text(WORKFLOWS, "scenario"),
         project_metadata=MemoryProjectMetadataStorageAdapter(),
         feedback_store=MemoryFeedbackStore(Storage(repository)),
+        review_store=MemoryReviewStore,
     )
 
 

@@ -394,7 +394,10 @@ keeps the answer under `.ww/debug/`, redacted to ww-related data only, and
 `.ww/feedback/`. Nothing leaves the machine by itself and ww never asks to
 send it: with `debug.report` on, your own `./ww debug report` publishes a
 debug record to ww's GitHub issues after showing it and asking, and the
-`ww-workflow-feedback` skill reviews the feedback with you. See [collecting debug info and workflow
+`ww-workflow-feedback` skill reviews the feedback with you. Once 5 debug
+records, workflow feedback records or feedback candidates have piled up since
+their last review, the workflow-complete page suggests the skill that reviews
+them; decline it and that suggestion waits 5 more completed runs. See [collecting debug info and workflow
 feedback](documentation/features.md#collecting-debug-info-and-workflow-feedback).
 
 ### Runtimes: who actually performs a step

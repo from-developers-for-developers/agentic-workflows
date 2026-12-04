@@ -36,3 +36,6 @@ defects are not here: they are debug records, reported with
    `.ww/feedback/`; they are ww's.
 5. Hand the application problems to the operator as a separate list, for the
    project's backlog, without starting work on them unasked.
+6. Run `./ww review done workflow-feedback` once the review is finished,
+   whatever the operator approved: it marks the records reviewed, so ww
+   suggests the next review only once new ones have piled up.

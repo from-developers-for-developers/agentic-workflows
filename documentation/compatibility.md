@@ -85,6 +85,7 @@ Finish that task with the ww named, or reset it, before upgrading further.
 | rule stats | `.ww/rules/stats.json` | `schema` |
 | feedback store | `.ww/feedback.json` | `schema` |
 | run report | `.ww/debug/<id>.json`, `.ww/feedback/<id>.json` | `schema` |
+| review state | `.ww/reviews.json` | `schema` |
 
 Every format is at schema 1 except the plan snapshot, at schema 2: its plan
 items' `artifact_dependency` became the list `artifact_dependencies` when
