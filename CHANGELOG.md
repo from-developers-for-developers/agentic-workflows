@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-04
 
+- Added: `next --skip --reason "<why>"` passes over the current item in any state, once the operator confirms it (or `--yes` after they agreed): a step goes with its completion hooks, substeps and assessment, so nothing of it runs, no outcome is asked and no goto is taken; a hook goes alone. `--artifact` records a result for the skipped item, so a run that broke or froze can be replaced with `start --abandon-open-run` and the new run can skip the steps the old one finished, carrying their artifacts over. A skip ends the step's open assignment and shows the next item without beginning it. `481f3e8`
 - Fixed: a judged rule on a `parallel: true` step no longer makes its verifier a parallel step that waits for the branches and can never complete; the verifier is a plain agent step, and it also no longer inherits the step's rule selections or feature-map writing. `664ec89`
 - Fixed: after an assessment outcome's `goto` in `auto`, the step the run reaches again is dispatched with an assignment of its own, instead of being left in progress for a worker without a token that nothing could complete or reassign. `2689039`
 - Fixed: a worker's step left in progress in `auto` with no assignment open, as an earlier ww left it after such a `goto`, no longer deadlocks the run: the manager's `next` and `next --reassign` both dispatch it with a fresh assignment, instead of each naming the other. `65a5e71`
