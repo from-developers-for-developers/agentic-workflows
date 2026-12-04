@@ -107,7 +107,7 @@ workflows:
 
 ## Settings key `debug.report`
 
-Migration `debug-report`: deprecated in ww 1.0.0b31; no removal is scheduled. Found in settings files (`ww.json`, `ww.local.json`, the user's `ww.json` and each configured project's own).
+Migration `debug-report`: deprecated in ww 1.0.0b32; no removal is scheduled. Found in settings files (`ww.json`, `ww.local.json`, the user's `ww.json` and each configured project's own).
 
 Why: Ww no longer sends debug reports anywhere, so debug.report enables nothing.
 

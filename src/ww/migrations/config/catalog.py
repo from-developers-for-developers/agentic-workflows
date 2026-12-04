@@ -81,12 +81,12 @@ WORKFLOW_RESTARTABLE = ConfigMigration(
     ),
 )
 
-# ``debug.report`` went away (1.0.0b31): ww no longer publishes debug
+# ``debug.report`` went away (1.0.0b32): ww no longer publishes debug
 # reports to GitHub. A report stays local and ``ww debug show`` prints it for
 # the operator to hand on, so the switch has nothing left to enable.
 DEBUG_REPORT = ConfigMigration(
     id="debug-report",
-    deprecated_in="1.0.0b31",
+    deprecated_in="1.0.0b32",
     why="ww no longer sends debug reports anywhere, so debug.report enables nothing",
     anchor="settings-key-debug-report",
     files=("settings",),
