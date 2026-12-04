@@ -13,7 +13,7 @@ from ww.cli import main
 from ww.instructions import Instruction
 from ww.output_adapters.markdown import MarkdownOutputAdapter
 from ww.reviews import SNOOZE_RUNS, THRESHOLD
-from ww.run_reports import DEBUG
+from ww.run_reports import record_id
 from ww.service import WorkflowService
 
 WORKFLOW = """workflows:
@@ -34,18 +34,10 @@ def _finish(service: WorkflowService, task_id: str) -> Instruction:
 
 
 def _debug_records(service: WorkflowService, count: int, prefix: str) -> None:
-    store = service.run_reports[DEBUG.name]
     for index in range(count):
-        store.record(
-            task_id=f"{prefix}-{index}",
-            run_id="01-task",
-            workflow="task",
-            agent="codex",
-            runtime=None,
-            modes=(),
-            values={"debug_errors": "[]", "debug_inconveniences": "[]"},
-            workflow_shape=None,
-        )
+        path = service.debug_reports.path(record_id(f"{prefix}-{index}", "01-task"))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("# ww refused a valid completion\n", encoding="utf-8")
 
 
 def _cli(root: Path, *args: str) -> int:
@@ -64,7 +56,7 @@ def test_a_review_is_suggested_once_enough_piled_up_and_snoozed_when_declined(
     _debug_records(service, 1, "NEW")
     done = _finish(service, "TASK-2")
     rendered = MarkdownOutputAdapter().render_instruction(done)
-    assert f"- {THRESHOLD} unreviewed debug records: the `ww-debug-report`" in rendered
+    assert f"- {THRESHOLD} unreviewed debug reports: the `ww-debug-report`" in rendered
     assert "run none of them on your own" in rendered
     assert "review decline debug" in rendered
     # The existing deduction suggestion is unaffected: nothing learnable here.

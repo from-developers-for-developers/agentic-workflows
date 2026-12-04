@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 
+from ww.debug_reports import DebugReportStore
 from ww.execution_models import ExecutionState, PlanSnapshot
 from ww.feedback import FeedbackStore
 from ww.migrations.data import FORMATS, WRITTEN_BY
@@ -62,6 +63,12 @@ def _feedback_store(root: Path, data: dict[str, Any]) -> None:
 
 
 def _run_report(root: Path, data: dict[str, Any]) -> None:
+    if data["kind"] == "debug":
+        # A debug record of an earlier ww is converted to a Markdown report.
+        debug = DebugReportStore(Storage(root))
+        _write(debug.directory / f"{data['id']}.json", data)
+        assert debug.get(data["id"]).id == data["id"]
+        return
     store = RunReportStore(Storage(root), KINDS[data["kind"]])
     _write(store.directory / f"{data['id']}.json", data)
     assert store.get(data["id"])["run_id"] == data["run_id"]

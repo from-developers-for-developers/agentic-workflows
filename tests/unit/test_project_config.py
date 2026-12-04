@@ -540,21 +540,29 @@ def test_debug_and_feedback_collection_are_off_unless_switched_on(
     tmp_path: Path,
 ) -> None:
     assert load_project_config(tmp_path / "ww.json").debug.collect is False
-    assert load_project_config(tmp_path / "ww.json").debug.report is False
     assert load_project_config(tmp_path / "ww.json").feedback.collect is False
 
     config = load_project_config(
-        write(
-            tmp_path,
-            {"debug": {"collect": True, "report": True}, "feedback": {"collect": True}},
-        )
+        write(tmp_path, {"debug": {"collect": True}, "feedback": {"collect": True}})
     )
 
     assert config.debug.collect is True
-    assert config.debug.report is True
     assert config.feedback.collect is True
-    assert config.debug.to_dict() == {"collect": True, "report": True}
+    assert config.debug.to_dict() == {"collect": True}
     assert config.feedback.to_dict() == {"collect": True}
+
+
+def test_the_removed_debug_report_switch_still_loads_through_its_migration(
+    tmp_path: Path,
+) -> None:
+    config = load_project_config(
+        write(tmp_path, {"debug": {"collect": True, "report": True}})
+    )
+
+    assert config.debug.collect is True
+    assert config.debug.to_dict() == {"collect": True}
+    (notice,) = config.notices
+    assert "debug.report" in notice and "upgrade#settings-key-debug-report" in notice
 
 
 @pytest.mark.parametrize(

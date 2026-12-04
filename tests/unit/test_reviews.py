@@ -104,7 +104,7 @@ def test_the_status_names_each_kind_and_its_skill(tmp_path: Path) -> None:
     store = _store(tmp_path, {"debug": [f"d{index}" for index in range(THRESHOLD)]})
     store.decline("workflow-feedback")
     text = render_status(store.status())
-    assert "`debug` (`ww-debug-report`): 5 unreviewed debug records" in text
+    assert "`debug` (`ww-debug-report`): 5 unreviewed debug reports" in text
     assert "review due" in text
     assert f"snoozed for {SNOOZE_RUNS} more completed runs" in text
     assert "`feedback-candidates` (`ww-feedback-rules`)" in text

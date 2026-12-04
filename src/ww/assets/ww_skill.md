@@ -90,9 +90,10 @@ you against the files it names, and fix nothing; the user decides.
    yet, tell the user once and carry on: it never blocks the task, and the
    `ww-scriptize` skill builds those checks when they want it. When it says
    ww collects debug info or workflow feedback, tell the user once that it
-   is collected at the end of the run and stays on this machine, then never
-   mention it again: ww asks for it at the end of the run, and only the user
-   can send it.
+   is asked for at the end of the run and stays on this machine, then never
+   mention it again: ww asks for it at the end of the run. A debug report is
+   written only when the user says yes to it, and names the project only by
+   placeholders; ww sends nothing.
 4. Follow every ww response exactly: run each displayed command with all
    placeholders replaced, and keep going until ww reports that the workflow
    is complete or reports an error. On `interactive: true` steps, converse
@@ -103,7 +104,9 @@ you against the files it names, and fix nothing; the user decides.
    preselection as answers. On a `parallel` step, launch one subagent per
    branch at once with the branch's settings, in `single` too, each told to
    follow only its `--branch` page; complete the step once every branch has
-   recorded its artifact. After completion, relay any optional
+   recorded its artifact. When the workflow-complete page asks for the
+   sensitivity check of the run's debug report, start it as shown and tell
+   the user its verdict. After completion, relay any optional
    `ww-deduce-feedback` suggestion; do not insert learning into the plan.
    Relay any optional review suggestion (`ww-debug-report`,
    `ww-workflow-feedback`, `ww-feedback-rules`) to the operator without

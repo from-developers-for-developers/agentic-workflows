@@ -102,3 +102,29 @@ After:
 workflows:
   - name: ww-migrate
 ```
+
+<a id="settings-key-debug-report"></a>
+
+## Settings key `debug.report`
+
+Migration `debug-report`: deprecated in ww 1.0.0b32; no removal is scheduled. Found in settings files (`ww.json`, `ww.local.json`, the user's `ww.json` and each configured project's own).
+
+Why: Ww no longer sends debug reports anywhere, so debug.report enables nothing.
+
+Debug reports stay on the operator's machine under `.ww/debug/`, one Markdown file each, written only when the operator agrees at the end of a run. `ww debug show <id>` prints one to hand to ww's developers by any channel the operator chooses; there is no `ww debug report` command and no GitHub integration, so the switch is removed. `debug.collect` is unchanged.
+
+Automatic: `ww migrate --apply` makes the change:
+
+- delete `debug.report`
+
+Before:
+
+```json
+{"debug": {"collect": true, "report": true}}
+```
+
+After:
+
+```json
+{"debug": {"collect": true}}
+```

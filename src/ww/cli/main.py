@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
-from ww import rule_conversion, rule_writes, run_reports, setup_apply, workflow_update
+from ww import rule_conversion, rule_writes, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
 from ww.agents import HOOK_EVENTS, Agent, AgentRegistry, HookPayload
 from ww.builtin_workflows import is_builtin
@@ -33,6 +33,8 @@ from ww.config_files import (
 )
 from ww.config_snapshots import GIT_EXTENSION, ConfigSnapshots, ConfigSource
 from ww.config_writes import FileWrite
+from ww.debug_reports import PATH as DEBUG_PATH
+from ww.debug_reports import DebugReport
 from ww.defaults import PROJECT_LAUNCHER
 from ww.design_docs import read_design_document
 from ww.direct_work import SHORT_SHA
@@ -113,7 +115,7 @@ from ww.rule_views import (
     rule_stats_listing,
     rules_listing,
 )
-from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
+from ww.run_reports import FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
 from ww.session_work import begin_session, register_session_commits
 from ww.skill_export import (
@@ -174,7 +176,6 @@ from .prompts import (
     _confirm_force_next,
     confirm_interrupted_retry,
     confirm_operator,
-    confirm_question,
 )
 from .terminal_run import run_terminal
 from .updates import announce, render_updates
@@ -1618,106 +1619,82 @@ def _feedback(context: _Context) -> _Outcome:
     return _Outcome("# Operator feedback candidates\n\n" + _json(result))
 
 
-def _show_report(text: str) -> None:
-    sys.stderr.write(text.rstrip("\n") + "\n\n")
-
-
 def _debug(context: _Context) -> _Outcome:
-    """The debug records ww collected about itself: list, show, or report."""
+    """The local debug reports about ww itself: list, show, note or flag."""
     args = context.args
-    store = context.service.run_reports[DEBUG.name]
+    store = context.service.debug_reports
     if args.debug_action == "list":
-        return _Outcome(
-            _json(listing(store)) if args.json_output else render_listing(store)
+        reports = store.reports()
+        if args.json_output:
+            return _Outcome(
+                _json(
+                    {
+                        "path": DEBUG_PATH,
+                        "total": len(reports),
+                        "reports": [report.to_dict(body=False) for report in reports],
+                    }
+                )
+            )
+        return _Outcome(_render_debug_list(reports))
+    if args.debug_action in {"show", "flag"} and not args.record_id:
+        raise StateError(
+            f"debug {args.debug_action} needs a report ID; debug list names them"
         )
     if args.debug_action == "show":
-        if not args.record_id:
-            raise StateError("debug show needs a record ID; debug list names them")
-        record = store.get(args.record_id)
-        return _Outcome(
-            _json(record) if args.json_output else render_record(record, DEBUG)
+        report = store.get(args.record_id)
+        if args.json_output:
+            return _Outcome(_json(report.to_dict()))
+        return _Outcome(f"{report.path}\n" if args.path else report.markdown())
+    if args.debug_action == "flag":
+        if (args.warning is None) == (not args.clean):
+            raise StateError('debug flag needs either --warning "<text>" or --clean')
+        report = store.flag(args.record_id, args.warning)
+        text = (
+            f"Flagged debug report `{report.id}`: {report.warning}\n"
+            if report.warning
+            else f"Debug report `{report.id}` passed its sensitivity check.\n"
         )
-    if args.debug_action == "note":
-        if not args.record_id:
-            raise StateError("debug note needs a record, task or request ID")
-        if not (args.summary or "").strip():
-            raise StateError("debug note needs --summary")
-        noted = context.service.debug_note(
-            args.record_id, summary=args.summary, detail=args.detail
-        )
-        where = (
-            f"kept with the pending events of `{noted['target']}` and in the "
-            f"standalone record `{noted['record']}` until its run completes"
-            if noted["pending"]
-            else f"added to record `{noted['record']}`"
-        )
-        return _Outcome(_json(noted) if args.json_output else f"Note {where}.\n")
-    if not load_project_config(context.storage.project_config_path).debug.report:
-        raise StateError(
-            "debug report is off: set debug.report to true in ww.json to publish "
-            "debug records to ww's GitHub issues"
-        )
-    records = [store.get(args.record_id)] if args.record_id else store.unreported()
-    if not records:
-        text = "No unreported debug records.\n"
-        return _Outcome(_json({"reported": []}) if args.json_output else text)
-    # Every report is shown in full on stderr, so the operator sees exactly
-    # what leaves the machine, and each one is confirmed on its own.
-    outcomes = run_reports.report_records(
-        store,
-        records,
-        confirm=lambda record, method: confirm_operator(
-            "ww debug report",
-            f"send record {record['id']} to ww's GitHub issues "
-            + (
-                "through the gh CLI"
-                if method == "gh"
-                else "by opening the prefilled new-issue page in your browser"
-            ),
-            "Send this report?",
-            "Report",
-            assume_yes=args.yes,
-        ),
-        confirm_submitted=lambda identifier: confirm_question(
-            f"Did you submit the issue for {identifier}? Answer no to keep it "
-            "unreported",
-            "Report",
-            assume_yes=args.yes,
-        ),
-        show=_show_report,
-        # Looked up at call time, so tests substitute them on the module.
-        gh_available=run_reports.gh_is_authenticated,
-        create_issue=run_reports.gh_create_issue,
-        open_browser=webbrowser.open,
+        return _Outcome(_json(report.to_dict(body=False)) if args.json_output else text)
+    if not args.record_id:
+        raise StateError("debug note needs a report, task or request ID")
+    if not (args.summary or "").strip():
+        raise StateError("debug note needs --summary")
+    noted = context.service.debug_note(
+        args.record_id, summary=args.summary, detail=args.detail
     )
-    sent = any(outcome.status in {"created", "opened"} for outcome in outcomes)
-    if args.json_output:
-        return _Outcome(
-            _json({"reported": [outcome.to_dict() for outcome in outcomes]}),
-            error=None if sent else "no report sent",
-            exit_code=0 if sent else 1,
-        )
+    where = (
+        f"kept with the pending events of `{noted['target']}`; the page that asks "
+        "whether to write its run's debug report lists it"
+        if noted["pending"]
+        else f"added to debug report `{noted['report']}`"
+    )
+    return _Outcome(_json(noted) if args.json_output else f"Note {where}.\n")
+
+
+def _render_debug_list(reports: list[DebugReport]) -> str:
     lines = ["# Debug reports", ""]
-    for outcome in outcomes:
-        if outcome.status == "created":
-            lines.append(f"- `{outcome.id}`: issue created at {outcome.url}")
-        elif outcome.status == "opened":
-            lines.append(f"- `{outcome.id}`: submitted through the browser")
-        elif outcome.status == "cancelled":
-            lines.append(f"- `{outcome.id}`: not submitted; still unreported")
-        else:
-            lines.append(f"- `{outcome.id}`: skipped; still unreported")
-    return _Outcome(
-        "\n".join(lines) + "\n",
-        error=None if sent else "no report sent",
-        exit_code=0 if sent else 1,
+    if not reports:
+        lines.append(f"No reports under `{DEBUG_PATH}`.")
+        return "\n".join(lines) + "\n"
+    lines.extend(
+        [
+            f"Kept under `{DEBUG_PATH}`, oldest first; `debug show <id>` prints one "
+            "as Markdown to hand to ww's developers yourself.",
+            "",
+        ]
     )
+    for report in reports:
+        date = report.recorded_at[:10] or "unknown date"
+        lines.append(
+            f"- `{report.id}` — {date} — {report.title} ({report.check_label()})"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def _workflow_feedback(context: _Context) -> _Outcome:
     """The feedback records collected about the workflows: list or show."""
     args = context.args
-    store = context.service.run_reports[FEEDBACK.name]
+    store = context.service.workflow_feedback
     if args.workflow_feedback_action == "list":
         return _Outcome(
             _json(listing(store)) if args.json_output else render_listing(store)
@@ -2517,7 +2494,7 @@ def main(argv: list[str] | None = None) -> int:
             and (args.feedback_action not in {"record", "prune"} or args.dry_run)
         )
         or (args.command == "onboarding" and not args.assignments)
-        or (args.command == "debug" and args.debug_action not in {"report", "note"})
+        or (args.command == "debug" and args.debug_action not in {"note", "flag"})
         or (args.command == "review" and args.review_action == "status")
         or (args.command == "migrate" and not args.apply)
     )

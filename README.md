@@ -388,13 +388,15 @@ stale points. See [feedback learning](documentation/features.md#learning-from-op
 for commands and examples.
 
 Two further switches in `ww.json`, off by default, keep local run reports:
-`debug.collect` asks the agent at the end of each run how ww itself behaved and
-keeps the answer under `.ww/debug/`, redacted to ww-related data only, and
-`feedback.collect` asks how well the workflow was composed, kept under
-`.ww/feedback/`. Nothing leaves the machine by itself and ww never asks to
-send it: with `debug.report` on, your own `./ww debug report` publishes a
-debug record to ww's GitHub issues after showing it and asking, and the
-`ww-workflow-feedback` skill reviews the feedback with you. Once 5 debug
+`debug.collect` has the agent, at the end of each run, ask you whether
+anything about ww itself is worth a debug report, and writes one only on your
+yes: a Markdown file under `.ww/debug/` that names your workflows, steps,
+handlers and rules only by placeholders (`workflow-a`, `step-1`, ...).
+`./ww debug list` and `./ww debug show <id>` let you read one and hand it to
+ww's developers yourself; under the `auto` runtime a cheap worker first
+checks it for anything that may not be shared. `feedback.collect` asks how
+well the workflow was composed, kept under `.ww/feedback/`, and the
+`ww-workflow-feedback` skill reviews it with you. ww sends nothing anywhere. Once 5 debug
 records, workflow feedback records or feedback candidates have piled up since
 their last review, the workflow-complete page suggests the skill that reviews
 them; decline it and that suggestion waits 5 more completed runs. See [collecting debug info and workflow

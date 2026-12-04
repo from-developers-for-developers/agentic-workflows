@@ -181,11 +181,16 @@ class InstructionBuilder:
         child_values: StepValues = no_step_values,
         worker_requirements: Callable[[], str] = lambda: "full",
         review_suggestions: Callable[[], tuple[ReviewSuggestion, ...]] = tuple,
+        debug_report_check: Callable[
+            [ExecutionState], tuple[str, str] | None
+        ] = lambda state: None,
         agents: AgentRegistry | None = None,
     ) -> None:
         self.tasks = tasks
         # The feedback reviews due, read when a completed workflow's page is built.
         self.review_suggestions = review_suggestions
+        # The run's debug report awaiting its sensitivity check, and its command.
+        self.debug_report_check = debug_report_check
         # Resolves the agent a task was started for into its adapter.
         self.agents = agents or AgentRegistry()
         # ``pages.worker_requirements``, read per page so an edit applies at once.
@@ -439,6 +444,7 @@ class InstructionBuilder:
                     else None
                 ),
                 review_suggestions=self.review_suggestions(),
+                debug_report_check=self.debug_report_check(state),
             )
         if state.status == "awaiting_input":
             return self._awaiting_input(state, plan)

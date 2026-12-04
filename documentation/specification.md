@@ -374,8 +374,11 @@ requirements with a link to `ww requirements`.
 off by name; a same-named workflow in a YAML configuration replaces the bundled
 one. `executable` selects the command printed for the project and run by the
 `./ww` launcher. `runtime` defaults `start` when neither the command nor the
-workflow sets one. `update_check` controls update notices. `debug` and
-`feedback` enable the optional local run reports. `usage` controls token
+workflow sets one. `update_check` controls update notices. `debug.collect` and
+`feedback.collect` enable the optional local run reports: a debug report
+written only on the operator's yes, in placeholders, and workflow feedback;
+the former `debug.report` switch is dropped by the `debug-report` settings
+migration. `usage` controls token
 usage read from the agents' session logs: `false` switches it off,
 `log_roots` adds directories to look for logs in, and `prices` gives each
 model's price in dollars per million tokens of each kind (see `ww usage` in
@@ -402,7 +405,7 @@ shape written by `init`:
   "update_check": true,
   "feedback_learning": true,
   "feature_maps": false,
-  "debug": {"collect": false, "report": false},
+  "debug": {"collect": false},
   "feedback": {"collect": false},
   "usage": {"enabled": true, "log_roots": [], "prices": {}},
   "task_format": "TASK-{{uuid}}",
@@ -452,6 +455,7 @@ The built-in workflows:
 | `ww-automate` | `onboarding.yaml` | Proposes a script and its handler for a step's mechanical work. |
 | `ww-scriptize-rules` | `scriptize.yaml` | Scriptizes every rule with no check yet into checks, built and proven on a branch of its own from the required `ww/git` default base, following its worktree settings; automatic Git hooks. |
 | `ww-check-rules` | `check-rules.yaml` | Checks the branch's changes, or the files the request names, against the project's rules and reports what breaks them; `readonly`. A `scope` step (`select_rules_for: [check]`) chooses the rules and, for existing code, the files; a `check` step carries `rules: ["*"]`. See [Readonly workflows](#readonly-workflows). |
+| `ww-check-debug-report` | `check-debug-report.yaml` | The sensitivity check of one local debug report, started by the manager when an `auto` run's workflow-complete page asks for it; `readonly`, `manual`, `runtime: auto`. Its `review` step (`model: cheapest`, `reasoning: low`) reads the report named in the requirements and records `ww debug flag <id> --warning "<what may not be shared>"` or `--clean`. Never asked for a debug report itself. See the features guide, [The sensitivity check](features.md#the-sensitivity-check). |
 | `ww-migrate` | `migrate.yaml` | Brings deprecated configuration up to date with the operator: `detect` (`ww migrate --json`, `ww migrate --check --deprecations`), `apply` (`ww migrate --apply`), the interactive `resolve`, where the operator decides each choice (`--choose <id>=<option>`) and manual change, and `verify` (`ww migrate --check --deprecations`, `ww lint`); `runtime: single`, no branch or commit. See [compatibility](compatibility.md#the-ww-migrate-workflow). |
 
 `onboarding.yaml` also declares the documents `project` (`scope: project`,
@@ -1848,6 +1852,7 @@ whatever the run's workflow, it abandons that run before the new one opens:
    `abandoned by a new start of '<workflow>'`. With `debug.collect` or
    `feedback.collect` on, `abandon_items` end with the report items a finished
    run asks for, compiled with `role: manager` after the hooks: `assess-ww`
+   (providing `debug_report`, `none` or the report the operator agreed to)
    and `assess-abandoned-workflow` (providing `feedback_problems` and
    `feedback_improvements`), for a workflow that does not hand off. The
    start then stops at the first, outside the task lock, and returns the

@@ -81,9 +81,35 @@ WORKFLOW_RESTARTABLE = ConfigMigration(
     ),
 )
 
+# ``debug.report`` went away (1.0.0b32): ww no longer publishes debug
+# reports to GitHub. A report stays local and ``ww debug show`` prints it for
+# the operator to hand on, so the switch has nothing left to enable.
+DEBUG_REPORT = ConfigMigration(
+    id="debug-report",
+    deprecated_in="1.0.0b32",
+    why="ww no longer sends debug reports anywhere, so debug.report enables nothing",
+    anchor="settings-key-debug-report",
+    files=("settings",),
+    changes=(delete_key("debug.report"),),
+    title="Settings key `debug.report`",
+    notes=(
+        "Debug reports stay on the operator's machine under `.ww/debug/`, one "
+        "Markdown file each, written only when the operator agrees at the end "
+        "of a run. `ww debug show <id>` prints one to hand to ww's developers "
+        "by any channel the operator chooses; there is no `ww debug report` "
+        "command and no GitHub integration, so the switch is removed. "
+        "`debug.collect` is unchanged."
+    ),
+    example=(
+        '{"debug": {"collect": true, "report": true}}\n',
+        '{"debug": {"collect": true}}\n',
+    ),
+)
+
 CONFIG_MIGRATIONS: tuple[ConfigMigration, ...] = (
     ASSESS_QUESTION,
     WORKFLOW_RESTARTABLE,
+    DEBUG_REPORT,
 )
 
 
