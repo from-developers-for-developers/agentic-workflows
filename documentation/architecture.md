@@ -768,6 +768,14 @@ wrapper supplies init requirements and completes the built-in summary from
 the saved handler results. Normal task creation, dispatch, completion and
 recovery consequently use the same contracts for terminal and agent runs.
 
+`run --verbose` passes a line sink, `Trace`, to `run_terminal`. The wrapper
+reports the checked plans and each page it advances to, and sets it on the
+service's `ActionExecutor.trace`, which reports each automatic item it starts,
+every command segment (argv, directory, names of the variables the action
+adds, exit status, duration and whole output), each extension handler call,
+its own retries, failures and produced values. The executor only emits lines;
+without a sink it does nothing, and the durable records are unchanged.
+
 `../src/ww/assignments.py` derives assignment membership from step paths,
 ancestors, lifecycle phases, coordinator kinds, and the final summary marker.
 Execution state persists the assignment's first plan-item identity and

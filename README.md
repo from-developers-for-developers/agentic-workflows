@@ -316,7 +316,8 @@ to hand a prepared task to an agent — the same command works typed in.
 
 For a workflow made entirely of automated steps and hooks, you can run it
 yourself with one terminal command, for example `./ww run release`. ww checks
-the whole plan first, then runs it and records the result under a new task ID.
+the whole plan first, then runs it and records the result under a new task ID;
+add `--verbose` to see each command, its output and every step ww takes.
 [Terminal workflow runs](documentation/features.md#run-an-automated-workflow-from-the-terminal)
 
 ### 5. Let it run, and watch what it does

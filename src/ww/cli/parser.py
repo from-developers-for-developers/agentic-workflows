@@ -414,6 +414,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow a separate worktree task store.",
     )
+    run.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help=(
+            "Report on standard error each thing ww does while it runs: the plan "
+            "it checked, every item it starts, each command with its directory, "
+            "exit status, duration and whole output, each extension handler, "
+            "retries, failures and the values items produce."
+        ),
+    )
 
     start = subparsers.add_parser(
         "start", parents=[json_and_role], help="Start a task workflow."

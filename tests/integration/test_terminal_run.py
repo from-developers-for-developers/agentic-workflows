@@ -168,3 +168,48 @@ def test_terminal_failure_returns_saved_retry_command(tmp_path: Path, capsys):
         i for i, step in enumerate(snapshot.plan.items) if step.name == "publish"
     )
     assert state.item_executions[publish].status == "completed"
+
+
+def test_terminal_run_verbose_reports_each_action(tmp_path: Path, capsys):
+    (tmp_path / "ww.yaml").write_text(
+        START
+        + """      - publish: ~
+        shell: echo published; echo careful >&2
+"""
+    )
+    assert main(["--root", str(tmp_path), "run", "release", "--json"]) == 0
+    assert capsys.readouterr().err == ""
+
+    assert main(["--root", str(tmp_path), "run", "release", "--json", "-v"]) == 0
+    captured = capsys.readouterr()
+    page = json.loads(captured.out)
+    lines = captured.err.splitlines()
+    assert all(line.startswith("ww: ") for line in lines)
+    text = "\n".join(line.removeprefix("ww: ") for line in lines)
+    assert "plan release: " in text
+    assert "release/publish (step, publish): cli" in text
+    assert "run release/init (before_start_workflow, inline-shell)" in text
+    assert "echo hook >> trace" in text
+    assert f"    in {tmp_path}" in text
+    assert "    exit status 0 after " in text
+    assert "    stdout| published" in text
+    assert "    stderr| careful" in text
+    assert "  completed release/publish (step, publish)" in text
+    assert "recording the workflow summary" in text
+    assert f"task {page['task_id']} in release: completed" in text
+    assert text.index("run release/build") < text.index("run release/publish")
+
+
+def test_terminal_run_verbose_reports_failure(tmp_path: Path, capsys):
+    (tmp_path / "ww.yaml").write_text(
+        START
+        + """      - publish: ~
+        shell: echo missing >&2; exit 3
+"""
+    )
+    assert main(["--root", str(tmp_path), "run", "release", "--verbose"]) == 1
+    err = capsys.readouterr().err
+    assert "ww:     exit status 3 after " in err
+    assert "ww:     stderr| missing" in err
+    assert "ww:   failed release/publish (step, publish): " in err
+    assert "(Workflow step, publish): failed" in err
