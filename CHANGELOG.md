@@ -10,6 +10,7 @@ change between two releases, and what ww does not promise yet, is in
 
 - Fixed: a judged rule on a `parallel: true` step no longer makes its verifier a parallel step that waits for the branches and can never complete; the verifier is a plain agent step, and it also no longer inherits the step's rule selections or feature-map writing. `664ec89`
 - Fixed: after an assessment outcome's `goto` in `auto`, the step the run reaches again is dispatched with an assignment of its own, instead of being left in progress for a worker without a token that nothing could complete or reassign. `2689039`
+- Fixed: a worker's step left in progress in `auto` with no assignment open, as an earlier ww left it after such a `goto`, no longer deadlocks the run: the manager's `next` and `next --reassign` both dispatch it with a fresh assignment, instead of each naming the other. `65a5e71`
 - Fixed: `next --force` past a failed rule verifier waives the rules it judged for the step it verifies, so the held completion is recorded, its artifact naming the waiver, instead of the same verifier being dispatched again. `2aa936f`
 - Fixed: a replan that runs a parallel step again, such as after its rules changed, keeps the artifacts of the branches defined as before; only changed branches run again. `5a8253d`, `415b73e`
 - Fixed: an amendment recorded after ww accepted and held a step's completion is marked on every later page as not reflected in that step's artifact, and `amend` says so. `e42d5a3`
