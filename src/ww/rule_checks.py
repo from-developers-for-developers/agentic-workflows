@@ -201,113 +201,133 @@ class RuleChecker:
         scope: CheckScope,
         marks: tuple[str, str] | None,
     ) -> CheckResult:
-        selected = applicable_files(files, check, scope.directory, marks)
-        if selected is None:
-            return CheckResult(check.id, check.source, "not_applicable")
-        missing = missing_file(check.files, scope.root)
-        if missing is not None:
-            return CheckResult(
-                check.id,
-                check.source,
-                "unavailable",
-                output=missing_file_reason(missing),
-            )
-        reached = missing_file(command_references(check.command), scope.root)
-        if reached is not None:
-            return CheckResult(
-                check.id,
-                check.source,
-                "unavailable",
-                output=reached_file_reason(reached, scope.root),
-            )
-        action = CommandAction()
-        outputs: list[str] = []
-        stdout_ref = stderr_ref = None
-        exit_code: int | None = 0
-        shown: list[str] = []
-        for segment, command in enumerate(check.command.commands, 1):
-            try:
-                argv, environment = action.render_command(command, scope.values)
-            except StateError as error:
-                return CheckResult(check.id, check.source, "failed", output=str(error))
-            shown.append(
-                command.shell if command.shell is not None else shlex.join(argv)
-            )
-            try:
-                completed = subprocess.run(
-                    argv,
-                    cwd=scope.directory,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                    shell=False,
-                    env={
-                        **os.environ,
-                        **environment,
-                        CHANGED_FILES_VARIABLE: "\n".join(selected),
-                        ROOT_ENVIRONMENT: str(scope.root.resolve()),
-                    },
-                )
-            except OSError as error:
-                return CheckResult(
-                    check.id,
-                    check.source,
-                    "unavailable",
-                    command="\n".join(shown),
-                    output=f"could not launch the command: {error}",
-                )
-            address = CommandOutputAddress(
-                state.task_id,
-                state.run_id or state.workflow,
-                item.id,
-                f"{state.item_executions[state.cursor].operation_id}:check:{check.id}",
-                attempt,
-                segment,
-                "stdout",
-            )
-            if completed.stdout and self.write_output is not None:
-                stdout_ref = self.write_output(address, completed.stdout)
-            if completed.stderr and self.write_output is not None:
-                stderr_ref = self.write_output(
-                    replace(address, stream="stderr"), completed.stderr
-                )
-            outputs.append(completed.stdout)
-            exit_code = completed.returncode
-            if completed.returncode in UNAVAILABLE_EXITS:
-                return CheckResult(
-                    check.id,
-                    check.source,
-                    "unavailable",
-                    command="\n".join(shown),
-                    output=_unavailable_reason(completed),
-                    exit_code=completed.returncode,
-                    stdout_ref=stdout_ref,
-                    stderr_ref=stderr_ref,
-                )
-            if completed.returncode != 0:
-                return CheckResult(
-                    check.id,
-                    check.source,
-                    "failed",
-                    command="\n".join(shown),
-                    output=_tail(completed.stdout + completed.stderr),
-                    exit_code=completed.returncode,
-                    stdout_ref=stdout_ref,
-                    stderr_ref=stderr_ref,
-                )
-        output = "\n".join(part for part in outputs if part).strip()
-        assertion = check.command.assertion
-        passed = assertion is None or assertion.holds(output)
+        address = CommandOutputAddress(
+            state.task_id,
+            state.run_id or state.workflow,
+            item.id,
+            f"{state.item_executions[state.cursor].operation_id}:check:{check.id}",
+            attempt,
+            1,
+            "stdout",
+        )
+        return run_check(
+            check, files, scope, marks, address=address, write_output=self.write_output
+        )
+
+
+def run_check(
+    check: PlannedCheck,
+    files: tuple[str, ...],
+    scope: CheckScope,
+    marks: tuple[str, str] | None,
+    *,
+    address: CommandOutputAddress | None = None,
+    write_output: WriteOutput | None = None,
+) -> CheckResult:
+    """Run one check over the changed ``files`` it applies to, and report it.
+
+    ``address`` names where each command's full streams are kept, segment by
+    segment, through ``write_output``; without both they are not kept, as
+    when no task runs the check.
+    """
+    selected = applicable_files(files, check, scope.directory, marks)
+    if selected is None:
+        return CheckResult(check.id, check.source, "not_applicable")
+    missing = missing_file(check.files, scope.root)
+    if missing is not None:
         return CheckResult(
             check.id,
             check.source,
-            "passed" if passed else "failed",
-            command="\n".join(shown),
-            output="" if passed else _tail(output),
-            exit_code=exit_code,
-            stdout_ref=stdout_ref,
-            stderr_ref=stderr_ref,
+            "unavailable",
+            output=missing_file_reason(missing),
         )
+    reached = missing_file(command_references(check.command), scope.root)
+    if reached is not None:
+        return CheckResult(
+            check.id,
+            check.source,
+            "unavailable",
+            output=reached_file_reason(reached, scope.root),
+        )
+    action = CommandAction()
+    outputs: list[str] = []
+    stdout_ref = stderr_ref = None
+    exit_code: int | None = 0
+    shown: list[str] = []
+    for segment, command in enumerate(check.command.commands, 1):
+        try:
+            argv, environment = action.render_command(command, scope.values)
+        except StateError as error:
+            return CheckResult(check.id, check.source, "failed", output=str(error))
+        shown.append(command.shell if command.shell is not None else shlex.join(argv))
+        try:
+            completed = subprocess.run(
+                argv,
+                cwd=scope.directory,
+                capture_output=True,
+                text=True,
+                check=False,
+                shell=False,
+                env={
+                    **os.environ,
+                    **environment,
+                    CHANGED_FILES_VARIABLE: "\n".join(selected),
+                    ROOT_ENVIRONMENT: str(scope.root.resolve()),
+                },
+            )
+        except OSError as error:
+            return CheckResult(
+                check.id,
+                check.source,
+                "unavailable",
+                command="\n".join(shown),
+                output=f"could not launch the command: {error}",
+            )
+        if address is not None and write_output is not None:
+            segment_address = replace(address, command_index=segment)
+            if completed.stdout:
+                stdout_ref = write_output(segment_address, completed.stdout)
+            if completed.stderr:
+                stderr_ref = write_output(
+                    replace(segment_address, stream="stderr"), completed.stderr
+                )
+        outputs.append(completed.stdout)
+        exit_code = completed.returncode
+        if completed.returncode in UNAVAILABLE_EXITS:
+            return CheckResult(
+                check.id,
+                check.source,
+                "unavailable",
+                command="\n".join(shown),
+                output=_unavailable_reason(completed),
+                exit_code=completed.returncode,
+                stdout_ref=stdout_ref,
+                stderr_ref=stderr_ref,
+            )
+        if completed.returncode != 0:
+            return CheckResult(
+                check.id,
+                check.source,
+                "failed",
+                command="\n".join(shown),
+                output=_tail(completed.stdout + completed.stderr),
+                exit_code=completed.returncode,
+                stdout_ref=stdout_ref,
+                stderr_ref=stderr_ref,
+            )
+    output = "\n".join(part for part in outputs if part).strip()
+    assertion = check.command.assertion
+    passed = assertion is None or assertion.holds(output)
+    return CheckResult(
+        check.id,
+        check.source,
+        "passed" if passed else "failed",
+        command="\n".join(shown),
+        output="" if passed else _tail(output),
+        exit_code=exit_code,
+        stdout_ref=stdout_ref,
+        stderr_ref=stderr_ref,
+    )
 
 
 def applicable_files(

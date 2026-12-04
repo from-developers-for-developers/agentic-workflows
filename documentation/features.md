@@ -3352,6 +3352,41 @@ ww start TASK-7 --workflow ww-check-rules --agent claudecode \
   --description "Check src/billing against the rules"
 ```
 
+### Running rules without a workflow
+
+`ww rules run [<group>...]` applies rule groups to the code at once, with no
+task and nothing recorded: every group when none is named. It checks what
+`ww-check-rules` would: the branch's changes since it forked from its base
+(the `ww/git` `base_branches` default), committed and uncommitted together,
+in the checkout or worktree it is run from, or with `--files <glob>`
+(repeatable) the existing files matching it, each whole. The rules are
+planned and resolved as that workflow's `check` step does, even where the
+project switched it off: each rule's own check runs, and so does a check
+`ww-scriptize` converted its wording into, once for all the rules it
+covers. Scoped rules apply only to the files they select.
+
+```console
+$ ./ww rules run privacy
+# Rules: `privacy`
+
+Applied to the branch's changes since it forked from `dev`, committed and uncommitted.
+...
+- `privacy/no-personal-data` — failed
+...
+## Result
+
+1 check failed. Nothing was changed: report the violations to the operator, who decides how to fix them.
+```
+
+A rule with no check, or whose check cannot run here (an unavailable one,
+such as a missing tool), is listed under "Rules for you to judge" with its
+text and the files it applies to: the agent that ran the command judges it
+and reports each violation as `file:line — what`. That is the agent's own
+reading, not an independent verifier's; for that, run `ww-check-rules`.
+Nothing is changed or fixed: the operator decides what to do with the
+findings. The command exits 1 when a check failed, and `--json` gives the
+files, every check's outcome and the rules to judge.
+
 ### How a rule becomes a check
 
 A rule without a command is judged by a verifier, unless the

@@ -1517,6 +1517,31 @@ def _rules_parser(
             "the most failing first; rules never applied are marked."
         ),
     )
+    run = actions.add_parser(
+        "run",
+        parents=[after],
+        help=(
+            "Apply rule groups to the code now, outside any workflow: run "
+            "their checks over the branch's changes, or --files, and list the "
+            "rules without one for the agent to judge. Changes nothing."
+        ),
+    )
+    run.add_argument(
+        "groups",
+        nargs="*",
+        metavar="GROUP",
+        help="The rule groups to apply (default: every group).",
+    )
+    run.add_argument(
+        "--files",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help=(
+            "Check the existing files matching this glob, relative to the "
+            "checkout, each whole, instead of the branch's changes; repeatable."
+        ),
+    )
     dry_run = _Parser(add_help=False)
     dry_run.add_argument(
         "--dry-run",

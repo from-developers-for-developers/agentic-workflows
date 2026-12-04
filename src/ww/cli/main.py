@@ -93,6 +93,7 @@ from ww.plan import (
 )
 from ww.project_config import ProjectConfig, compose_settings, load_project_config
 from ww.rule_disputes import DisputeLog
+from ww.rule_runs import checkout_directory, render_rule_run, run_rules
 from ww.rule_stats import RuleStatsStore, never_applied_rules
 from ww.rule_store import (
     CheckSpec,
@@ -1020,6 +1021,18 @@ def _rules(context: _Context) -> _Outcome:
         return _decline(context, configuration)
     if args.rules_action == "stats":
         return _rule_stats(context, configuration)
+    if args.rules_action == "run":
+        report = run_rules(
+            context.storage,
+            context.extensions,
+            tuple(args.groups),
+            tuple(args.files),
+            checkout_directory(context.storage.root, Path.cwd()),
+        )
+        return _Outcome(
+            _json(report.to_dict()) if args.json_output else render_rule_run(report),
+            exit_code=1 if report.failed else 0,
+        )
     if args.rules_action == "candidates":
         candidates = context.service.rule_candidates(args.task_id)
         return _Outcome(
@@ -2415,7 +2428,10 @@ def main(argv: list[str] | None = None) -> int:
     workflow = cast(str | None, getattr(args, "workflow", None))
     task_id = cast(str | None, getattr(args, "task_id", None))
     logged = args.command not in _READ_ONLY_COMMANDS and not (
-        (args.command == "rules" and args.rules_action in {None, "stats", "candidates"})
+        (
+            args.command == "rules"
+            and args.rules_action in {None, "stats", "candidates", "run"}
+        )
         or (
             args.command == "feedback"
             and (args.feedback_action not in {"record", "prune"} or args.dry_run)
