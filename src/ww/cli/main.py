@@ -954,6 +954,8 @@ def _next(context: _Context) -> _Outcome:
             reassign=args.reassign,
             replan=args.replan,
             keep_plan=args.keep_plan,
+            skip=args.skip,
+            artifact=args.artifact,
         ),
         args.json_output,
     )
@@ -2352,13 +2354,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.force and not args.force_reason:
             print("ww error: next --force requires --reason", file=sys.stderr)
             return 1
+        if args.skip and not (args.force_reason or "").strip():
+            print("ww error: next --skip requires --reason", file=sys.stderr)
+            return 1
+        if args.artifact is not None and not args.skip:
+            print("ww error: --artifact on next requires --skip", file=sys.stderr)
+            return 1
         if args.retry and not confirm_interrupted_retry(assume_yes=args.yes):
             return 1
         if args.retry:
             args.confirmation = _confirmation(args.yes)
-        if args.yes and not (args.retry or args.force or args.replan):
+        if args.yes and not (args.retry or args.force or args.skip or args.replan):
             print(
-                "ww error: --yes confirms next --retry, --force or --replan",
+                "ww error: --yes confirms next --retry, --force, --skip or --replan",
                 file=sys.stderr,
             )
             return 1
@@ -2460,6 +2468,20 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "next" and args.force:
             effect = service.force_target(args.task_id)
             if not _confirm_force_next(effect, assume_yes=args.yes):
+                return 1
+            args.confirmation = _confirmation(args.yes)
+        # Every skip is the operator's: ww says what it passes over first.
+        if args.command == "next" and args.skip:
+            effect = service.skip_target(
+                args.task_id, artifact=args.artifact is not None
+            )
+            if not confirm_operator(
+                "ww next --skip",
+                effect,
+                "Skip it?",
+                "Skip",
+                assume_yes=args.yes,
+            ):
                 return 1
             args.confirmation = _confirmation(args.yes)
         # A replan that rewinds runs finished steps again: the operator agrees

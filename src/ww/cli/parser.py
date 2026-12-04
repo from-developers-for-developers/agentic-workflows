@@ -536,6 +536,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replay an interrupted automatic operation after operator confirmation.",
     )
     next_actions.add_argument(
+        "--skip",
+        action="store_true",
+        help=(
+            "Skip the current item, in any state, after operator confirmation: "
+            "a step with its own hooks, substeps and assessment, or a hook "
+            "alone. Nothing of it runs; --artifact records its result."
+        ),
+    )
+    next_actions.add_argument(
         "--replan",
         action="store_true",
         help=(
@@ -551,7 +560,18 @@ def build_parser() -> argparse.ArgumentParser:
     next_step.add_argument(
         "--reason",
         dest="force_reason",
-        help=("Required explanation for --force; retained with the skipped item."),
+        help=(
+            "Required explanation for --force or --skip; retained with the "
+            "skipped item."
+        ),
+    )
+    next_step.add_argument(
+        "--artifact",
+        default=None,
+        help=(
+            "With --skip: the Markdown result recorded for the skipped item, "
+            "such as its artifact from an earlier run."
+        ),
     )
     next_step.add_argument(
         "--reassign",
@@ -565,7 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help=(
-            "Confirm --retry, --force or --replan without the y/N "
+            "Confirm --retry, --force, --skip or --replan without the y/N "
             "prompt. Only for carrying out a decision the operator stated."
         ),
     )

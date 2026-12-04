@@ -2542,6 +2542,16 @@ step and do not provide a general repetition mechanism.
 
 `next --force` applies to failed or interrupted recovery,
 including check waivers; it cannot terminate ordinary running work.
+`next --skip --reason "<why>" [--artifact "<result>"]` passes over the current
+item in any state, after the operator confirms it: a step together with the
+rest of its own work (its completion hooks, substeps and assessment outcomes),
+or a hook alone. Nothing of it runs, no outcome is asked and no goto is taken;
+each skipped record is completed with the reason as its result, and the
+current item keeps the given artifact, if any. A skip ends the open
+assignment, and returns the page for the next item without beginning it. It
+is refused at an assessment waiting for its outcome, at a repeat limit, on a
+rule verifier or its repair, on an items or children collection, and on a
+child workflow that has begun.
 
 Task documents and execution state use schema 1; plan snapshots use schema
 2, and a run an older ww started is migrated as it loads.

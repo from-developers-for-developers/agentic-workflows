@@ -518,6 +518,22 @@ waives, on the step it verifies, the rules it judged
 held completion is recorded without them, its artifact naming the waiver,
 instead of being sent to a new verifier of the same rules.
 
+`next --skip` is the operator's other way past an item, in any state rather
+than only a failed one. As with `--force`, the CLI asks
+`WorkflowService.skip_target` what it would pass over, refusing before any
+prompt where it cannot apply, and then needs the operator's confirmation or
+`--yes`. `transitions.skip_span` decides the items: a step with the rest of its
+`step_span` from the cursor (completion hooks, substeps, assessment outcomes),
+anything else alone; `transitions.skip_items` completes each of them with the
+reason as its result, answers an assessment among them `skipped` (and waives a
+`repeat_until` round), drops a goto the skipped step requested, and closes the
+open assignment. `WorkflowService._skip` writes the given artifact through
+`write_completion_artifacts` before that, stops any headless run on the
+skipped items, and renders the next item's page without dispatching it, so
+each skip stays one confirmed decision. Rule verifiers and repairs, item
+collections, a pending assessment and a child workflow that has begun are
+refused in `_skippable`.
+
 Automatic commands preserve the boundary between executable source and
 workflow data. Normal actions are stored as argument vectors; the compiler and
 executor interpolate each argument independently and invoke the program without

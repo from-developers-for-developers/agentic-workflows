@@ -117,6 +117,10 @@ def _invocation(args: argparse.Namespace) -> str:
             values.append("--force")
         if args.retry:
             values.append("--retry")
+        if args.skip:
+            values.append("--skip")
+        if args.artifact is not None:
+            values.extend(["--artifact", "<redacted>"])
         if args.force_reason is not None:
             values.extend(["--reason", "<redacted>"])
         if args.reassign:

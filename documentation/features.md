@@ -2626,7 +2626,7 @@ facts in `handoff_block`. The `single` runtime has no block.
 
 ### Confirmations
 
-`next --retry`, `next --force`, a `next --replan` that reruns finished steps,
+`next --retry`, `next --force`, `next --skip`, a `next --replan` that reruns finished steps,
 `rules prune`, `rules revoke`, `rules convert` and `rules decline` ask the
 operator to confirm, because they can repeat an external effect, skip work,
 record a command that will run from then on, or change the shared
@@ -5144,6 +5144,26 @@ forceful transition.
 ```console
 ww-agentic-workflows next TASK-123 --force --reason "Resolved manually" --role manager
 # confirmation: Proceed with force? [y/N]
+```
+
+`next --skip --reason "<reason>"` passes over the current item whatever its
+state, after the same kind of confirmation (`Skip it? [y/N]`, or `--yes` once
+the operator agreed). A step goes together with the rest of its own work:
+its completion hooks, its substeps and its assessment, so no outcome is asked
+and no goto is taken; a hook, such as a step's `before_start`, goes alone.
+`--artifact "<result>"` records a result for the skipped item, which later
+steps read as if its worker had written it. This is how a run that broke or
+froze is replaced without redoing finished work: start a new run with
+`start --abandon-open-run`, then skip each step the earlier run finished, one
+`next --skip` at a time, passing that step's artifact from the earlier run.
+A skip ends the step's open assignment, so a worker still holding its token
+can no longer act, and prints the page for the next item without beginning
+it; a plain `next` then goes on.
+
+```console
+ww-agentic-workflows next TASK-123 --skip --reason "Designed in the abandoned run" \
+  --artifact "$(cat .ww/tasks/TASK-123/runs/01-task/steps/02-design.md)" --role manager
+# confirmation: Skip it? [y/N]
 ```
 
 Runtime and execution metadata are retained in task instructions. Under

@@ -122,7 +122,10 @@ failure as a finding; ww repairs nothing there.
    and ask only for a material decision or an action outside it); when they
    decide, run the recovery command ww showed, `./ww next <task-id> --retry` to run the
    handler again, `--force --reason` to skip it, or `--replan` / `--keep-plan`
-   for a changed workflow. Missing item bookkeeping is not such a stop: an
+   for a changed workflow. `--skip --reason "<why>" [--artifact "<result>"]`
+   skips the current step in any state, with its hooks and assessment, and
+   records the artifact given for it, such as the same step's artifact from
+   an abandoned run; use it only when the operator asked for that skip. Missing item bookkeeping is not such a stop: an
    items step's page lists the unresolved, unreported, or missing-field items
    with their commands; record them and run its completion command again. A
    failed identity request (`REQUEST-…`) is only retried with `--retry` or dropped

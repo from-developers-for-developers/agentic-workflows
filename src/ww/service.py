@@ -268,6 +268,8 @@ from ww.transitions import (
     select_assessment_outcome,
     settle_stale_automatic_item,
     skip_failed_item,
+    skip_items,
+    skip_span,
     stop_for_values,
     supply_requested_input,
     waive_checks,
@@ -1326,6 +1328,8 @@ class WorkflowService:
         reassign: bool = False,
         replan: bool = False,
         keep_plan: bool = False,
+        skip: bool = False,
+        artifact: str | None = None,
     ) -> Instruction:
         """Advance the task, starting the step's agent when it runs headless.
 
@@ -1345,6 +1349,8 @@ class WorkflowService:
             reassign=reassign,
             replan=replan,
             keep_plan=keep_plan,
+            skip=skip,
+            artifact=artifact,
         )
         return self.headless.dispatch(instruction, launch=True)
 
@@ -1363,11 +1369,15 @@ class WorkflowService:
         reassign: bool = False,
         replan: bool = False,
         keep_plan: bool = False,
+        skip: bool = False,
+        artifact: str | None = None,
     ) -> Instruction:
         """Advance the task.
 
         ``reassign`` gives the open assignment a new token, so its previous
         worker can no longer act, and returns the page to dispatch it again.
+        ``skip`` passes over the current item without running it (see
+        :meth:`_skip`); ``artifact`` is the one recorded for it.
         When the workflow's definition changed since the run's plan was saved,
         ``next`` stops at a ``plan_changed`` page first; ``replan`` takes the
         new definition from the first changed item on, ``keep_plan`` carries
@@ -1380,6 +1390,16 @@ class WorkflowService:
         ):
             raise StateError(
                 "choose one of next --replan or --keep-plan, without other decisions"
+            )
+        if artifact is not None and not skip:
+            raise StateError("--artifact on next requires --skip")
+        if skip:
+            if force or retry or outcome or reassign or replan or keep_plan:
+                raise StateError("next --skip takes no other decision")
+            if force_reason is None or not force_reason.strip():
+                raise StateError("next --skip requires --reason")
+            return self._tag_caller(
+                self._skip(task_id, force_reason, artifact), caller_role
             )
         if reassign:
             if force or retry or outcome:
@@ -1895,6 +1915,114 @@ class WorkflowService:
             assert record.disputes
             return tuple(dispute.check for dispute in record.disputes)
         return tuple(fix_limits(plan.items[state.cursor], record))
+
+    def skip_target(self, task_id: str, *, artifact: bool = False) -> str:
+        """Describe what ``next --skip`` would do, or raise when it cannot skip.
+
+        The CLI asks this before the operator confirms, so the operator
+        approves the items ww will actually pass over.
+        """
+        validate_task_id(task_id)
+        state, snapshot = self.load(task_id)
+        span = self._skippable(state, snapshot, artifact=artifact)
+        items = snapshot.plan.items
+        first = items[span.start]
+        names = ", ".join(f"`{items[index].name}`" for index in span[1:])
+        rest = f" with the rest of its own work ({names})" if names else ""
+        recorded = (
+            "recording the given artifact as its result"
+            if artifact
+            else "recording no artifact for it"
+        )
+        return f"skip `{first.name}`{rest} without running it, {recorded}"
+
+    def _skippable(
+        self, state: ExecutionState, snapshot: PlanSnapshot, *, artifact: bool
+    ) -> range:
+        """The positions ``next --skip`` passes over, or why it cannot."""
+        plan = snapshot.plan
+        if state.status in {"completed", "abandoned"}:
+            raise StateError(f"run {state.run_id!r} is {state.status}: nothing to skip")
+        if state.cursor >= len(plan.items):
+            raise StateError("the run has no current item to skip")
+        if state.status == "failed" and state.failure_kind in {
+            "assessment_limit",
+            "goto_limit",
+        }:
+            raise StateError(
+                "the run stopped at a repeat limit, not at an item: `next` "
+                "takes the repeat again, `next --force` goes on without it"
+            )
+        if pending_assessment(state, plan) is not None:
+            raise StateError(
+                "an assessment waits for its outcome: choose one with `next "
+                "--outcome`; --skip then skips the item that follows"
+            )
+        item = plan.items[state.cursor]
+        if (
+            item.verifies is not None
+            or item.repair_of is not None
+            or item.verification_hook is not None
+        ):
+            raise StateError(
+                f"`{item.name}` is ww's rule verification of a step and is not "
+                "skipped on its own: once it fails, `next --force` goes past "
+                "it and waives the rules it judges"
+            )
+        if item.item_operation == "collect" or item.child_operation == "collect":
+            raise StateError(
+                f"`{item.name}` collects the items later steps are built from "
+                "and cannot be skipped"
+            )
+        if (
+            child_workflow(item) is not None
+            and state.item_executions[state.cursor].status != "pending"
+        ):
+            raise StateError(
+                f"`{item.name}` runs a child workflow that has already begun "
+                "and cannot be skipped"
+            )
+        if artifact and not item.artifact:
+            raise StateError(f"`{item.name}` keeps no artifact: skip it without one")
+        return skip_span(plan, state.cursor)
+
+    def _skip(self, task_id: str, reason: str, artifact: str | None) -> Instruction:
+        """Pass over the current item and its own work without running any of it.
+
+        The operator confirmed it before this runs. Nothing of the skipped
+        work runs: no hooks, rule checks, assessment or goto. ``artifact``,
+        when given, is recorded as the current item's result, so later steps
+        read it as if a worker had written it; a carried-over result from an
+        earlier run is the typical one. The page returned is the one for what
+        comes next, which nothing has begun.
+        """
+        validate_task_id(task_id)
+        with self.tasks.lock_task(task_id):
+            state, snapshot = self.load(task_id)
+            span = self._skippable(state, snapshot, artifact=artifact is not None)
+            items = snapshot.plan.items
+            item = items[state.cursor]
+            artifact_reference = write_completion_artifacts(
+                self.tasks, task_id, state, snapshot, item, artifact
+            )
+            for index in span:
+                self.headless.stop(
+                    task_id,
+                    state.run_id,
+                    item_id=items[index].id,
+                    reason="the operator skipped the step",
+                )
+            state = skip_items(
+                state, snapshot.plan, reason.strip(), artifact_reference, _now
+            )
+            self.commit(state, snapshot)
+            self._observe(
+                task_id,
+                "Operator skipped: "
+                + ", ".join(f"`{items[index].name}`" for index in span),
+                reason,
+            )
+            return self.render(state, snapshot)
 
     def force_target(self, task_id: str) -> str:
         """Describe what ``next --force`` would do, or raise when nothing can be forced.
