@@ -4487,6 +4487,12 @@ class WorkflowService:
         stop_at: int | None = None,
     ) -> tuple[ExecutionState, PlanSnapshot]:
         plan = snapshot.plan
+        if state.status == "failed":
+            # A failed item waits for the operator's retry or force, which
+            # set the run pending first. A second drain in the same command,
+            # such as the one ``_activate_or_handoff`` runs after ``next``'s
+            # own, must never run the failed command again.
+            return state, snapshot
         while True:
             decision = verification_decision_due(state, plan)
             if decision is not None:
