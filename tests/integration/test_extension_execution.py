@@ -943,6 +943,59 @@ def test_the_cli_contains_an_invalid_extension_command_result(
     assert "non-string result" in capsys.readouterr().err
 
 
+def test_a_workflow_ending_in_a_handler_reference_step_completes_its_summary(
+    tmp_path: Path,
+) -> None:
+    # The workflow summary hook inherits the last step's path, here a handler
+    # reference with "/" in its name; its artifact path must follow the plan's
+    # hierarchy, one level, rather than splitting that name on "/".
+    (tmp_path / ".gitignore").write_text(".ww/\ntasks/\n", encoding="utf-8")
+    (tmp_path / "ww.yaml").write_text(
+        """workflows:
+  - name: task
+    steps:
+      - name: work
+        kind: prompt
+      - ext/ww/git/handlers:git-commit: ~
+""",
+        encoding="utf-8",
+    )
+    for command in (
+        ("git", "init", "-q", "."),
+        ("git", "config", "user.email", "t@e.st"),
+        ("git", "config", "user.name", "Test"),
+        ("git", "add", "-A"),
+        ("git", "commit", "-qm", "seed"),
+    ):
+        subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
+
+    service = _service(tmp_path)
+    start_after_init(service, "task", "TASK-8", agent="codex")
+    (tmp_path / "new.txt").write_text("content\n", encoding="utf-8")
+    service.next("TASK-8")
+    ready = service.complete(
+        "TASK-8",
+        (("commit_message", "add a file"),),
+        "# work\n",
+        summary_for_next="Done.",
+    )
+    assert ready.item_name == "update-workflow-summary"
+    service.next("TASK-8")
+    service.complete("TASK-8", (("summary", "Added a file."),), "# summary\n")
+
+    state = service.tasks.read_execution_state("TASK-8", "01-task")
+    assert state is not None
+    assert state.status == "completed"
+    steps = tmp_path / ".ww/tasks/TASK-8/runs/01-task/steps"
+    summaries = list(steps.rglob("*update-workflow-summary.md"))
+    assert len(summaries) == 1
+    relative = summaries[0].relative_to(steps)
+    # One directory for the one-level step, its name made filesystem-safe.
+    assert len(relative.parts) == 4
+    assert relative.parts[0].startswith("03-")
+    assert "/" not in relative.parts[0] and ":" not in relative.parts[0]
+
+
 def test_the_git_extension_commits_and_records_what_it_committed(
     tmp_path: Path, capsys
 ) -> None:

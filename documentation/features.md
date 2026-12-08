@@ -5442,7 +5442,9 @@ through the ordinary input request, which shows what it was given last time,
 so a wrong value is corrected and a right one repeated. `next --force` checks the task state before
 it asks for confirmation, and its prompt states what the force will do; a task
 that is neither failed nor interrupted is refused
-without a prompt.
+without a prompt. `next --retry` checks first in the same way: a task with no
+failed item and no interrupted automatic handler is refused with "task has no
+interrupted automatic handler" before any confirmation is asked.
 
 `status TASK-123` is a quick current-state check: it reports only the task ID,
 workflow, current step and step state, runtime, and agent/model/reasoning.

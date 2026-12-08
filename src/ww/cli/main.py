@@ -2430,10 +2430,6 @@ def main(argv: list[str] | None = None) -> int:
         if args.artifact is not None and not args.skip:
             print("ww error: --artifact on next requires --skip", file=sys.stderr)
             return 1
-        if args.retry and not confirm_interrupted_retry(assume_yes=args.yes):
-            return 1
-        if args.retry:
-            args.confirmation = _confirmation(args.yes)
         if args.yes and not (args.retry or args.force or args.skip or args.replan):
             print(
                 "ww error: --yes confirms next --retry, --force, --skip or --replan",
@@ -2542,6 +2538,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "next" and args.force:
             effect = service.force_target(args.task_id)
             if not _confirm_force_next(effect, assume_yes=args.yes):
+                return 1
+            args.confirmation = _confirmation(args.yes)
+        # Check that something can be retried before asking the operator to
+        # accept a duplicate effect, so a refused retry is reported, not
+        # confirmed and then refused.
+        if args.command == "next" and args.retry:
+            service.check_retry(args.task_id)
+            if not confirm_interrupted_retry(assume_yes=args.yes):
                 return 1
             args.confirmation = _confirmation(args.yes)
         # Every skip is the operator's: ww says what it passes over first.

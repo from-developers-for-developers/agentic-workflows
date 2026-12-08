@@ -178,20 +178,42 @@ class ArtifactAddress:
     run_id: str | None = None
     step_ordinals: tuple[int, ...] = ()
     goto_round: int = 0
+    # The plan's explicit hierarchy above ``step_path``: each ancestor's full
+    # path, outermost first. A step's own name may hold "/" (a handler
+    # reference such as ``ext/ww/git/handlers:git-commit``), so the levels
+    # come from here, never from splitting the path.
+    ancestors: tuple[str, ...] = ()
 
     @property
     def run_namespace(self) -> str:
         return self.run_id or f"01-{self.workflow}"
 
+    def levels(self) -> tuple[str, ...]:
+        """Return each hierarchy level's own name, outermost first."""
+        names: list[str] = []
+        parent = ""
+        for path in (*self.ancestors, self.step_path):
+            prefix = f"{parent}/" if parent else ""
+            if not path.startswith(prefix) or len(path) == len(prefix):
+                raise StateError(
+                    f"artifact step path {path!r} is not beneath its parent {parent!r}"
+                )
+            names.append(path[len(prefix) :])
+            parent = path
+        return tuple(names)
+
     def segments(self) -> tuple[str, ...]:
         """Return the path parts beneath the run's ``steps`` directory."""
-        names = self.step_path.split("/")
+        names = self.levels()
         ordinals = self.step_ordinals or tuple(range(1, len(names) + 1))
         if len(ordinals) != len(names):
-            raise StateError("step ordinals must match the step path")
+            raise StateError(
+                f"step ordinals {ordinals!r} must match the step path segments "
+                f"{names!r}"
+            )
         parts: list[str] = []
         for ordinal, segment in zip(ordinals, names, strict=True):
-            parts.append(f"{ordinal:02d}-{segment}")
+            parts.append(f"{ordinal:02d}-{path_segment(segment)}")
         suffix = f"-{self.goto_round}" if self.goto_round else ""
         if self.phase == "step":
             return (*parts[:-1], f"{parts[-1]}{suffix}.md")
@@ -199,8 +221,21 @@ class ArtifactAddress:
             *parts,
             ".hooks",
             self.phase,
-            f"{self.position:02d}-{self.name}{suffix}.md",
+            f"{self.position:02d}-{path_segment(self.name)}{suffix}.md",
         )
+
+
+def path_segment(name: str) -> str:
+    """Return ``name`` as one filesystem-safe path segment.
+
+    Ordinary step and hook names pass through unchanged, so existing artifact
+    references keep their layout; a handler reference's ``/``, ``:`` and
+    ``\\`` become ``-``.
+    """
+    return name.translate(_UNSAFE_SEGMENT_CHARACTERS)
+
+
+_UNSAFE_SEGMENT_CHARACTERS = str.maketrans({"/": "-", ":": "-", "\\": "-"})
 
 
 @dataclass(frozen=True)

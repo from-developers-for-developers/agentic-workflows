@@ -2058,6 +2058,29 @@ class WorkflowService:
             )
             return self.render(state, snapshot)
 
+    def check_retry(self, task_id: str) -> None:
+        """Raise when ``next --retry`` has nothing to retry.
+
+        The CLI asks this before its duplicate-effect confirmation, so an
+        operator is never asked to approve a retry that ww would then refuse.
+        """
+        task_id = bare_request_id(task_id)
+        if is_bootstrap_request(task_id):
+            request = self.storage.read_bootstrap(task_id)
+            status = None if request is None else request.get("status")
+            if status == "completed":
+                raise StateError("bootstrap request is already completed")
+            if request is not None and status not in {"failed", "binding"}:
+                raise StateError(
+                    "the identity request has not failed; nothing to retry"
+                )
+            return
+        validate_task_id(task_id)
+        state, snapshot = self.load(task_id)
+        if state.failure_kind == "assessment_limit":
+            return
+        RecoveryCoordinator.check_retry(state, snapshot)
+
     def force_target(self, task_id: str) -> str:
         """Describe what ``next --force`` would do, or raise when nothing can be forced.
 

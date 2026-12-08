@@ -510,3 +510,36 @@ def test_corrupt_task_metadata_raises_state_error(tmp_path: Path) -> None:
     )
     with pytest.raises(StateError, match="field values must be strings"):
         adapter.read_task_metadata("PROJ-1")
+
+
+def test_an_artifact_address_takes_its_levels_from_the_explicit_hierarchy() -> None:
+    def address(step: str, **fields: object) -> ArtifactAddress:
+        return ArtifactAddress("PROJ-1", "task", step, 1, "x", "step", **fields)
+
+    # Ordinary names keep their exact layout, so stored references stay valid.
+    assert address("work").segments() == ("01-work.md",)
+    nested = address("outer/inner", ancestors=("outer",), step_ordinals=(2, 3))
+    assert nested.segments() == ("02-outer", "03-inner.md")
+    # A handler reference is one level, named safely for any filesystem.
+    handler = address("ext/ww/git/handlers:git-commit", step_ordinals=(3,))
+    assert handler.segments() == ("03-ext-ww-git-handlers-git-commit.md",)
+    hook = replace(handler, name="ext/a/b/handlers:c", phase="after_complete")
+    assert hook.segments() == (
+        "03-ext-ww-git-handlers-git-commit",
+        ".hooks",
+        "after_complete",
+        "01-ext-a-b-handlers-c.md",
+    )
+
+
+def test_an_artifact_address_names_mismatched_ordinals_and_segments() -> None:
+    address = ArtifactAddress(
+        "PROJ-1", "task", "a:b/c", 1, "x", "step", step_ordinals=(1, 2)
+    )
+    with pytest.raises(
+        StateError, match=r"ordinals \(1, 2\) must match .* segments \('a:b/c',\)"
+    ):
+        address.segments()
+    outside = ArtifactAddress("PROJ-1", "task", "c", 1, "x", "step", ancestors=("a",))
+    with pytest.raises(StateError, match="not beneath its parent 'a'"):
+        outside.segments()

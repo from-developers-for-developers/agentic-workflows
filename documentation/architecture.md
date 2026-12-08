@@ -853,8 +853,16 @@ ordered among siblings without asking storage adapters to reconstruct workflow
 structure from a slash-separated name. The compiler assigns the values before
 bootstrap filtering, and per-child expansion recalculates them when runtime
 siblings are materialized, so artifact references remain stable representations
-of the effective workflow hierarchy. Hook artifact filenames remain keyed by
-their flat plan position because multiple hooks can share one step boundary.
+of the effective workflow hierarchy. `ArtifactAddress` in
+`../src/ww/storage_adapters/base.py` takes the item's levels from the plan's
+explicit `ancestors`, never by splitting its step path on `/`: a step named by
+a handler reference, such as `ext/ww/git/handlers:git-commit`, and the
+completion hooks that inherit its path are one level, not four. Each level's
+name, and each hook's name, becomes one filesystem-safe segment (`/`, `:` and
+`\` become `-`), while ordinary names keep their layout. When the ordinals and
+levels still disagree, the error names both. Hook artifact filenames remain
+keyed by their flat plan position because multiple hooks can share one step
+boundary.
 The `Step N of M` label of a step artifact comes from the same ordinals
 (`step_label` in `../src/ww/plan/models.py`): the dotted ordinal path as `N`
 and the highest top-level ordinal in the plan as `M`, so the label never
