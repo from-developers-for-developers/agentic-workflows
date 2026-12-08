@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-08
+
+- Fixed: a workflow whose last step is a handler reference, such as `ext/ww/git/handlers:git-commit`, no longer gets stuck at its final completion with "step ordinals must match the step path"; a task already stuck this way continues by running `complete` again. `next --retry` now refuses a task with nothing to retry before asking for confirmation. `6c49af0`
+
 ## 2026-12-04
 
 - Added: `scripts/test` takes `WW_VENV`, an environment to use instead of `.venv`, so a sandbox that shares the checkout with another platform keeps its own; the checks always import the checkout's own `src`, so one environment serves every worktree. `agbox.yaml` builds such an environment, the `ww` CLI at the host's version and gitleaks into the agbox sandbox.
