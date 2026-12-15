@@ -105,6 +105,7 @@ from ww.rule_views import (
 )
 from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
+from ww.sides import Peer, configured_peers, peer_reference, peer_refusal, record_side
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
 from ww.task_codenames import resolve_task
@@ -152,6 +153,7 @@ from .initialization import (
 from .lookup import render_lookup
 from .migrate import migrate_command
 from .parser import _metadata_values, _named_values, _variables, build_parser
+from .peers import run_peer_command
 from .prompts import (
     _confirm_force_next,
     confirm_interrupted_retry,
@@ -213,6 +215,8 @@ _CHECKOUT_CONFIG_COMMANDS = frozenset(
         "usage",
         # Maps and their setting are the checkout's files.
         "features",
+        # It edits ww.local.json, which no commit holds.
+        "peer",
     }
 )
 # Commands after which the agents' logs hold a finished step's tokens.
@@ -2152,6 +2156,11 @@ def _config(context: _Context) -> _Outcome:
     return _Outcome(f"Removed {len(removed)} configuration snapshot(s).\n")
 
 
+def _peer(context: _Context) -> _Outcome:
+    """Add, list or remove the other sides' stores this checkout may read."""
+    return _Outcome(run_peer_command(context.storage, context.args))
+
+
 def _extension(context: _Context) -> _Outcome:
     """Run one extension command against that extension's own store."""
     args = context.args
@@ -2246,6 +2255,7 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "reset": _reset,
     "cleanup": _cleanup,
     "config": _config,
+    "peer": _peer,
     "updates": lambda c: _Outcome(render_updates(c.storage, c.args)),
     "hook": _hook,
 }
@@ -2309,6 +2319,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         else:
             print(_split_store_warning(args, root), end="", file=sys.stderr)
+    # Another side's task is never acted on here, nor read from its store to
+    # pick the configuration: refuse it before anything reads a task.
+    try:
+        peers = configured_peers(root)
+    except WwError as error:
+        print(f"ww error: {error}", file=sys.stderr)
+        return 1
+    refusal = _peer_reference_refusal(args, peers)
+    if refusal is not None:
+        print(f"ww error: {refusal}", file=sys.stderr)
+        return 1
     try:
         storage = Storage(root, config=_config_source(args, root))
     except WwError as error:
@@ -2342,6 +2363,19 @@ def main(argv: list[str] | None = None) -> int:
         or (args.command == "debug" and args.debug_action not in {"report", "note"})
         or (args.command == "migrate" and not args.apply)
     )
+
+    # A store records the side that writes it, once; a store another side
+    # created means two sides share it, which is worth a warning.
+    if logged:
+        try:
+            mismatch = record_side(storage.runtime_path)
+        except WwError as error:
+            print(f"ww error: {error}", file=sys.stderr)
+            return 1
+        except OSError:
+            mismatch = None
+        if mismatch is not None:
+            print(f"ww warning: {mismatch}", file=sys.stderr)
 
     # The project's agents, once its settings are read; the built-ins before.
     agents: tuple[Agent, ...] | None = None
@@ -2407,7 +2441,9 @@ def main(argv: list[str] | None = None) -> int:
             log("started", None)
         # Every command this invocation prints starts with the project's ww.
         with printed_executable(
-            project_command(extensions.config.executable, storage.root)
+            project_command(
+                extensions.config.executable, storage.root, installed=bool(peers)
+            )
         ):
             result = _HANDLERS[args.command](
                 _Context(args, storage, extensions, service)
@@ -2516,6 +2552,27 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
         if state is not None and state.config_commit is not None:
             return snapshots.pinned(state.config_commit, state.config_ref)
     return snapshots.current()
+
+
+# The arguments through which a command names a task.
+_TASK_ARGUMENTS = ("task_id", "reference", "task")
+
+
+def _peer_reference_refusal(
+    args: argparse.Namespace, peers: tuple[Peer, ...]
+) -> str | None:
+    """Why the command is refused, when it names another side's task.
+
+    A peer's task runs in its own store; nothing here reads its state to act
+    on it, and only ``ww adopt`` takes it over.
+    """
+    if not peers:
+        return None
+    for name in _TASK_ARGUMENTS:
+        value = getattr(args, name, None)
+        if isinstance(value, str) and (peer := peer_reference(value, peers)):
+            return peer_refusal(value, peer)
+    return None
 
 
 def _pinned_state(root: Path, task_id: str) -> ExecutionState | None:

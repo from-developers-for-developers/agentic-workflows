@@ -65,7 +65,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ww.errors import ConfigurationError
+from ww.errors import ConfigurationError, WwError
 from ww.extensions.api import (
     Extension,
     ExtensionCheckResult,
@@ -78,7 +78,9 @@ from ww.extensions.api import (
     ModeDefinition,
     ProvidedVariable,
 )
+from ww.git_refs import branch_ref, strict_branch_error
 from ww.interpolation import dependencies, interpolate
+from ww.sides import configured_peers
 from ww.variables import BRANCH_NAMING_STRATEGY, TASK_ID, TASK_WORKSPACE_DIR
 
 COMMITS_FILE = "commits.jsonl"
@@ -493,6 +495,32 @@ def _branch_exists(
             cwd=cwd,
         )
     ).returncode == 0
+
+
+def _branch_revision(
+    context: ExtensionContext, name: str, cwd: Path | None = None
+) -> tuple[str | None, str | None]:
+    """The ref a configured branch name stands for, else why there is none.
+
+    A bare name means the local branch when one exists, so a tag named like
+    it never stands in for it; with peers configured, only that branch (see
+    :mod:`ww.git_refs`). Returns ``(ref, error)``.
+    """
+    try:
+        strict = bool(configured_peers(context.root))
+    except WwError as error:
+        return None, str(error)
+    ref = branch_ref(
+        name,
+        lambda full: (
+            _git(context, "rev-parse", "--verify", "--quiet", full, cwd=cwd).returncode
+            == 0
+        ),
+        strict=strict,
+    )
+    if ref is None:
+        return None, str(strict_branch_error(name, "branch"))
+    return ref, None
 
 
 def _root_uses_task_branch(context: ExtensionContext, task_branch: str) -> bool:
@@ -1224,7 +1252,10 @@ def _merge(context: ExtensionContext) -> ExtensionResult:
                 f"commit or remove them before merging {branch}"
             ),
         )
-    tip = _git(context, "rev-parse", "--verify", "--quiet", f"{branch}^{{commit}}")
+    merged_ref, ref_error = _branch_revision(context, branch)
+    if merged_ref is None:
+        return ExtensionResult(False, error=ref_error)
+    tip = _git(context, "rev-parse", "--verify", "--quiet", f"{merged_ref}^{{commit}}")
     if tip.returncode:
         return ExtensionResult(False, error=f"branch {branch!r} does not exist")
     tip_sha = tip.stdout.strip()
@@ -1238,7 +1269,7 @@ def _merge(context: ExtensionContext) -> ExtensionResult:
     merge_args = ["merge", "--no-ff", "--no-edit", "-m", subject]
     if context.operation_id:
         merge_args.extend(["-m", _operation_marker(context)])
-    merge_args.append(branch)
+    merge_args.append(merged_ref)
     merged = _git(context, *merge_args)
     signed = True
     if (
@@ -1408,7 +1439,10 @@ def _start_branch(context: ExtensionContext) -> ExtensionResult:
     assert branch is not None and base is not None
     if settings.worktrees:
         if not _branch_exists(context, branch, cwd=repository):
-            created = _git(context, "branch", branch, base, cwd=repository)
+            start, start_error = _branch_revision(context, base, cwd=repository)
+            if start is None:
+                return ExtensionResult(False, error=start_error)
+            created = _git(context, "branch", "--", branch, start, cwd=repository)
             if created.returncode:
                 return ExtensionResult(
                     False, error=_failed(created, "git branch failed")
@@ -1441,7 +1475,10 @@ def _start_branch(context: ExtensionContext) -> ExtensionResult:
         if switched.returncode:
             return ExtensionResult(False, error=_failed(switched, "git switch failed"))
         return ExtensionResult(True, output=f"switched to existing {branch}")
-    created = _git(context, "switch", "-c", branch, base, cwd=repository)
+    start, start_error = _branch_revision(context, base, cwd=repository)
+    if start is None:
+        return ExtensionResult(False, error=start_error)
+    created = _git(context, "switch", "-c", branch, start, cwd=repository)
     if created.returncode:
         return ExtensionResult(False, error=_failed(created, "git switch -c failed"))
     _record_branch(

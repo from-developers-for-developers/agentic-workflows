@@ -1744,10 +1744,69 @@ copied; agents read them in their worktree. Without Git, with
 the configuration from the checkout as before. An explicit `config_ref` that
 names no commit is an error.
 
+A bare branch name, in `config_ref` or a ww/git base branch, means the local
+branch whenever one exists: Git would otherwise prefer a tag of the same
+name, which a fetch from another repository can bring along. A full ref name
+such as `refs/remotes/origin/main` is used as written. With
+[peers](#sandboxes-and-peers) configured, a bare name means the local branch
+only, and one that names no local branch is an error.
+
 Agents read ww's configuration only through the paths a page gives or
 through `$WW_ROOT`, and never browse `.ww/config/`. A check gets its tools
 from `PATH` or the step's directory. `WW_ROOT` holds only committed files,
 never untracked tooling such as `node_modules` or a virtualenv.
+
+## Sandboxes and peers
+
+An agent may work in a sandbox, such as an agbox container with its own
+clone of the repository, while the operator runs ww on the host. ww keeps
+each such *side* apart: each has its own state store, the `.ww` it sees,
+and only that side writes it. A task's saved plan holds the commands ww
+runs for it, so a store a sandbox could write would let it choose what ww
+runs on the host. The host therefore never shares a writable store with a
+sandbox; it may read a sandbox's store, a *peer*, and never writes or acts
+on it.
+
+A side is named by its id: `host`, or the value of `WW_SIDE`, which the
+sandbox sets (for example `agbox:shop`). Each store records the id of the
+side that created it, once, in `.ww/side.json`, and ww warns when another
+side writes it. Where an id becomes part of a branch or file name it is
+used as a slug, `agbox-shop`, safe for Git and every filesystem.
+
+The peers a checkout reads are listed in `ww.local.json`, and only there:
+the repo and user files reach a checkout from commits and other projects,
+so ww refuses `peers` in them.
+
+```console
+$ ./ww peer add agbox:shop ~/.agbox/shop/ww
+ww now reads the state of agbox:shop at /home/me/.agbox/shop/ww, and never writes it.
+$ ./ww peer list
+This side: host
+
+Peers (read-only):
+- agbox:shop (agbox-shop): /home/me/.agbox/shop/ww
+$ ./ww peer remove agbox:shop
+```
+
+A peer's store must be a directory apart from this side's own `.ww`. A task
+another side holds is named `<side>/<task>`, and every command that acts on
+a task refuses it:
+
+```console
+$ ./ww next agbox:shop/TASK-12
+ww error: agbox:shop/TASK-12 runs in agbox:shop, read-only here; `ww adopt` to take it over
+```
+
+With peers configured, the commands pages print start with the ww installed
+on this machine, by absolute path, never with `./ww` or another script in
+the repository, which a branch from a sandbox could change. Without peers,
+nothing changes.
+
+Everything ww reads from a peer goes through one reader that never writes,
+never follows a link, reads regular files only, caps their size and number,
+and refuses names that differ only in letter case; what it cannot read
+safely shows as unreadable. ww runs on macOS, Linux and WSL2; the stores
+need no shared locks, clocks or paths across the boundary.
 
 ## Configuration
 

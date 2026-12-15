@@ -6,6 +6,12 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-15
+
+- Added: peers, other sides' ww state stores (such as an agbox sandbox's) that ww reads but never writes, listed only in `ww.local.json` and managed with `ww peer add|list|remove`; every command that names another side's task (`<side>/<task>`) refuses it, and with peers configured printed commands use the ww installed on the machine instead of `./ww`.
+- Added: each store records the side that created it (`WW_SIDE`, else `host`) in `.ww/side.json`, and ww warns when another side writes it.
+- Fixed: a bare branch name in `config_ref` or a ww/git base branch could resolve to a tag of the same name, so a fetched tag decided which commit's configuration tasks read and where task branches started; it now means the local branch whenever one exists, and with peers configured only that branch.
+
 ## 2026-11-19
 
 - Fixed: `ww wait` returned the next page as soon as a headless agent completed its step (or recorded its branch's artifact), while the agent was still exiting, so its run showed as `running` without its exit code or tokens and the next step's run could start beside it; it now waits, within `WW_OPERATOR_WAIT`, until those runs have ended. `4f2d2f4`

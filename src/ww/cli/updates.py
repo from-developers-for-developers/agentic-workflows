@@ -16,6 +16,7 @@ from ww.package_updates import (
     pending_package_notice,
 )
 from ww.project_config import load_project_config
+from ww.sides import configured_peers
 from ww.storage import Storage
 from ww.updates import (
     UpdateNotice,
@@ -49,9 +50,10 @@ def announce(storage: Storage, *, to_stderr: bool = False) -> None:
         stream = sys.stderr if to_stderr else sys.stdout
         configured = load_project_config(storage.project_config_path).executable
         # Without a launcher to run, the notice names the binary itself.
+        installed = bool(configured_peers(storage.root))
         executable = (
-            project_command(configured, storage.root)
-            if configured or (storage.root / "ww").is_file()
+            project_command(configured, storage.root, installed=installed)
+            if installed or configured or (storage.root / "ww").is_file()
             else DEFAULT_EXECUTABLE
         )
         with printed_executable(executable):

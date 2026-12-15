@@ -46,6 +46,7 @@ from pathlib import Path
 
 from ww.config_files import SETTINGS_FILE, SNAPSHOT_DIRECTORY, WORKFLOWS_FILE
 from ww.errors import ConfigurationError, StateError
+from ww.git_refs import branch_ref, strict_branch_error
 from ww.project_config import load_project_config
 from ww.reached_files import (
     SNAPSHOT_RECORD,
@@ -55,6 +56,7 @@ from ww.reached_files import (
     snapshot_missing,
     snapshot_record,
 )
+from ww.sides import configured_peers
 
 GIT_EXTENSION = "ww/git"
 
@@ -134,9 +136,26 @@ class ConfigSnapshots:
         return default if isinstance(default, str) and default else None
 
     def resolve(self, ref: str) -> str | None:
-        """The commit ``ref`` names, or ``None`` when it names none."""
+        """The commit ``ref`` names, or ``None`` when it names none.
+
+        A bare branch name means the local branch first (see
+        :mod:`ww.git_refs`); with peers configured, only that branch.
+        """
+        qualified = self._qualified(ref)
+        if qualified is None:
+            return None
+        return self._commit(qualified)
+
+    def _commit(self, ref: str) -> str | None:
         result = self._git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         return result.strip() if result is not None and result.strip() else None
+
+    def _qualified(self, ref: str) -> str | None:
+        return branch_ref(
+            ref,
+            lambda full: self._git("show-ref", "--verify", "--quiet", full) is not None,
+            strict=bool(configured_peers(self.root)),
+        )
 
     def current(self) -> ConfigSource:
         """The configuration the ref's current commit holds.
@@ -144,11 +163,15 @@ class ConfigSnapshots:
         A configured ``config_ref`` that names no commit is an error; the
         default base branch that names none, or a commit without
         ``ww.yaml``, as before a project is set up there, reads the checkout.
+        With peers configured, a bare name that names a tag or another ref
+        but no local branch is an error too.
         """
         ref = self.ref()
         if ref is None:
             return self.checkout()
         commit = self.resolve(ref)
+        if commit is None and self._commit(ref) is not None:
+            raise strict_branch_error(ref, "config_ref")
         if commit is None:
             if load_project_config(self.root / SETTINGS_FILE).config_ref:
                 raise ConfigurationError(
@@ -176,7 +199,10 @@ class ConfigSnapshots:
 
     def ahead(self, commit: str, ref: str) -> int | None:
         """How many commits ``ref`` has beyond ``commit``, when both resolve."""
-        result = self._git("rev-list", "--count", f"{commit}..{ref}")
+        qualified = self._qualified(ref)
+        if qualified is None:
+            return None
+        result = self._git("rev-list", "--count", f"{commit}..{qualified}")
         try:
             return int(result.strip()) if result is not None else None
         except ValueError:

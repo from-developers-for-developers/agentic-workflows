@@ -1665,6 +1665,38 @@ Documents named in step text are read in the worktree. Tools come from
 `PATH` or the step's directory, so `rules convert` refuses a `--config` file
 that Git ignores (`rule_conversion.require_committable`).
 
+
+## Sides and peers
+
+`../src/ww/sides.py` names the side a process runs on (`current_side`:
+`WW_SIDE`, else `host`), its ref- and filesystem-safe `side_slug`, and the
+`Peer`s a checkout may read (`configured_peers(root)`, from `ww.local.json`
+alone; `project_config` accepts `peers` only at the local level through
+`LOCAL_ONLY_SETTINGS`). `record_side` writes `.ww/side.json` once with
+`O_EXCL`; the CLI calls it before any command that writes the store and
+warns when another side created it. Before `_config_source` reads any task
+state, `cli.main._peer_reference_refusal` refuses a task argument whose
+first segment is a peer's side or slug (`peer_reference`), so no command
+reads a peer's state to act on it. With peers, `executable.project_command(
+..., installed=True)` prints `installed_command`, the ww installed outside
+the project, instead of `./ww`.
+
+`../src/ww/peer_store.py` is the only code that opens a peer's store
+(`Peer.store_path`; `tests/unit/test_peer_store.py` enforces both that and
+that the module holds no write call or flag). `PeerStore` walks from
+`realpath(store_path)` with `os.open(..., O_NOFOLLOW, dir_fd=...)` per
+component, lists each directory to refuse case twins and oversized listings,
+reads regular files only (an `lstat` before and an `fstat` after opening,
+compared by inode), bounded by `MAX_FILE_BYTES`, `MAX_DIRECTORY_ENTRIES` and
+`MAX_FILES_READ`, and raises `PeerUnreadableError`; `load_json` turns that into
+an `Unreadable(reason)` value.
+
+`../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
+`refs/heads/<name>` when it exists, a `refs/` name is used as written, and
+otherwise the bare name stands unless `strict`, which peers make it.
+`ConfigSnapshots.resolve` and `ahead`, and ww/git's `_branch_revision`
+(task branch start points, `merge-branch`), resolve through it.
+
 ## Parent and child tasks
 
 One workflow can decompose a task into independently executable child tasks.

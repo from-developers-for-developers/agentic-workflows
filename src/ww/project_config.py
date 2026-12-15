@@ -73,6 +73,11 @@ addressed by its bare name in ``--agent`` and in a step's ``agent:``.  A
 built-in agent's entry takes only ``headless``: how ww runs it headless
 (see :func:`ww.agents.launch.parse_headless_settings`).
 
+``peers`` lists the state stores of other sides, such as an agbox
+sandbox, that ww may read but never write (see :mod:`ww.sides`). Only
+``ww.local.json`` may hold it: the other files reach a checkout from commits
+or from other projects.
+
 ``task_format`` is the generated task ID format: a template over the
 ``{{timestamp}}``, ``{{digit}}``, and ``{{uuid}}`` placeholders, or ``explicit`` to
 require an ID for every task. It is a setting of the checkout and of the
@@ -101,6 +106,7 @@ from ww.agents.launch import HeadlessSettings
 from ww.agents.registry import BUILTIN_NAMES as BUILTIN_AGENT_NAMES
 from ww.builtin_workflows import builtin_workflow_names
 from ww.config_files import (
+    LOCAL_SETTINGS_FILE,
     SETTINGS_FILE,
     ConfigurationLevel,
     configuration_file_exists,
@@ -112,6 +118,7 @@ from ww.config_files import (
 from ww.errors import ConfigurationError
 from ww.migrations.config import migrate_loaded, ww_migrations
 from ww.runtimes import DEFAULT_RUNTIME, RUNTIME_INSTRUCTIONS
+from ww.sides import PEERS_KEY, Peer, parse_peers
 from ww.validation import expect_normalized_name, is_positive_int, is_strict_int
 
 FILE_NAME = SETTINGS_FILE
@@ -425,6 +432,8 @@ class ProjectConfig:
     config_ref: str | Literal[False] | None = None
     # Agents the project describes with data, addressed by their bare names.
     agents: tuple[DeclaredAgent, ...] = ()
+    # Other sides' state stores ww may read, never write; local file only.
+    peers: tuple[Peer, ...] = ()
     # How each agent runs headless, by name: ``agents.<name>.headless``.
     headless: Mapping[str, HeadlessSettings] = field(default_factory=dict)
     # Each settings file's own extension sections, user to local, so an
@@ -583,6 +592,8 @@ class _SettingsFile:
 # Settings that apply to everyone working on the project alike, so only the
 # repo file may hold them.
 REPO_ONLY_SETTINGS = ("feature_maps",)
+# Settings only this machine may set, so only the local file may hold them.
+LOCAL_ONLY_SETTINGS = (PEERS_KEY,)
 
 
 def _read_levels(levels: tuple[ConfigurationLevel, ...]) -> tuple[_SettingsFile, ...]:
@@ -600,6 +611,12 @@ def _read_levels(levels: tuple[ConfigurationLevel, ...]) -> tuple[_SettingsFile,
             raise ConfigurationError(
                 f"{file.label} sets {', '.join(held)}, which applies to everyone "
                 f"working on the project: set it in {repo.name} instead"
+            )
+        local_only = [key for key in LOCAL_ONLY_SETTINGS if key in file.raw]
+        if level.name != "local" and local_only:
+            raise ConfigurationError(
+                f"{file.label} sets {', '.join(local_only)}, which only this "
+                f"machine may set: set it in {LOCAL_SETTINGS_FILE} instead"
             )
     return tuple(file for _, file in files)
 
@@ -759,6 +776,7 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         "config_ref",
         "agents",
         "usage",
+        PEERS_KEY,
     }
     if unknown:
         raise ConfigurationError(
@@ -832,6 +850,7 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         config_ref=_parse_config_ref(raw.get("config_ref"), path),
         agents=declared,
         headless=headless,
+        peers=parse_peers(raw.get(PEERS_KEY), path),
         **_parse_rules(raw.get("rules"), path),
     )
 

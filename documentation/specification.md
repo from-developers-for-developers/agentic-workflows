@@ -202,6 +202,48 @@ ref's commit has no `ww.yaml`, the repo level is read from the checkout. An
 explicit `config_ref` that names no commit is an error. Files that a step's
 text only mentions are not copied.
 
+A bare branch name in `config_ref` or a ww/git base branch resolves to
+`refs/heads/<name>` when that branch exists, otherwise as Git resolves it; a
+name starting with `refs/` is used as written. With peers configured, a bare
+name resolves to `refs/heads/<name>` only, and a bare `config_ref` that names
+no local branch but another ref, such as a tag, is an error. ww/git starts a
+task branch from, and merges, the ref so resolved.
+
+### Sides and peers
+
+A side is one place ww runs for a project: `host`, or the id in `WW_SIDE` (up
+to 64 letters, digits, dots, dashes, underscores or colons, starting with a
+letter or digit, no slash). Each side writes only its own store. A store
+records the side that created it in `.ww/side.json` (`{"side",
+"recorded_at"}`), written once with an exclusive create by the first command
+that writes the store; a later command from another side warns on stderr.
+A side's slug lowercases its id and turns every character other than a
+letter, digit, dot, dash or underscore into a dash.
+
+`peers` in `ww.local.json` is a list of `{"side": <id>, "state": <absolute
+path>}`. Sides and slugs are unique, no peer is this side, and no peer's
+store is, holds or lies inside this side's `.ww`. `ww peer add <side>
+<path>` (an existing directory), `ww peer list [--json]` and `ww peer remove
+<side>` edit and show the list, keeping the file's other keys. With peers
+configured:
+
+- a task argument (`task_id`, `lookup`'s reference, `features changed`'s
+  task) whose part before the first `/` is a peer's id or slug is refused
+  before anything reads task state: ``<reference> runs in <side>, read-only
+  here; `ww adopt` to take it over``;
+- printed commands start with the installed ww: the project's configured
+  binary found on `PATH` or named by path, else the running program, else
+  `ww-agentic-workflows` on `PATH`, each by absolute path and never one
+  inside the project; found nowhere, the bare standard name.
+
+Peer stores are read only through `ww.peer_store.PeerStore`, which opens
+the store's real path and every component under it with `O_NOFOLLOW`
+relative to the directory it holds, reads regular files only (checked with
+`lstat` before and `fstat` after opening, same inode), refuses files over 8
+MiB, directories over 10,000 entries, more than 50,000 files per reader, and
+any directory on its way holding two names that differ only in letter case,
+and reports each refusal or parse failure as `Unreadable(reason)`.
+
 ## Setup fragments
 
 `ww setup apply <file> --for me|team` places configuration a setup skill
@@ -380,6 +422,9 @@ base branch, or is `false` to read the checkout (see
 [Configuration read from a commit](#configuration-read-from-a-commit)).
 `task_format` controls generated task IDs, `rules` configures check guidance, `projects` lists
 available project directories, and `extensions` holds extension settings.
+`peers` lists other sides' state stores ww may read but never write (see
+[Sides and peers](#sides-and-peers)); only `ww.local.json` may set it, and
+the user or repo file that sets it is refused.
 `agents` declares agents ww has no adapter for, and holds under
 `agents.<name>.headless` how ww runs a built-in agent headless (see
 [Running agents headless](features.md#running-agents-headless)); a built-in
