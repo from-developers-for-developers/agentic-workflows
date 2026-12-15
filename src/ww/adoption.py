@@ -85,7 +85,8 @@ class Adoption:
     @property
     def effect(self) -> str:
         return (
-            f"start a new run of {self.task.task_id} here on {self.local_branch}, "
+            f"start a new run of {self.task.task_id} with workflow "
+            f"{self.workflow!r} here on {self.local_branch}, "
             f"at {self.commit[:12]} of {self.remote}/{self.branch}, written by "
             f"{self.peer.side}: this side then runs that code (its checks, "
             "tests and hooks, and agents launched in its worktree)"

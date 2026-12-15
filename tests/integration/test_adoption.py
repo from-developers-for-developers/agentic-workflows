@@ -145,6 +145,7 @@ def test_adopting_starts_a_run_here_at_the_reviewed_commit(
 
     assert code == 0, err
     assert "this side then runs that code" in err
+    assert "with workflow 'task'" in err
     assert f"Adopted {SIDE}/T1/01-task at {sha[:12]}" in out
     assert "wrote artifacts for: init" in out
     assert _git("rev-parse", "feature/t1", cwd=host) == sha
