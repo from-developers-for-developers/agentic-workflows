@@ -1704,6 +1704,17 @@ written. `task_list.with_peer_rows` places them in `ww tasks`,
 them to the page, which the server reads on every request since the watcher
 follows only this side's store.
 
+Runs are the unit ww/git keys branches by: `_record_branch` adds the
+context's `run_id`, `_own_record` reads the run's own latest record and
+falls back to the task's latest (records written before carried no run), and
+`run_branch_name` names any other run's branch and worktree. One open run
+per task and side stays enforced in one place,
+`WorkflowService._abandon_for_restart`, which reads only this side's store,
+and the task lock in one, `FileTaskStorageAdapter.lock_task`. `branch_sources`
+and `import_branch` take branches from remote-tracking refs without ever
+resetting a local branch; `ConfigSnapshots.pinned` refuses, with peers, a
+pinned commit the repository lacks.
+
 `../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
 `refs/heads/<name>` when it exists, a `refs/` name is used as written, and
 otherwise the bare name stands unless `strict`, which peers make it.

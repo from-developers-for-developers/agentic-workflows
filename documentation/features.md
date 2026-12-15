@@ -1823,6 +1823,13 @@ with their side, and opens their step artifacts; it reads peers' stores on
 every request, since it does not watch them. A store that cannot be read is
 named under the list instead of failing the command.
 
+A sandbox's branches arrive here through Git, as remote-tracking refs; the
+ww/git setting [`branch_sources`](#what-wwgit-does-with-those-settings) lets a
+task take its branch from them, and with peers configured a task whose
+pinned configuration commit is missing here stops with "commit ... isn't in
+this repository; fetch it" instead of reading whatever snapshot folder
+carries that commit's name.
+
 With peers configured, the commands pages print start with the ww installed
 on this machine, by absolute path, never with `./ww` or another script in
 the repository, which a branch from a sandbox could change. Without peers,
@@ -4679,13 +4686,32 @@ as the user or local settings file:
 { "extensions": { "ww/git": { "on_signing_failure": "unsigned" } } }
 ```
 
+`branch_sources` lists remotes, in order, whose task branches may stand in
+for a missing local one, such as a sandbox's work fetched as
+`refs/remotes/agbox/<branch>`. When the task branch does not exist here,
+`start-task-branch` creates it from the first `refs/remotes/<source>/<branch>`
+that exists, without tracking it, and says so (`created feature/task-3 from
+agbox/feature/task-3`); with none, it starts from the base as usual. An
+existing local branch is never reset to a remote one, and a name Git refuses
+(`git check-ref-format --branch`) stops the step. None are listed by default:
+
+```json
+{ "extensions": { "ww/git": { "branch_sources": ["agbox", "origin"] } } }
+```
+
+Each branch record names the run that made it (`run_id`); a record an
+earlier ww wrote without one belongs to the task's current run. The task's
+only open run keeps the task's branch and worktree names; another side's run
+of the task works on `<branch>-<side slug>`, so two runs never share a
+branch.
+
 #### What `ww/git` does with those settings
 
 | Handler | Settings it acts on |
 | --- | --- |
 | `git-commit` | `commit_format`, `on_signing_failure` |
 | `merge-branch` | `commit_format`, `on_signing_failure` |
-| `start-task-branch` | `base_branches`, `separate_branch`, `branch_name_formats`, `worktrees`, `worktree_dir`, `worktree_name_format` |
+| `start-task-branch` | `base_branches`, `separate_branch`, `branch_name_formats`, `worktrees`, `worktree_dir`, `worktree_name_format`, `branch_sources` |
 | `return-to-base-branch` | `base_branches`, `separate_branch` |
 | `remove-task-worktree` | `worktrees` |
 | `is-git-clean` | — |
