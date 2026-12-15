@@ -236,6 +236,25 @@ configured:
   `ww-agentic-workflows` on `PATH`, each by absolute path and never one
   inside the project; found nowhere, the bare standard name.
 
+A peer's tasks are read from `tasks/` in its store, each through
+`ww.task_envelope.envelope_from` over `PeerStore` (index `state.json`, run
+documents, `codename.json`); a directory under a task other than `runs`
+holding `state.json` or `direct-work.json` is a child task, at most 6 levels
+deep. `ww tasks` appends them as rows whose `task_id` is `<side>/<task>`,
+whose `codename` is `<side>/<codename>`, and whose JSON carries `side`; with
+`task_format: explicit`, a row whose task ID matches a task here follows
+that task's block. `ww tasks --json` adds `peers: [{side, slug,
+unreadable}]` when peers are configured. `ww status <side>/<task> [--run
+RUN] [--json]` prints the task read-only: `side`, `task_id`, `reference`,
+`codename`, `status`, `unreadable`, `read_only: true` and `runs` (`run`,
+`reference`, `workflow`, `status`, `created_at`, `updated_at`,
+`written_by`, `description`, `artifacts`, the Markdown files under the
+run's `steps`, at most 500, and `headless`, the run's launch records as
+written, never probed). `status` is the only command a peer reference does
+not refuse. `ww visualize` adds peer tasks to `/api/tasks` (with
+`unreadable_peers`), serves `/api/task` and `/api/artifact` for them, and
+marks them `reduced.kind: "peer"`.
+
 Peer stores are read only through `ww.peer_store.PeerStore`, which opens
 the store's real path and every component under it with `O_NOFOLLOW`
 relative to the directory it holds, reads regular files only (checked with

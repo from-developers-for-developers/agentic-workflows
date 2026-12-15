@@ -16,12 +16,15 @@ envelope does not. These names are a promise, never renamed in any schema:
 This module reads only that, with plain JSON and none of the schema-specific
 decoders, so a task this build cannot decode still shows what it was. A
 missing or odd value reads as ``None``; the reader never raises for what a
-file holds.
+file holds. :func:`envelope_from` reads through any :data:`Loader`, so
+another side's task is read the same way through its read-only store (see
+:mod:`ww.peer_tasks`).
 """
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -29,6 +32,9 @@ from typing import Any
 TASK_STATE_FILE = "state.json"
 RUNS_DIRECTORY = "runs"
 STEPS_DIRECTORY = "steps"
+# The JSON value of a file under a task's directory, named by its path parts;
+# it raises ``OSError`` or ``ValueError`` when the file cannot be read.
+Loader = Callable[..., object]
 
 
 @dataclass(frozen=True)
@@ -56,8 +62,13 @@ class TaskEnvelope:
 
 def read_task_envelope(task_directory: Path, task_id: str) -> TaskEnvelope:
     """The envelope of the task stored in ``task_directory``."""
+    return envelope_from(lambda *parts: _load(task_directory.joinpath(*parts)), task_id)
+
+
+def envelope_from(load: Loader, task_id: str) -> TaskEnvelope:
+    """The envelope of the task whose files ``load`` reads."""
     try:
-        index = _load(task_directory / TASK_STATE_FILE)
+        index = load(TASK_STATE_FILE)
     except (OSError, ValueError, RecursionError) as error:
         return TaskEnvelope(task_id, problem=f"{TASK_STATE_FILE}: {error}")
     if not isinstance(index, dict):
@@ -66,7 +77,7 @@ def read_task_envelope(task_directory: Path, task_id: str) -> TaskEnvelope:
     runs = tuple(
         run
         for entry in (entries if isinstance(entries, list) else ())
-        if (run := _run(task_directory, entry)) is not None
+        if (run := _run(load, entry)) is not None
     )
     return TaskEnvelope(
         _text(index.get("task_id")) or task_id,
@@ -119,7 +130,7 @@ def step_artifacts(task_directory: Path, run_id: str) -> tuple[Path, ...]:
     return tuple(sorted(found, key=Path.as_posix))
 
 
-def _run(task_directory: Path, entry: object) -> RunEnvelope | None:
+def _run(load: Loader, entry: object) -> RunEnvelope | None:
     """One ``runs`` entry: the run inline, or the run document it names."""
     if not isinstance(entry, dict):
         return None
@@ -130,9 +141,8 @@ def _run(task_directory: Path, entry: object) -> RunEnvelope | None:
     written_by = None
     revision = entry.get("revision")
     if "state" not in entry and _version(revision) is not None and _plain_name(run_id):
-        path = task_directory / RUNS_DIRECTORY / run_id / f"state.{revision}.json"
         try:
-            document = _load(path)
+            document = load(RUNS_DIRECTORY, run_id, f"state.{revision}.json")
         except (OSError, ValueError, RecursionError):
             document = None
         if isinstance(document, dict):

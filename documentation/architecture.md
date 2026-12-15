@@ -1691,6 +1691,19 @@ compared by inode), bounded by `MAX_FILE_BYTES`, `MAX_DIRECTORY_ENTRIES` and
 `MAX_FILES_READ`, and raises `PeerUnreadableError`; `load_json` turns that into
 an `Unreadable(reason)` value.
 
+`../src/ww/peer_tasks.py` reads a peer's tasks for display only: it walks
+`tasks/` through one `PeerStore` (which caches each directory's checked
+listing per reader), reads each task with `task_envelope.envelope_from`, the
+same plain-JSON envelope reader the reduced view of an unreadable task
+uses, and never a schema decoder, storage adapter or service; step
+artifacts and headless launch records are listed from the files as
+written. `task_list.with_peer_rows` places them in `ww tasks`,
+`render_peer_status` prints `ww status <side>/<task>` (the one command
+`_peer_reference_refusal` lets through, via `_PEER_READING_COMMANDS`), and
+`visualize.tasks.peer_task_list`, `task_detail` and `artifact_text` serve
+them to the page, which the server reads on every request since the watcher
+follows only this side's store.
+
 `../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
 `refs/heads/<name>` when it exists, a `refs/` name is used as written, and
 otherwise the bare name stands unless `strict`, which peers make it.

@@ -1797,6 +1797,32 @@ $ ./ww next agbox:shop/TASK-12
 ww error: agbox:shop/TASK-12 runs in agbox:shop, read-only here; `ww adopt` to take it over
 ```
 
+`ww tasks` lists each peer's tasks after this side's, named
+`<side>/<task>` (`--json` adds their `side`, and a `peers` list saying
+whether each store could be read), and `ww status <side>/<task>` shows one,
+with its runs as `<side>/<task>/<run>`, their step artifacts and any
+headless launches as the sandbox recorded them:
+
+```console
+$ ./ww tasks
+TASK-12             in_progress  2026-12-15 10:02  Add the export
+agbox:shop/TASK-3   in_progress  2026-12-15 10:40  Fix the totals
+
+Tasks named <side>/<task> are another side's, read from its store and shown read-only: ww never acts on them here.
+$ ./ww status agbox:shop/TASK-3
+# agbox:shop/TASK-3 · read-only
+...
+```
+
+Only the envelope of a peer's task is read: its runs, their workflow,
+status, times and description. A codename is shown as `<side>/<codename>`
+and never names a task here. With `task_format: explicit`, a peer's task
+with the same external ID as one here is the same task, listed right after
+it. `ww visualize` shows peer tasks in the Tasks tab, reduced and badged
+with their side, and opens their step artifacts; it reads peers' stores on
+every request, since it does not watch them. A store that cannot be read is
+named under the list instead of failing the command.
+
 With peers configured, the commands pages print start with the ww installed
 on this machine, by absolute path, never with `./ww` or another script in
 the repository, which a branch from a sandbox could change. Without peers,

@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-15
 
+- Added: `ww tasks`, `ww status <side>/<task>` and `ww visualize` show other sides' tasks, such as an agbox sandbox's, named `<side>/<task>` and read-only. `f1cd6ff`
 - Added: peers, other sides' ww state stores such as an agbox sandbox's, which ww reads but never writes or acts on (`ww peer add|list|remove`, `ww.local.json` only); a bare `config_ref` or base branch name now means the local branch before a same-named tag. `ebc2c79`
 
 ## 2026-11-19
