@@ -30,7 +30,13 @@ from . import demo
 from .atlas import build_atlas
 from .features import feature_maps_view
 from .project import Project
-from .tasks import artifact_text, document_text, task_detail, task_list
+from .tasks import (
+    artifact_text,
+    document_text,
+    peer_task_list,
+    task_detail,
+    task_list,
+)
 from .watch import Watcher
 
 # The lowest and the number of ports a project's page is hashed into; the
@@ -131,13 +137,16 @@ class _Handler(BaseHTTPRequestHandler):
                 # is follow the code, which the watcher does not.
                 self._json(feature_maps_view(self.server.project()))
             elif url.path == "/api/tasks":
+                local = self.server.cached(
+                    "tasks", watcher.tasks, lambda: task_list(self.server.project())
+                )
+                # Peers' stores are not watched: read them on every request.
+                peers = peer_task_list(self.server.project())
                 self._json(
                     {
-                        **self.server.cached(
-                            "tasks",
-                            watcher.tasks,
-                            lambda: task_list(self.server.project()),
-                        ),
+                        **local,
+                        "tasks": [*local["tasks"], *peers["tasks"]],
+                        "unreadable_peers": peers["unreadable_peers"],
                         "versions": [watcher.config, watcher.tasks],
                     }
                 )

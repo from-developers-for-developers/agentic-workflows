@@ -157,7 +157,6 @@ def test_the_local_file_may_list_peers(tmp_path: Path) -> None:
         ["fail", f"{SIDE}/T1", "--error", "x"],
         ["reset", f"{SIDE}/T1", "--yes"],
         ["check", f"{SIDE}/T1"],
-        ["status", f"{SIDE}/T1"],
         ["instruction", f"{SIDE}/T1"],
         ["record", f"{SIDE}/T1", "--summary", "x"],
         ["config", "refresh", f"{SIDE}/T1"],

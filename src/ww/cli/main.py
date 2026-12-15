@@ -80,6 +80,7 @@ from ww.output_adapters.rule_pages import (
     render_rule_view,
     render_rules_listing,
 )
+from ww.peer_tasks import read_peer_task, read_peer_tasks, render_peer_status
 from ww.plan import (
     PlanCompilationOptions,
     WorkflowPlan,
@@ -105,12 +106,25 @@ from ww.rule_views import (
 )
 from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
-from ww.sides import Peer, configured_peers, peer_reference, peer_refusal, record_side
+from ww.sides import (
+    Peer,
+    configured_peers,
+    peer_reference,
+    peer_refusal,
+    record_side,
+    split_peer_reference,
+)
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
 from ww.task_codenames import resolve_task
 from ww.task_ids import bare_request_id
-from ww.task_list import render_task_rows, task_ids_in_order, task_rows
+from ww.task_list import (
+    peer_notes,
+    render_task_rows,
+    task_ids_in_order,
+    task_rows,
+    with_peer_rows,
+)
 from ww.upgrade import upgrade
 from ww.usage import (
     UsageStore,
@@ -257,6 +271,8 @@ class _Context:
     storage: Storage
     extensions: ExtensionRegistry
     service: WorkflowService
+    # Other sides' stores this checkout reads, never writes (``ww.local.json``).
+    peers: tuple[Peer, ...] = ()
 
     @property
     def task_id(self) -> str:
@@ -761,10 +777,24 @@ def _codename(context: _Context) -> _Outcome:
 
 def _tasks(context: _Context) -> _Outcome:
     _collect_usage(context.storage, context.extensions)
-    rows = task_rows(context.storage)
+    peers = tuple(read_peer_tasks(peer) for peer in context.peers)
+    rows = with_peer_rows(
+        task_rows(context.storage), peers, context.extensions.config.task_format
+    )
     if context.args.json_output:
-        return _Outcome(_json({"tasks": [row.to_dict() for row in rows]}))
-    return _Outcome(render_task_rows(rows) + "\n")
+        body: dict[str, object] = {"tasks": [row.to_dict() for row in rows]}
+        if peers:
+            body["peers"] = [
+                {
+                    "side": peer.peer.side,
+                    "slug": peer.peer.slug,
+                    "unreadable": peer.unreadable,
+                }
+                for peer in peers
+            ]
+        return _Outcome(_json(body))
+    notes = peer_notes(peers, rows)
+    return _Outcome(render_task_rows(rows) + (f"\n\n{notes}" if notes else "") + "\n")
 
 
 def _features(context: _Context) -> _Outcome:
@@ -1651,6 +1681,14 @@ def _fail(context: _Context) -> _Outcome:
 
 def _status(context: _Context) -> _Outcome:
     args = context.args
+    target = split_peer_reference(context.task_id, context.peers)
+    if target is not None:
+        peer, task_id = target
+        return _Outcome(
+            render_peer_status(
+                read_peer_task(peer, task_id), args.run_id, args.json_output
+            )
+        )
     status = context.service.task_status(
         context.task_id, args.run_id, caller_role=args.role
     )
@@ -2349,7 +2387,11 @@ def main(argv: list[str] | None = None) -> int:
         announce(storage, to_stderr=_machine_readable(args))
     # A codename stands for its task's ID in every command that addresses an
     # existing task; ``start`` and ``plan`` name the ID itself.
-    if args.command not in {"start", "plan"} and getattr(args, "task_id", None):
+    if (
+        args.command not in {"start", "plan"}
+        and getattr(args, "task_id", None)
+        and peer_reference(args.task_id, peers) is None
+    ):
         args.task_id = resolve_task(storage.task_persistence, args.task_id)
     workflow = cast(str | None, getattr(args, "workflow", None))
     task_id = cast(str | None, getattr(args, "task_id", None))
@@ -2446,7 +2488,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         ):
             result = _HANDLERS[args.command](
-                _Context(args, storage, extensions, service)
+                _Context(args, storage, extensions, service, peers)
             )
     except WwError as error:
         if logged:
@@ -2558,15 +2600,19 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
 _TASK_ARGUMENTS = ("task_id", "reference", "task")
 
 
+# The commands that show another side's task, read-only, when named.
+_PEER_READING_COMMANDS = frozenset({"status"})
+
+
 def _peer_reference_refusal(
     args: argparse.Namespace, peers: tuple[Peer, ...]
 ) -> str | None:
     """Why the command is refused, when it names another side's task.
 
     A peer's task runs in its own store; nothing here reads its state to act
-    on it, and only ``ww adopt`` takes it over.
+    on it, and only ``ww adopt`` takes it over. ``status`` shows it read-only.
     """
-    if not peers:
+    if not peers or args.command in _PEER_READING_COMMANDS:
         return None
     for name in _TASK_ARGUMENTS:
         value = getattr(args, name, None)

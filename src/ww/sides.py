@@ -196,6 +196,16 @@ def peer_reference(reference: str, peers: tuple[Peer, ...]) -> Peer | None:
     )
 
 
+def split_peer_reference(
+    reference: str, peers: tuple[Peer, ...]
+) -> tuple[Peer, str] | None:
+    """The peer a ``<side>/<task>`` reference names and the task part, if any."""
+    peer = peer_reference(reference, peers)
+    if peer is None:
+        return None
+    return peer, reference.strip().partition("/")[2]
+
+
 def peer_refusal(reference: str, peer: Peer) -> str:
     """Why a command here does not act on another side's task."""
     return (

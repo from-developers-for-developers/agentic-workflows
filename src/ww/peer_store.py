@@ -79,6 +79,8 @@ class PeerStore:
     def __init__(self, peer: Peer) -> None:
         self.peer = peer
         self._files_read = 0
+        # Each directory's checked names, listed once per reader.
+        self._listings: dict[tuple[str, ...], list[str]] = {}
 
     @property
     def side(self) -> str:
@@ -117,7 +119,7 @@ class PeerStore:
         Links, pipes, devices and sockets are left out: they are never read.
         """
         with self._directory(_names(parts)) as directory:
-            names = _listing(directory, parts)
+            names = self._listing(directory, parts)
             found: list[PeerEntry] = []
             for name in names:
                 try:
@@ -147,7 +149,7 @@ class PeerStore:
             walked: list[str] = []
             for part in parts:
                 walked.append(part)
-                _listing(descriptor, walked[:-1])
+                self._listing(descriptor, walked[:-1])
                 try:
                     child = os.open(part, _DIRECTORY_FLAGS, dir_fd=descriptor)
                 except OSError as error:
@@ -161,13 +163,20 @@ class PeerStore:
         finally:
             os.close(descriptor)
 
+    def _listing(self, directory: int, parts: tuple[str, ...] | list[str]) -> list[str]:
+        """The directory's names, checked once per reader (see :func:`_listing`)."""
+        key = tuple(parts)
+        if key not in self._listings:
+            self._listings[key] = _listing(directory, parts)
+        return self._listings[key]
+
     def _read(self, directory: int, name: str, parts: tuple[str, ...]) -> bytes:
         self._files_read += 1
         if self._files_read > MAX_FILES_READ:
             raise PeerUnreadableError(
                 f"reading {self.side} stopped after {MAX_FILES_READ} files"
             )
-        _listing(directory, parts[:-1])
+        self._listing(directory, parts[:-1])
         try:
             before = os.stat(name, dir_fd=directory, follow_symlinks=False)
         except OSError as error:

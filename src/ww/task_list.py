@@ -7,6 +7,12 @@ tokens its agents spent, as far as ww has collected them. Children
 follow their parent. A task this build cannot read in full, such as one an
 older ww wrote, is listed from its envelope (``ww.task_envelope``), with why
 it could not be read.
+
+With peers configured (see :mod:`ww.sides`), each peer's tasks follow, read
+from its store's envelopes (:mod:`ww.peer_tasks`) and named
+``<side>/<task>``; a peer task that carries the same external ID as a task
+here (``task_format: explicit``) follows that task instead, as one task
+with work on both sides.
 """
 
 from __future__ import annotations
@@ -18,6 +24,8 @@ from ww.direct_work import DirectWork
 from ww.errors import StateError
 from ww.execution_models import TaskRunAggregate
 from ww.instructions.policy import operator_reason
+from ww.peer_tasks import PeerTasks, last_run
+from ww.project_config import EXPLICIT_TASK_FORMAT
 from ww.storage import Storage
 from ww.task_descriptions import task_description
 from ww.task_envelope import read_task_envelope
@@ -41,9 +49,11 @@ class TaskRow:
     codename: str | None = None
     # Every token recorded for the task (``ww usage``).
     tokens: int = 0
+    # The side whose store holds the task, for another side's task only.
+    side: str | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        row: dict[str, object] = {
             "task_id": self.task_id,
             "codename": self.codename,
             "description": self.description or "",
@@ -53,6 +63,9 @@ class TaskRow:
             "unreadable": self.unreadable,
             "tokens": self.tokens,
         }
+        if self.side is not None:
+            row["side"] = self.side
+        return row
 
 
 def task_rows(storage: Storage) -> tuple[TaskRow, ...]:
@@ -125,6 +138,80 @@ def _envelope_row(
         max(times, default=None),
         reason,
     )
+
+
+def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
+    """A peer's tasks as rows, named ``<side>/<task>``, never acted on."""
+    rows = []
+    for task in peer.tasks:
+        envelope = task.envelope
+        run = last_run(task)
+        times = [
+            moment
+            for each in envelope.runs
+            if (moment := each.updated_at or each.created_at) is not None
+        ]
+        rows.append(
+            TaskRow(
+                task.reference,
+                task_description(each.description for each in envelope.runs),
+                (run.status if run else None) or UNREADABLE_STATUS,
+                tuple(each.workflow or "" for each in envelope.runs),
+                max(times, default=None),
+                envelope.problem,
+                task.shown_codename,
+                side=task.side,
+            )
+        )
+    return tuple(rows)
+
+
+def with_peer_rows(
+    rows: tuple[TaskRow, ...],
+    peers: tuple[PeerTasks, ...],
+    task_format: str | None,
+) -> tuple[TaskRow, ...]:
+    """This side's rows with every peer's, a shared task's after its own.
+
+    Only external IDs (``task_format: explicit``) make a task here and a
+    peer's the same task; other IDs are each store's own numbering.
+    """
+    local = {row.task_id for row in rows}
+    following: dict[str, list[TaskRow]] = {}
+    apart: list[TaskRow] = []
+    for peer in peers:
+        for row in peer_rows(peer):
+            bare = row.task_id.partition("/")[2]
+            if task_format == EXPLICIT_TASK_FORMAT and bare in local:
+                following.setdefault(bare, []).append(row)
+            else:
+                apart.append(row)
+    merged: list[TaskRow] = []
+    for index, row in enumerate(rows):
+        merged.append(row)
+        top = row.task_id.split("/")[0]
+        upcoming = (
+            rows[index + 1].task_id.split("/")[0] if index + 1 < len(rows) else None
+        )
+        if upcoming != top:
+            merged.extend(following.get(top, ()))
+    return (*merged, *apart)
+
+
+def peer_notes(peers: tuple[PeerTasks, ...], rows: tuple[TaskRow, ...]) -> str:
+    """The lines under the list about other sides' tasks, if any."""
+    lines = []
+    if any(row.side for row in rows):
+        lines.append(
+            "Tasks named <side>/<task> are another side's, read from its store "
+            "and shown read-only: ww never acts on them here."
+        )
+    lines.extend(
+        f"{peer.peer.side}: its store cannot be read: {peer.unreadable}"
+        for peer in peers
+        if peer.unreadable
+    )
+    return "\n".join(lines)
 
 
 def _codename(storage: Storage, task_id: str) -> str | None:
