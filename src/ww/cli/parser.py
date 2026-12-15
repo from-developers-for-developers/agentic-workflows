@@ -1382,6 +1382,23 @@ def _peer_parser(
     )
     send.add_argument("task_id", metavar="TASK")
     send.add_argument("side", metavar="SIDE")
+    actions.add_parser(
+        "isolate",
+        parents=[after],
+        help=(
+            "Mark this checkout no longer shared with a sandbox: drop `sandbox` "
+            "from ww.local.json and mark every open run untrusted."
+        ),
+    )
+    trust = actions.add_parser(
+        "trust",
+        parents=[after],
+        help="Accept a run that was open while the checkout was shared.",
+    )
+    trust.add_argument("task_id", metavar="TASK")
+    trust.add_argument(
+        "--yes", action="store_true", help="Confirm you looked at the run."
+    )
     remove = actions.add_parser(
         "remove", parents=[after], help="Stop reading a side's state store."
     )

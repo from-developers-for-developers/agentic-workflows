@@ -37,6 +37,7 @@ import posixpath
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable
@@ -232,7 +233,7 @@ class ConfigSnapshots:
         it is written again and swapped in.
         """
         target = self.directory / commit
-        if (target / SNAPSHOT_RECORD).is_file():
+        if (target / SNAPSHOT_RECORD).is_file() and self._trusted(target, commit):
             return target
         tree = self._tree(commit)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -245,6 +246,36 @@ class ConfigSnapshots:
             if staging.exists():
                 _remove(staging)
         return target
+
+    def _trusted(self, target: Path, commit: str) -> bool:
+        """Whether an existing snapshot may be read as it is.
+
+        Without peers, as always. With peers, anything able to write this
+        store may have planted or changed the folder, so it must hold exactly
+        what its commit gives: every file the scan copies, equal to its blob,
+        and the same record, and nothing else. A mismatch is rebuilt, with a
+        warning. Each snapshot is checked once per process.
+        """
+        if not configured_peers(self.root) or target in _VERIFIED:
+            return True
+        tree = self._tree(commit)
+        expected: dict[str, bytes] = {}
+
+        def keep(path: str, content: bytes) -> None:
+            expected.setdefault(path, content)
+
+        result = scan(
+            _Tree(tree.blobs, lambda blob: self._blob(blob, commit)), on_file=keep
+        )
+        expected[SNAPSHOT_RECORD] = snapshot_record(result.missing).encode("utf-8")
+        if _snapshot_files(target) == expected:
+            _VERIFIED.add(target)
+            return True
+        sys.stderr.write(
+            f"ww warning: the configuration snapshot of {commit[:12]} did not "
+            "match its commit; it was written again from Git\n"
+        )
+        return False
 
     def missing(self, source: ConfigSource) -> tuple[Reach, ...]:
         """The files ``source``'s commands reach that it lacks.
@@ -387,6 +418,27 @@ class ConfigSnapshots:
         except OSError:
             return None
         return result.stdout if result.returncode == 0 else None
+
+
+# The snapshots checked against their commit in this process (with peers).
+_VERIFIED: set[Path] = set()
+
+
+def _snapshot_files(directory: Path) -> dict[str, bytes] | None:
+    """Every file under ``directory`` by relative path; ``None`` on a link or
+    anything but files and directories."""
+    found: dict[str, bytes] = {}
+    for current, folders, files in os.walk(directory):
+        for name in (*folders, *files):
+            path = Path(current, name)
+            if path.is_symlink():
+                return None
+        for name in files:
+            path = Path(current, name)
+            if not path.is_file():
+                return None
+            found[path.relative_to(directory).as_posix()] = path.read_bytes()
+    return found
 
 
 def _make_read_only(directory: Path) -> None:

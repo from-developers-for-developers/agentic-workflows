@@ -22,6 +22,7 @@ from ww.extensions import ExtensionStore
 from ww.service import WorkflowService
 from ww.sides import (
     PEERS_KEY,
+    SANDBOX_KEY,
     Peer,
     check_store_location,
     configured_peers,
@@ -33,6 +34,9 @@ from ww.sides import (
 from ww.storage import Storage
 from ww.task_cards import TaskCard, send_card
 from ww.task_descriptions import task_description
+from ww.untrusted_runs import mark_open_runs, trust, untrusted_runs
+
+from .prompts import confirm_operator
 
 
 def run_peer_command(
@@ -43,6 +47,10 @@ def run_peer_command(
         return _listing(configured_peers(storage.root), args.json_output)
     if args.peer_action == "send":
         return _send(storage, service, args.task_id, args.side)
+    if args.peer_action == "trust":
+        return _trust(storage, args.task_id, assume_yes=args.yes)
+    if args.peer_action == "isolate":
+        return _isolate(storage)
     with storage.lock_project():
         path = storage.root / LOCAL_SETTINGS_FILE
         raw = _read(path)
@@ -70,6 +78,48 @@ def run_peer_command(
     if args.json_output:
         return _listing(tuple(peers), True)
     return text
+
+
+def _isolate(storage: Storage) -> str:
+    """Drop ``sandbox`` from ``ww.local.json``; mark open runs untrusted."""
+    with storage.lock_project():
+        path = storage.root / LOCAL_SETTINGS_FILE
+        raw = _read(path)
+        if SANDBOX_KEY in raw:
+            raw.pop(SANDBOX_KEY)
+            atomic_write(path, json.dumps(raw, indent=2) + "\n")
+        marked = mark_open_runs(storage)
+    if not marked:
+        return "This checkout is no longer shared with a sandbox; no run was open.\n"
+    lines = [
+        "This checkout is no longer shared with a sandbox. These runs were open "
+        "while it was, so their saved plans may have been edited; ww acts on "
+        "none of them until you accept it (`ww peer trust <task> --yes`) or "
+        "reset it:"
+    ]
+    lines.extend(f"- {run.task_id} run {run.run_id}" for run in marked)
+    return "\n".join(lines) + "\n"
+
+
+def _trust(storage: Storage, task_id: str, *, assume_yes: bool) -> str:
+    """Accept a task's runs marked untrusted, once the operator confirms."""
+    marked = [run for run in untrusted_runs(storage) if run.task_id == task_id]
+    if not marked:
+        raise StateError(f"{task_id} has no run marked untrusted")
+    if not confirm_operator(
+        "ww peer trust",
+        f"let ww act on {task_id} again, running its saved plan as it is now",
+        "Did you look at the run, and accept it?",
+        "Not trusted.",
+        assume_yes=assume_yes,
+    ):
+        raise StateError(f"{task_id} stays untrusted")
+    cleared = trust(storage, task_id)
+    return (
+        f"ww acts on {task_id} again (run "
+        + ", ".join(run.run_id for run in cleared)
+        + ").\n"
+    )
 
 
 def _entry(peer: Peer) -> dict[str, str]:

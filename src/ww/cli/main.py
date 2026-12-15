@@ -113,6 +113,8 @@ from ww.sides import (
     peer_reference,
     peer_refusal,
     record_side,
+    shared_mode,
+    shared_warning,
     split_peer_reference,
 )
 from ww.storage import Storage
@@ -128,6 +130,7 @@ from ww.task_list import (
     task_rows,
     with_peer_rows,
 )
+from ww.untrusted_runs import untrusted_refusal
 from ww.upgrade import upgrade
 from ww.usage import (
     UsageStore,
@@ -2450,6 +2453,21 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ww error: {refusal}", file=sys.stderr)
         return 1
     try:
+        shared = shared_mode(root)
+    except WwError as error:
+        print(f"ww error: {error}", file=sys.stderr)
+        return 1
+    if shared is not None:
+        print(f"ww warning: {shared_warning(shared)}", file=sys.stderr)
+        if shared.refuse_actions and args.command in _SHARED_REFUSED_COMMANDS:
+            print(
+                f"ww error: {args.command} would run handlers, hooks or checks "
+                "from files the sandbox can write, and ww.local.json sets "
+                "sandbox.refuse_actions",
+                file=sys.stderr,
+            )
+            return 1
+    try:
         storage = Storage(root, config=_config_source(args, root))
     except WwError as error:
         print(f"ww error: {error}", file=sys.stderr)
@@ -2474,6 +2492,13 @@ def main(argv: list[str] | None = None) -> int:
         and peer_reference(args.task_id, peers) is None
     ):
         args.task_id = resolve_task(storage.task_persistence, args.task_id)
+        try:
+            untrusted = untrusted_refusal(storage, args.command, args.task_id)
+        except WwError as error:
+            untrusted = str(error)
+        if untrusted is not None:
+            print(f"ww error: {untrusted}", file=sys.stderr)
+            return 1
     workflow = cast(str | None, getattr(args, "workflow", None))
     task_id = cast(str | None, getattr(args, "task_id", None))
     logged = args.command not in _READ_ONLY_COMMANDS and not (
@@ -2682,6 +2707,11 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
 _TASK_ARGUMENTS = ("task_id", "reference", "task")
 
 
+# What ``sandbox.refuse_actions`` refuses: commands that run handlers, hooks
+# or checks for a task.
+_SHARED_REFUSED_COMMANDS = frozenset(
+    {"start", "next", "complete", "check", "fail", "start-child", "launch", "adopt"}
+)
 # The commands that accept another side's task: ``status`` shows it
 # read-only, ``adopt`` starts a run of it here.
 _PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt"})

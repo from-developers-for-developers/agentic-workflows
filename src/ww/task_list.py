@@ -26,6 +26,7 @@ from ww.instructions.policy import operator_reason
 from ww.peer_tasks import PeerTasks
 from ww.project_config import EXPLICIT_TASK_FORMAT
 from ww.storage import Storage
+from ww.storage_adapters.task_document import TASK_STATE_SCHEMA_VERSION
 from ww.task_descriptions import task_description
 from ww.task_envelope import TaskEnvelope, read_task_envelope
 from ww.task_ids import natural_order
@@ -51,6 +52,9 @@ class TaskRow:
     tokens: int = 0
     # The side whose store holds the task, for another side's task only.
     side: str | None = None
+    # Another side's task index: its schema and the ww that wrote it.
+    schema_version: int | None = None
+    written_by: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         row: dict[str, object] = {
@@ -65,6 +69,8 @@ class TaskRow:
         }
         if self.side is not None:
             row["side"] = self.side
+            row["schema_version"] = self.schema_version
+            row["written_by"] = self.written_by
         return row
 
 
@@ -163,6 +169,8 @@ def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
                 envelope.problem,
                 task.shown_codename,
                 side=task.side,
+                schema_version=envelope.schema_version,
+                written_by=envelope.written_by,
             )
         )
     return tuple(rows)
@@ -218,6 +226,16 @@ def peer_notes(peers: tuple[PeerTasks, ...], rows: tuple[TaskRow, ...]) -> str:
             "Tasks named <side>/<task> are another side's, read from its store "
             "and shown read-only: ww never acts on them here."
         )
+    lines.extend(
+        f"{row.task_id} was written in task schema {row.schema_version}"
+        + (f" by ww {row.written_by}" if row.written_by else "")
+        + f"; this ww writes schema {TASK_STATE_SCHEMA_VERSION}, so it is shown "
+        "from its envelope"
+        for row in rows
+        if row.side
+        and row.schema_version is not None
+        and row.schema_version != TASK_STATE_SCHEMA_VERSION
+    )
     lines.extend(
         f"{peer.peer.side}: its store cannot be read: {peer.unreadable}"
         for peer in peers
