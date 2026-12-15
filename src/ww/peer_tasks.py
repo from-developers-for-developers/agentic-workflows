@@ -32,10 +32,10 @@ from ww.task_envelope import (
     RUNS_DIRECTORY,
     STEPS_DIRECTORY,
     TASK_STATE_FILE,
-    RunEnvelope,
     TaskEnvelope,
     envelope_from,
 )
+from ww.task_ids import natural_order
 
 TASKS_DIRECTORY = "tasks"
 # How deep child tasks nest under a peer's task, at most.
@@ -113,10 +113,17 @@ def read_peer_tasks(peer: Peer) -> PeerTasks:
     except PeerUnreadableError as error:
         return PeerTasks(peer, unreadable=str(error))
     tasks: list[PeerTask] = []
-    for entry in listed:
-        if entry.kind != "directory" or entry.name.startswith(BOOTSTRAP_REQUEST_PREFIX):
-            continue
-        for task_id in _with_children(store, entry.name):
+    names = sorted(
+        (
+            entry.name
+            for entry in listed
+            if entry.kind == "directory"
+            and not entry.name.startswith(BOOTSTRAP_REQUEST_PREFIX)
+        ),
+        key=natural_order,
+    )
+    for name in names:
+        for task_id in _with_children(store, name):
             tasks.append(_task(store, task_id))
     return PeerTasks(peer, tuple(tasks))
 
@@ -213,10 +220,16 @@ def _task(store: PeerStore, task_id: str) -> PeerTask:
 
     codename = store.load_json(TASKS_DIRECTORY, *parts, "codename.json")
     named = codename.get("codename") if isinstance(codename, dict) else None
+    try:
+        names = {entry.name for entry in store.entries(TASKS_DIRECTORY, *parts)}
+    except PeerUnreadableError:
+        names = set()
+    # A task registered only through direct work has no index and no runs.
+    direct_only = TASK_STATE_FILE not in names and "direct-work.json" in names
     return PeerTask(
         store.peer,
         task_id,
-        envelope_from(load, task_id),
+        TaskEnvelope(task_id) if direct_only else envelope_from(load, task_id),
         named if isinstance(named, str) and named else None,
     )
 
@@ -267,10 +280,6 @@ def _launch(launch_id: str, record: dict[str, Any]) -> PeerLaunch:
         if isinstance(exit_code, int) and not isinstance(exit_code, bool)
         else None,
     )
-
-
-def last_run(task: PeerTask) -> RunEnvelope | None:
-    return task.envelope.runs[-1] if task.envelope.runs else None
 
 
 def render_peer_status(task: PeerTask, run_id: str | None, as_json: bool) -> str:

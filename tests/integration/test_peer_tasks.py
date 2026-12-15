@@ -271,3 +271,58 @@ def test_visualize_shows_peer_tasks_reduced_and_escapes_their_text(
     page = page_html()
     assert "${esc(t.description)}" in page
     assert 'x.kind === "peer"' in page
+
+
+def test_shared_external_ids_keep_children_with_their_task(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    settings = {"task_format": "explicit"}
+    sandbox = _project(tmp_path / "sandbox", settings)
+    host = _project(tmp_path / "host", settings)
+    monkeypatch.setenv("WW_SIDE", SIDE)
+    _start(sandbox, capsys, "SHOP-12", "Sandbox part")
+    monkeypatch.delenv("WW_SIDE")
+    _start(host, capsys, "SHOP-12", "Host part")
+    _start(host, capsys, "SHOP-13", "Next")
+    _ok(host, capsys, "peer", "add", SIDE, str(sandbox / ".ww"))
+    # A child task with direct work only, on both sides under the same ID.
+    for store in (sandbox, host):
+        child = store / ".ww" / "tasks" / "SHOP-12" / "api"
+        child.mkdir(parents=True, exist_ok=True)
+        (child / "direct-work.json").write_text("[]", encoding="utf-8")
+
+    order = [
+        row["task_id"]
+        for row in json.loads(_ok(host, capsys, "tasks", "--json"))["tasks"]
+    ]
+
+    assert order == [
+        "SHOP-12",
+        "SHOP-12/api",
+        f"{SIDE}/SHOP-12",
+        f"{SIDE}/SHOP-12/api",
+        "SHOP-13",
+    ]
+
+
+def test_peer_tasks_read_like_this_sides_tasks(
+    sides: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    host, sandbox = sides
+    tasks = sandbox / ".ww" / "tasks"
+    for name in ("T10", "T2"):
+        (tasks / name).mkdir()
+        (tasks / name / "direct-work.json").write_text("[]", encoding="utf-8")
+
+    rows = [
+        row
+        for row in json.loads(_ok(host, capsys, "tasks", "--json"))["tasks"]
+        if row.get("side")
+    ]
+
+    assert [row["task_id"] for row in rows] == [
+        f"{SIDE}/T1",
+        f"{SIDE}/T2",
+        f"{SIDE}/T10",
+    ]
+    assert {row["task_id"]: row["status"] for row in rows}[f"{SIDE}/T2"] == "direct"

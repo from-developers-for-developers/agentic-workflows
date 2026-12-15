@@ -17,18 +17,18 @@ with work on both sides.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, replace
 
 from ww.direct_work import DirectWork
 from ww.errors import StateError
 from ww.execution_models import TaskRunAggregate
 from ww.instructions.policy import operator_reason
-from ww.peer_tasks import PeerTasks, last_run
+from ww.peer_tasks import PeerTasks
 from ww.project_config import EXPLICIT_TASK_FORMAT
 from ww.storage import Storage
 from ww.task_descriptions import task_description
-from ww.task_envelope import read_task_envelope
+from ww.task_envelope import TaskEnvelope, read_task_envelope
+from ww.task_ids import natural_order
 from ww.usage import UsageStore, format_tokens, task_total
 
 # The status of a task registered only through direct work.
@@ -78,8 +78,11 @@ def task_ids_in_order(storage: Storage) -> tuple[str, ...]:
     tasks = storage.task_persistence
     return tuple(
         candidate
-        for task_id in sorted(tasks.task_ids(), key=_natural)
-        for candidate in (task_id, *sorted(tasks.child_task_ids(task_id), key=_natural))
+        for task_id in sorted(tasks.task_ids(), key=natural_order)
+        for candidate in (
+            task_id,
+            *sorted(tasks.child_task_ids(task_id), key=natural_order),
+        )
     )
 
 
@@ -145,7 +148,6 @@ def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
     rows = []
     for task in peer.tasks:
         envelope = task.envelope
-        run = last_run(task)
         times = [
             moment
             for each in envelope.runs
@@ -155,7 +157,7 @@ def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
             TaskRow(
                 task.reference,
                 task_description(each.description for each in envelope.runs),
-                (run.status if run else None) or UNREADABLE_STATUS,
+                _peer_status(task.envelope),
                 tuple(each.workflow or "" for each in envelope.runs),
                 max(times, default=None),
                 envelope.problem,
@@ -166,6 +168,14 @@ def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
     return tuple(rows)
 
 
+def _peer_status(envelope: TaskEnvelope) -> str:
+    """The last run's recorded status; ``direct`` for a readable task without
+    runs, as for a task here."""
+    if envelope.runs:
+        return envelope.runs[-1].status or UNREADABLE_STATUS
+    return UNREADABLE_STATUS if envelope.problem else DIRECT_STATUS
+
+
 def with_peer_rows(
     rows: tuple[TaskRow, ...],
     peers: tuple[PeerTasks, ...],
@@ -174,16 +184,18 @@ def with_peer_rows(
     """This side's rows with every peer's, a shared task's after its own.
 
     Only external IDs (``task_format: explicit``) make a task here and a
-    peer's the same task; other IDs are each store's own numbering.
+    peer's the same task; other IDs are each store's own numbering. A shared
+    task's peer rows, its children included, follow the whole of its block
+    here, in the peer's own order.
     """
-    local = {row.task_id for row in rows}
+    local = {row.task_id.split("/")[0] for row in rows}
     following: dict[str, list[TaskRow]] = {}
     apart: list[TaskRow] = []
     for peer in peers:
         for row in peer_rows(peer):
-            bare = row.task_id.partition("/")[2]
-            if task_format == EXPLICIT_TASK_FORMAT and bare in local:
-                following.setdefault(bare, []).append(row)
+            top = row.task_id.partition("/")[2].split("/")[0]
+            if task_format == EXPLICIT_TASK_FORMAT and top in local:
+                following.setdefault(top, []).append(row)
             else:
                 apart.append(row)
     merged: list[TaskRow] = []
@@ -226,15 +238,6 @@ def _direct_work(storage: Storage, task_id: str) -> tuple[DirectWork, ...]:
         return storage.task_persistence.read_direct_work(task_id)
     except StateError:
         return ()
-
-
-def _natural(task_id: str) -> tuple[tuple[int, int | str], ...]:
-    """Order ``TASK-2`` before ``TASK-10``: numbers by value, the rest by text."""
-    return tuple(
-        (0, int(part)) if part.isdigit() else (1, part)
-        for part in re.split(r"(\d+)", task_id)
-        if part
-    )
 
 
 def render_task_rows(rows: tuple[TaskRow, ...]) -> str:
