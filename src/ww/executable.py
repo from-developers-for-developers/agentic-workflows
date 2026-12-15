@@ -8,6 +8,12 @@ starts with that binary, or with the project launcher, ``./ww``, when the
 project names none, or names the default binary while the launcher is there
 to run it. The CLI sets it once per invocation.
 
+The launcher, like any file of the repository, is code a branch can change.
+Where another side's work reaches this checkout (peers are configured, see
+:mod:`ww.sides`), a printed command run in a worktree of that work would run
+its launcher, so commands name the ww installed on this machine instead, by
+absolute path: :func:`installed_command`.
+
 This module imports nothing from ww, so any module may use it.
 """
 
@@ -15,6 +21,8 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -29,13 +37,18 @@ _EXECUTABLE: ContextVar[str] = ContextVar(
 )
 
 
-def project_command(configured: str | None, root: Path) -> str:
+def project_command(
+    configured: str | None, root: Path, *, installed: bool = False
+) -> str:
     """How the commands printed for the project at ``root`` invoke ww.
 
     The launcher, unless ``configured`` names a binary of the project's own:
     the default binary's name, which an older ``init`` wrote into every
-    ``ww.json``, is no choice while the launcher is there to run it.
+    ``ww.json``, is no choice while the launcher is there to run it. With
+    ``installed``, the ww installed on this machine, never the launcher.
     """
+    if installed:
+        return installed_command(configured, root)
     if not configured:
         return PROJECT_LAUNCHER_COMMAND
     launcher = root / "ww"
@@ -46,6 +59,39 @@ def project_command(configured: str | None, root: Path) -> str:
     ):
         return PROJECT_LAUNCHER_COMMAND
     return configured
+
+
+def installed_command(configured: str | None, root: Path) -> str:
+    """The ww installed on this machine, by absolute path, outside ``root``.
+
+    The project's configured binary when it is found on ``PATH`` or named by
+    path, else the program running now, else the standard binary on ``PATH``;
+    a candidate inside the project, such as the launcher or a script in a
+    worktree, is never one. Found nowhere, the standard binary's bare name,
+    which the shell looks up on ``PATH``.
+    """
+    project = root.resolve()
+    candidates: list[str | None] = []
+    if configured:
+        candidates.append(
+            str(Path(configured).expanduser())
+            if os.sep in configured
+            else shutil.which(configured)
+        )
+    candidates.append(sys.argv[0] if sys.argv and sys.argv[0] else None)
+    candidates.append(shutil.which(DEFAULT_EXECUTABLE))
+    for candidate in candidates:
+        if not candidate:
+            continue
+        path = Path(candidate)
+        if not path.is_absolute():
+            continue
+        resolved = path.resolve()
+        if project == resolved or project in resolved.parents:
+            continue
+        if resolved.is_file() and os.access(resolved, os.X_OK):
+            return str(path)
+    return DEFAULT_EXECUTABLE
 
 
 @contextmanager

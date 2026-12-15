@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-15
+
+- Added: peers, other sides' ww state stores such as an agbox sandbox's, which ww reads but never writes or acts on (`ww peer add|list|remove`, `ww.local.json` only); a bare `config_ref` or base branch name now means the local branch before a same-named tag. `ebc2c79`
+
 ## 2026-11-19
 
 - Fixed: `ww wait` returned the next page as soon as a headless agent completed its step (or recorded its branch's artifact), while the agent was still exiting, so its run showed as `running` without its exit code or tokens and the next step's run could start beside it; it now waits, within `WW_OPERATOR_WAIT`, until those runs have ended. `4f2d2f4`

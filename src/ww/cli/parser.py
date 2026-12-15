@@ -1090,6 +1090,7 @@ def build_parser() -> argparse.ArgumentParser:
         "cleanup", parents=[json_output], help="Remove inactive ww lock sidecar files."
     )
     _config_parser(subparsers, json_output)
+    _peer_parser(subparsers, json_output)
     updates = subparsers.add_parser(
         "updates",
         parents=[json_output],
@@ -1293,6 +1294,40 @@ def _config_parser(
         parents=[after],
         help="Remove configuration snapshots no open task reads.",
     )
+
+
+def _peer_parser(
+    subparsers: argparse._SubParsersAction[_Parser],
+    json_output: _Parser,
+) -> None:
+    """``peer add``, ``peer list`` and ``peer remove``: stores ww may read."""
+    peer = subparsers.add_parser(
+        "peer",
+        parents=[json_output],
+        help=(
+            "Manage the other sides' state stores, such as an agbox "
+            "sandbox's, that ww reads but never writes (ww.local.json)."
+        ),
+    )
+    actions = peer.add_subparsers(dest="peer_action", required=True)
+    after = _Parser(add_help=False)
+    after.add_argument(
+        "--json", action="store_true", dest="json_output", default=argparse.SUPPRESS
+    )
+    add = actions.add_parser(
+        "add",
+        parents=[after],
+        help="Let ww read another side's state store, by its side id.",
+    )
+    add.add_argument("side", metavar="SIDE", help='The side id, e.g. "agbox:shop".')
+    add.add_argument(
+        "state", type=Path, metavar="PATH", help="The directory of its store."
+    )
+    actions.add_parser("list", parents=[after], help="List the configured peers.")
+    remove = actions.add_parser(
+        "remove", parents=[after], help="Stop reading a side's state store."
+    )
+    remove.add_argument("side", metavar="SIDE")
 
 
 def _setup_parser(
