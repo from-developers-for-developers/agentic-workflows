@@ -780,12 +780,22 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
     assert "## Changes no workflow covers" not in output
     assert "`catchall`" not in workflows
     for rule in (
-        "more than a small change",
-        "just do it, register afterwards",
-        "work directly, as in a plain conversation, and ask nothing",
-        "a series of small requests stays a series of direct-work entries",
-        "never again on a task once the operator chose direct work",
-        "Read-only work needs no task",
+        "Follow the first rule that fits; only the rule for new work that "
+        "matches a workflow asks the operator",
+        "1. Read-only work (a question, review or investigation) needs no task.",
+        "2. The operator named a workflow, or said to just do it: do that.",
+        "3. A request on a task with an open run: continue that run.",
+        "4. Once this session has done direct work, every later change in it "
+        "is direct work too.",
+        "5. A follow-up on a task whose workflow run has finished",
+        "6. A small change: direct work, even when it names a ticket",
+        "7. A new request that names a ticket or clearly matches a workflow "
+        "above: ask once, in one short question, whether to run that workflow "
+        "or just do it",
+        "8. Anything else: direct work.",
+        "Ask only when the request is genuinely ambiguous between these rules",
+        "Never turn direct work into a workflow because small requests add up",
+        "name the task's ID in the commit messages",
         "ww records the commits it had not seen on the next run",
         "./ww lookup [<task>] --agent <agent>",
         './ww record <task-id> --summary "<what was done>"',
@@ -793,6 +803,7 @@ def test_discover_describes_direct_work_instead_of_a_catchall(
         assert rule in rest
     report = json.loads(_discover(tmp_path, capsys, "--json"))
     assert "catchall" not in report
+    assert "just do it, register afterwards" not in output
     assert report["direct_work"]["record"] == (
         './ww record <task-id> --summary "<what was done>"'
     )
@@ -898,7 +909,7 @@ def test_discover_lists_no_unfinished_tasks(
     assert "interrupted" not in page.lower()
     assert "unfinished_tasks" not in report
     assert "interrupted_recently" not in report
-    assert report["unreadable_tasks"] == []
+    assert "unreadable_tasks" not in report
 
 
 def _layered_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
@@ -976,3 +987,121 @@ def test_discover_never_labels_an_unconfigured_workflow_local() -> None:
     )
 
     assert line == "- ext — [other: not from a configuration file] From an extension."
+
+
+HANDLERS = """handlers:
+  - run-tests: >-
+      Run the whole suite and fix every failing test. Complete when no test
+      fails because of this change.
+  - review-security: >-
+      Review the change for injection, authentication and authorization flaws,
+      secrets in the code, unsafe deserialization and every other weakness a
+      reviewer would flag. Report each finding.
+  - create-pull-request: ~
+    argv: [gh, pr, create, --fill]
+  - lint: ~
+    shell: make lint
+  - lint-and-test: ~
+    handlers:
+      - lint: ~
+      - shell: make test
+  - fetch-requirements: ~
+"""
+
+
+def _handlers_project(tmp_path: Path) -> Path:
+    root = _project(tmp_path)
+    (root / "ww.yaml").write_text(HANDLERS + WORKFLOWS, encoding="utf-8")
+    return root
+
+
+def test_discover_handlers_lists_each_handler_in_one_short_line(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _handlers_project(tmp_path)
+
+    page = _discover(root, capsys, "--handlers")
+
+    assert page.startswith("# ww discover --handlers\n")
+    assert "carried out as direct work on the same task" in page
+    assert "`./ww discover --handlers <name>`" in page
+    assert (
+        "- `run-tests` (agent) — Run the whole suite and fix every failing test.\n"
+    ) in page
+    assert "Complete when no test" not in page
+    review = next(line for line in page.splitlines() if "`review-security`" in line)
+    assert review.endswith("…")
+    assert len(review.split(" — ", 1)[1]) <= 100
+    assert "- `create-pull-request` (command) — gh pr create --fill" in page
+    assert "- `lint-and-test` (group) — Runs lint, " in page
+    assert "fetch-requirements" not in page
+    report = json.loads(_discover(root, capsys, "--handlers", "--json"))
+    assert [entry["name"] for entry in report["handlers"]] == [
+        "run-tests",
+        "review-security",
+        "create-pull-request",
+        "lint",
+        "lint-and-test",
+    ]
+    assert report["show"] == "./ww discover --handlers <name>"
+
+
+def test_discover_handlers_shows_one_handler_in_full(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _handlers_project(tmp_path)
+
+    page = _discover(root, capsys, "--handlers", "run-tests")
+    assert page.startswith("# Handler `run-tests` (agent)\n")
+    assert "Complete when no test fails because of this change." in page
+    command = _discover(root, capsys, "--handlers", "create-pull-request")
+    assert "```console\ngh pr create --fill\n```" in command
+    report = json.loads(
+        _discover(root, capsys, "--handlers", "lint-and-test", "--json")
+    )
+    assert report["kind"] == "group"
+    assert len(report["members"]) == 2
+    assert main(["--root", str(root), "discover", "--handlers", "nope"]) == 1
+    assert "unknown handler 'nope'; known handlers: create-pull-request" in (
+        capsys.readouterr().err
+    )
+
+
+def test_discover_points_to_the_handler_list_once_per_session(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    output = _discover(_project(tmp_path), capsys)
+
+    direct_work = output.split("## Direct work", 1)[1]
+    assert "When direct work looks finished" in direct_work
+    assert "`./ww discover --handlers` lists" in direct_work
+    assert "Run that command at most once per session" in direct_work
+    assert "in the task's worktree when it has one, and otherwise ask the" in (
+        direct_work
+    )
+    assert "one of your own skills that fits; check your skills too" in direct_work
+    assert "a commit whose message names a task's ID goes to that task" in (direct_work)
+    assert "do not offer again until there is new direct work" in direct_work
+    assert "No handlers are configured." in _discover(
+        _project(tmp_path), capsys, "--handlers"
+    )
+
+
+def test_discover_handlers_says_what_a_skill_or_slash_command_handler_uses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    (root / "ww.yaml").write_text(
+        "handlers:\n"
+        "  - name: review-skill\n    kind: skill\n"
+        "  - name: deploy\n    kind: slash_command\n" + WORKFLOWS,
+        encoding="utf-8",
+    )
+
+    page = _discover(root, capsys, "--handlers")
+    assert "- `review-skill` (agent) — Use the skill `review-skill`." in page
+    assert "- `deploy` (agent) — Run the slash command `/deploy`." in page
+    full = _discover(root, capsys, "--handlers", "review-skill")
+    assert "Use the skill `review-skill`." in full
+    report = json.loads(_discover(root, capsys, "--handlers", "deploy", "--json"))
+    assert report["uses"] == ["Run the slash command `/deploy`."]

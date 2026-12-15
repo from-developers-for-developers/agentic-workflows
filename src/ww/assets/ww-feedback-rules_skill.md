@@ -45,4 +45,7 @@ for a proposed or deferred rule using `--keep <point-id>` (repeatable), then
 run `./ww feedback prune [--keep <point-id> ...] --json`. Do not delete points
 by hand or use elapsed time as a new pruning criterion.
 
+Finally run `./ww review done feedback-candidates`: it marks the candidates
+reviewed, so ww suggests the next review only once new ones have piled up.
+
 Report written rule IDs, scope, files changed, and pruned/retained candidate IDs.

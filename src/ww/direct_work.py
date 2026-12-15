@@ -40,8 +40,10 @@ if TYPE_CHECKING:
 GIT_EXTENSION = "ww/git"
 BRANCHES_FILE = "branches.jsonl"
 COMMITS_FILE = "commits.jsonl"
-DirectWorkSource = Literal["agent", "reconciled"]
-SOURCES: tuple[DirectWorkSource, ...] = ("agent", "reconciled")
+# ``agent``: the agent's ``record``; ``reconciled``: found by a manager page;
+# ``session``: registered by the session's ``stop`` hook (``session_work``).
+DirectWorkSource = Literal["agent", "reconciled", "session"]
+SOURCES: tuple[DirectWorkSource, ...] = ("agent", "reconciled", "session")
 # How far back the base branch itself is searched for commits naming a task.
 _RECENT_LIMIT = 200
 # The fields ``git log`` prints per commit, separated by the unit separator.
@@ -99,7 +101,9 @@ class DirectWork:
         record = expect_mapping(data, "direct-work entry")
         source = record.get("source")
         if source not in SOURCES:
-            raise ValueError("direct-work source must be 'agent' or 'reconciled'")
+            raise ValueError(
+                "direct-work source must be 'agent', 'reconciled' or 'session'"
+            )
         commits = record.get("commits", [])
         if not isinstance(commits, list):
             raise ValueError("direct-work commits must be a list")
@@ -214,6 +218,77 @@ def _found_commits(
     return _mentioning(root, default_base, task_id)
 
 
+@dataclass(frozen=True)
+class TaskWorkspace:
+    """Where a task's direct work happens, when ww/git keeps task branches.
+
+    ``state`` is ``current`` when the checkout is already on the task's
+    branch, ``worktree`` when the task has a worktree, and ``ask`` when it
+    has neither: the operator decides whether ``open`` (the ww/git command
+    that opens them as a workflow would) runs first.
+    """
+
+    state: Literal["current", "worktree", "ask"]
+    branch: str | None = None
+    path: str | None = None
+    open: str | None = None
+    commit_format: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "state": self.state,
+            "branch": self.branch,
+            "path": self.path,
+            "open": self.open,
+            "commit_format": self.commit_format,
+        }
+
+
+def task_workspace(
+    root: Path, config: ProjectConfig, task_id: str, open_command: str
+) -> TaskWorkspace | None:
+    """Where ``task_id``'s direct work happens; none without task branches.
+
+    ww/git keeps task branches when its section is configured with
+    ``separate_branch`` or ``worktrees``, as workflows use them.
+    """
+    if not config.sections.lists(GIT_EXTENSION):
+        return None
+    settings = config.settings_for(GIT_EXTENSION)
+    if not (settings.get("separate_branch") or settings.get("worktrees")):
+        return None
+    commit_format = _commit_example(settings.get("commit_format"), task_id)
+    store = ExtensionStore(root, GIT_EXTENSION)
+    record = _recorded_branch(store, task_id)
+    branch = record.get("branch") if record else None
+    if isinstance(branch, str) and branch:
+        current = (_git(root, "branch", "--show-current") or "").strip()
+        if current == branch:
+            return TaskWorkspace(
+                "current", branch, str(root), commit_format=commit_format
+            )
+        worktree = record.get("worktree") if record else None
+        if isinstance(worktree, str) and Path(worktree).is_dir():
+            return TaskWorkspace(
+                "worktree", branch, worktree, commit_format=commit_format
+            )
+    return TaskWorkspace(
+        "ask",
+        branch if isinstance(branch, str) and branch else None,
+        open=open_command,
+        commit_format=commit_format,
+    )
+
+
+def _commit_example(value: object, task_id: str) -> str | None:
+    """ww/git's ``commit_format`` filled in for ``task_id``, as an example."""
+    template = value if isinstance(value, str) else "{{ww.task.id}}: {{commit_message}}"
+    example = template.replace("{{ww.task.id}}", task_id).replace(
+        "{{commit_message}}", "<message>"
+    )
+    return None if "{{" in example else example
+
+
 # A run's active window: its start and, once it is over, its end.
 RunWindow = tuple[datetime, datetime | None]
 
@@ -244,7 +319,9 @@ def _mentioning(root: Path, base: str | None, task_id: str) -> tuple[DirectCommi
     mention = re.compile(rf"(?<![\w/-]){re.escape(task_id)}(?![\w/-])")
     commits = _log(root, [f"{base}..HEAD"])
     head = _git(root, "rev-parse", "HEAD")
-    if not commits and head is not None and head == _git(root, "rev-parse", base):
+    # ``rev-parse`` takes no --end-of-options: a ref is never an option here.
+    based = None if base.startswith("-") else _git(root, "rev-parse", base)
+    if not commits and head is not None and head == based:
         # HEAD is the base itself, so the range is empty: look at its recent
         # history instead.
         commits = _log(root, ["HEAD"], _RECENT_LIMIT)
@@ -256,7 +333,7 @@ def _mentioning(root: Path, base: str | None, task_id: str) -> tuple[DirectCommi
 
 
 def _body(root: Path, sha: str) -> str:
-    return _git(root, "show", "-s", "--format=%B", sha) or ""
+    return _git(root, "show", "-s", "--format=%B", "--end-of-options", sha) or ""
 
 
 def _log(
@@ -266,7 +343,13 @@ def _log(
         return ()
     bound = [] if limit is None else [f"--max-count={limit}"]
     output = _git(
-        cwd, "log", "--reverse", *bound, f"--format={_LOG_FORMAT}", *revisions
+        cwd,
+        "log",
+        "--reverse",
+        *bound,
+        f"--format={_LOG_FORMAT}",
+        "--end-of-options",
+        *revisions,
     )
     commits: list[DirectCommit] = []
     for line in (output or "").splitlines():
@@ -274,6 +357,10 @@ def _log(
         if len(fields) == _LOG_FIELDS and fields[0]:
             commits.append(DirectCommit(fields[0], fields[1], fields[2]))
     return tuple(commits)
+
+
+# Long enough for a large history; short enough that a hook never hangs on it.
+_GIT_SECONDS = 30
 
 
 def _git(cwd: Path, *arguments: str) -> str | None:
@@ -284,8 +371,9 @@ def _git(cwd: Path, *arguments: str) -> str | None:
             capture_output=True,
             text=True,
             check=False,
+            timeout=_GIT_SECONDS,
         )
-    except OSError:
+    except (OSError, subprocess.TimeoutExpired):
         return None
     return result.stdout if result.returncode == 0 else None
 

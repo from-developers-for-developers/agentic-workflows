@@ -28,12 +28,13 @@ from ww.contracts import (
     StepRole,
 )
 from ww.control import child_workflow, workflow_transition
+from ww.debug_reports import abandon_report_items, debug_item
 from ww.errors import ConfigurationError
 from ww.extensions import ExtensionRegistry, is_extension_reference
 from ww.interpolation import dependencies, interpolate
 from ww.operations import PlanOperation, WorkflowHandoff
 from ww.project_config import ProjectConfig
-from ww.run_reports import debug_item, summary_prompt, summary_variables
+from ww.run_reports import summary_prompt, summary_variables
 from ww.variables import (
     CHILD_FIELD_PREFIX,
     CHILD_VALUE_NAMES,
@@ -388,10 +389,11 @@ class WorkflowPlanCompiler:
         summary_hints = ExecutionHints.builtin(
             self.agent, self.project_config.builtin_settings("workflow_summary")
         )
-        assessment = debug_item(self.project_config)
+        assessment = debug_item(self.project_config, workflow.name)
         if not workflow.hands_off and assessment is not None:
             # With ``debug.collect`` on, the session that drove the run, the
-            # manager under ``auto``, says how ww behaved before the summary.
+            # manager under ``auto``, asks the operator about a debug report
+            # before the summary.
             self._append_handler(
                 items,
                 workflow,
@@ -445,6 +447,51 @@ class WorkflowPlanCompiler:
                 boundary_hints=summary_hints,
                 annotations=step_annotations(terminal_step),
             )
+        abandon_items: list[PlanItem] = []
+        self._append_hooks(
+            abandon_items,
+            workflow,
+            terminal_step,
+            terminal_step.name,
+            None,
+            "before_abandon_workflow",
+            (),
+            available_values,
+            boundary_hints=workflow_hints,
+        )
+        for item in abandon_items:
+            # ww runs these inside the start that abandons the run, where no
+            # agent is there to take a step or answer for a value.
+            if (
+                item.execution != "automatic"
+                or item.owner != "ww"
+                or item.requires_agent_input
+                or item.on_failure == "fix"
+                or workflow_transition(item) is not None
+                or child_workflow(item) is not None
+            ):
+                raise ConfigurationError(
+                    f"{workflow.name}: before_abandon_workflow hook "
+                    f"{item.name!r} must be a command or an extension handler "
+                    "that needs no agent and no provided value"
+                )
+        if not workflow.hands_off:
+            # After the hooks, the reports a finished run would collect, asked
+            # of the session that drove the run (the manager under ``auto``).
+            for report in abandon_report_items(self.project_config, workflow.name):
+                self._append_handler(
+                    abandon_items,
+                    workflow,
+                    terminal_step,
+                    terminal_step.name,
+                    None,
+                    "before_abandon_workflow",
+                    "internal",
+                    report,
+                    (),
+                    boundary_hints=replace(summary_hints, role="manager"),
+                    annotations=step_annotations(terminal_step),
+                )
         items = self._mark_child_identity(items)
         items = _resolve_rule_selections(items)
         items = self._verification_templates(workflow, items)
@@ -460,6 +507,7 @@ class WorkflowPlanCompiler:
             recommended_next_workflow=workflow.recommended_next_workflow,
             hooks_from=workflow.hooks_from,
             readonly=workflow.readonly,
+            abandon_items=number_step_paths(tuple(abandon_items)),
         )
         plan = replace(plan, gotos=planned_gotos(workflow, plan.items))
         from ww.assessment_repeats import validate_repeats

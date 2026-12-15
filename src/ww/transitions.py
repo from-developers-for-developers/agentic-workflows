@@ -36,6 +36,7 @@ from ww.plan import (
     WorkflowPlan,
     number_step_paths,
 )
+from ww.plan.gotos import step_span
 from ww.workflow_config import ProvidedVariable
 
 Clock = Callable[[], str]
@@ -338,6 +339,92 @@ def skip_failed_item(
             item_executions=tuple(records),
             last_error=None,
             failure_kind=None,
+            updated_at=now(),
+        ),
+        plan,
+        now,
+    )
+
+
+def skip_span(plan: WorkflowPlan, index: int) -> range:
+    """The plan positions ``next --skip`` passes over from ``index``.
+
+    A step goes with the rest of its own work: its completion hooks, its
+    substeps and its assessment's outcomes, so nothing of it runs. A hook, or
+    any other item that is not a step, goes alone.
+    """
+    item = plan.items[index]
+    if item.phase != "step":
+        return range(index, index + 1)
+    span = step_span(plan.items, item.step)
+    stop = span[1] + 1 if span is not None and span[1] >= index else index + 1
+    return range(index, stop)
+
+
+def skip_items(
+    state: ExecutionState,
+    plan: WorkflowPlan,
+    reason: str,
+    artifact_reference: str | None,
+    now: Clock,
+) -> ExecutionState:
+    """Pass over the current item's ``skip_span`` without running any of it.
+
+    Each skipped record is completed with the operator's reason as its
+    result; the item at the cursor keeps the artifact given for it. An
+    assessment among them is answered ``skipped``, so it asks for no outcome,
+    takes no goto and repeats no round. The open assignment ends with it: a
+    worker still holding its token can no longer act.
+    """
+    span = skip_span(plan, state.cursor)
+    records = list(state.item_executions)
+    for index in span:
+        item = plan.items[index]
+        records[index] = replace(
+            records[index],
+            status="completed",
+            completed_at=now(),
+            result=f"skipped by the operator: {reason}",
+            error=None,
+            artifact=artifact_reference if index == state.cursor else None,
+            summary_for_next=None,
+            repair_pending=False,
+            draft_artifact=None,
+            held_completion=None,
+            verification_repair_pending=False,
+            assessment_outcome=(
+                "skipped"
+                if item.assessment_question is not None
+                else records[index].assessment_outcome
+            ),
+            repeat_waived=(
+                reason
+                if item.repeat_until is not None
+                else records[index].repeat_waived
+            ),
+        )
+    skipped_steps = {plan.items[index].step for index in span}
+    pending_goto = state.pending_goto
+    if pending_goto is not None and pending_goto.source in skipped_steps:
+        pending_goto = None
+    return project_steps(
+        replace(
+            state,
+            status="pending",
+            active_item_id=None,
+            cursor=span.stop,
+            item_executions=tuple(records),
+            pending_input_request=None,
+            pending_goto=pending_goto,
+            last_error=None,
+            failure_kind=None,
+            assignment_item_id=None,
+            assignment_token=None,
+            assignment_model=None,
+            assignment_reasoning=None,
+            assignment_selected_agent=None,
+            assignment_selected_model=None,
+            assignment_selected_reasoning=None,
             updated_at=now(),
         ),
         plan,

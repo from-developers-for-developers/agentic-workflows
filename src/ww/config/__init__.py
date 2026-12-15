@@ -273,7 +273,6 @@ _OVERRIDES = {
     "subagents": ("subagents",),
     "explicit": ("explicit",),
     "runtime": ("runtime",),
-    "restartable": ("restartable",),
     "readonly": ("readonly",),
     "recommended_next_workflow": ("recommended_next_workflow",),
     "hooks_from": ("hooks_from",),
@@ -306,7 +305,6 @@ def _parse_workflow(
         "subagents",
         "explicit",
         "runtime",
-        "restartable",
         "readonly",
         "manual",
         "inherit",
@@ -331,9 +329,6 @@ def _parse_workflow(
         raise ConfigurationError(
             f"{path}.runtime must be one of: " + ", ".join(RUNTIME_INSTRUCTIONS)
         )
-    restartable = mapping.get("restartable", False)
-    if not isinstance(restartable, bool):
-        raise ConfigurationError(f"{path}.restartable must be true or false")
     manual = mapping.get("manual", False)
     if not isinstance(manual, bool):
         raise ConfigurationError(f"{path}.manual must be true or false")
@@ -392,7 +387,6 @@ def _parse_workflow(
         subagents=_subagents(mapping, f"workflow {name!r}"),
         explicit=_optional_bool(mapping, "explicit", f"workflow {name!r}"),
         runtime=runtime,
-        restartable=restartable,
         readonly=readonly,
         manual=manual,
         inherits=inherits,

@@ -522,3 +522,38 @@ def test_the_snapshot_keeps_the_bootstrap_step() -> None:
             {**snapshot.to_dict(), "bootstrap_step": None}
         ).to_dict()
     )
+
+
+PARALLEL = """workflows:
+  - name: task
+    steps:
+      - name: review
+        description: Merge the reviews.
+        parallel: true
+{rules}        steps:
+          - security: Review for security issues.
+          - quality: {quality}
+      - later: Later.
+"""
+
+
+def test_a_replanned_parallel_step_keeps_the_branches_defined_as_before(
+    tmp_path: Path,
+) -> None:
+    rules = "        rules:\n          - Keep the public CLI unchanged.\n"
+    service = _started(
+        tmp_path, PARALLEL.format(rules=rules, quality="Review readability.")
+    )
+    for branch in ("security", "quality"):
+        service.complete_branch("TASK-1", branch, f"# {branch}\n\nNo findings.")
+
+    # The step loses its rules, and one branch is defined anew.
+    service = _write(
+        tmp_path, PARALLEL.format(rules="", quality="Review readability and tests.")
+    )
+    service.next("TASK-1", caller_role="manager")
+    page = service.next("TASK-1", caller_role="manager", replan=True)
+
+    recorded = {branch.name: branch.artifact for branch in page.parallel_branches}
+    assert recorded["security"] is not None
+    assert recorded["quality"] is None

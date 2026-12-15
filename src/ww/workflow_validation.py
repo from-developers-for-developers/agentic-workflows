@@ -45,6 +45,7 @@ _HOOK_PHASES = {
     "before_complete",
     "after_complete",
     "before_complete_workflow",
+    "before_abandon_workflow",
 }
 
 
@@ -482,7 +483,9 @@ def _walk_nested(steps: tuple[StepDefinition, ...]) -> tuple[StepDefinition, ...
     return tuple(result)
 
 
-_BOUNDARY_PHASES = frozenset({"before_start_workflow", "before_complete_workflow"})
+_BOUNDARY_PHASES = frozenset(
+    {"before_start_workflow", "before_complete_workflow", "before_abandon_workflow"}
+)
 
 
 def _validate_item_saves(configuration: WorkflowConfiguration) -> None:
@@ -668,9 +671,7 @@ def _validate_hooks(
             raise ConfigurationError(
                 f"{hook.path or 'hook'} cannot filter by step at step scope"
             )
-        if hook.phase in {"before_start_workflow", "before_complete_workflow"} and (
-            not hook.steps.admits_all
-        ):
+        if hook.phase in _BOUNDARY_PHASES and not hook.steps.admits_all:
             raise ConfigurationError(
                 f"{hook.path or 'hook'} cannot filter a workflow boundary by step"
             )
@@ -866,7 +867,7 @@ def _validate_workflow_boundary_hooks(
     configuration: WorkflowConfiguration,
 ) -> None:
     """Keep workflow boundaries out of step-local lifecycle definitions."""
-    boundary_phases = {"before_start_workflow", "before_complete_workflow"}
+    boundary_phases = _BOUNDARY_PHASES
     for workflow in configuration.workflows:
         for step in _walk_steps(workflow.steps):
             for hook in step.hooks:

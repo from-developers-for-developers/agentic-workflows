@@ -258,6 +258,20 @@ def migrate_project(
 # ----- files found without loading -----------------------------------------
 
 
+def unloaded_project_files(
+    config_path: Path, settings_path: Path
+) -> tuple[ConfigFile, ...]:
+    """The project's files found from the files themselves, loading nothing.
+
+    For a project whose configuration does not load: its workflow files and
+    their imports that exist, the rule files they name, and the root's
+    settings files. Nothing here raises for a broken configuration.
+    """
+    workflows = tuple(_raw_workflow_files(config_path))
+    rules = tuple(dict.fromkeys(_raw_rule_files(workflows)))
+    return _files(config_path, workflows, rules, _settings_files(settings_path, ()))
+
+
 def _raw_workflow_files(config_path: Path) -> Iterator[Path]:
     """Each level's file there is, after the imports it lists that exist."""
     for level in workflow_levels(config_path):

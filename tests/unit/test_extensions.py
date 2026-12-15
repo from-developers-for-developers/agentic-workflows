@@ -728,7 +728,12 @@ def test_the_bundled_git_extension_declares_its_contributions() -> None:
         "start-task-branch",
     ]
     assert sorted(git.modes_by_name) == ["conventional-commits"]
-    assert sorted(git.commands_by_name) == ["branches", "commits", "settings"]
+    assert sorted(git.commands_by_name) == [
+        "branches",
+        "commits",
+        "open-task-workspace",
+        "settings",
+    ]
     assert [variable.name for variable in git.variables] == ["ww.task.workspace_dir"]
     assert git.handlers_by_name["git-commit"].provide[0].name == "commit_message"
     assert git.handlers_by_name["merge-branch"].arguments == ("branch", "message")

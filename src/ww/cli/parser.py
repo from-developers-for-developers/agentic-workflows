@@ -15,6 +15,7 @@ from ww.contracts import CALLER_ROLES
 from ww.design_docs import DOCUMENTS
 from ww.errors import StateError
 from ww.inspect import DEFAULT_COMMITS
+from ww.reviews import KINDS as REVIEW_KINDS
 from ww.runtimes import RUNTIME_INSTRUCTIONS
 
 HOOK_SETUP_ACTIONS = ("install", "uninstall", "show")
@@ -216,10 +217,21 @@ def build_parser() -> argparse.ArgumentParser:
         help="What the operator called the task, such as 12345 or FOOBAR-12345.",
     )
     lookup.add_argument("-a", "--agent", required=True)
-    subparsers.add_parser(
+    discover = subparsers.add_parser(
         "discover",
         parents=[json_output],
         help="Show the workflows, modes, options, and commands for starting a task.",
+    )
+    discover.add_argument(
+        "--handlers",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="NAME",
+        help=(
+            "List the handlers that could follow finished direct work, one "
+            "line each; with NAME, show that handler in full."
+        ),
     )
     docs = subparsers.add_parser(
         "docs",
@@ -320,6 +332,13 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         help="Print the page's address without opening a browser.",
     )
+    subparsers.add_parser(
+        "export-skills",
+        help=(
+            "Write one ww-start-<workflow> skill per workflow into the agent "
+            "directories ww init installed its skills into."
+        ),
+    )
     for name, help_text in (
         ("modes", "List configured modes as JSON."),
         ("workflows", "List configured workflows as JSON."),
@@ -379,11 +398,59 @@ def build_parser() -> argparse.ArgumentParser:
         help="Validate ww.yaml without compiling a workflow plan.",
     )
 
+    run = subparsers.add_parser(
+        "run",
+        parents=[json_output],
+        help="Run a fully automated workflow to completion.",
+    )
+    run.add_argument("workflow")
+    run.add_argument(
+        "--requirements", help="Requirements to save in the init artifact."
+    )
+    run.add_argument("--description", help="One-line description for the task list.")
+    run.add_argument("--mode", action="append", default=[], dest="modes")
+    run.add_argument("--project", help="Work in this configured project directory.")
+    run.add_argument(
+        "--separate-store",
+        action="store_true",
+        help="Allow a separate worktree task store.",
+    )
+    run.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help=(
+            "Report on standard error each thing ww does while it runs: the plan "
+            "it checked, every item it starts, each command with its directory, "
+            "exit status, duration and whole output, each extension handler, "
+            "retries, failures and the values items produce."
+        ),
+    )
+
     start = subparsers.add_parser(
         "start", parents=[json_and_role], help="Start a task workflow."
     )
     start.add_argument("task_id", nargs="?")
     start.add_argument("-w", "--workflow", required=True)
+    start.add_argument(
+        "--abandon-open-run",
+        action="store_true",
+        dest="abandon_open_run",
+        help=(
+            "Abandon the task's unfinished run and start this workflow instead; "
+            "only when the operator asked to replace that run."
+        ),
+    )
+    start.add_argument(
+        "--keep-uncommitted",
+        action="store_true",
+        dest="keep_uncommitted",
+        help=(
+            "Start even though the run this start abandons left uncommitted "
+            "changes in its workspace; only when the operator chose to keep "
+            "them for the new run."
+        ),
+    )
     start.add_argument(
         "--fresh-items",
         action="store_true",
@@ -488,6 +555,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="Replay an interrupted automatic operation after operator confirmation.",
     )
     next_actions.add_argument(
+        "--skip",
+        action="store_true",
+        help=(
+            "Skip the current item, in any state, after operator confirmation: "
+            "a step with its own hooks, substeps and assessment, or a hook "
+            "alone. Nothing of it runs; --artifact records its result."
+        ),
+    )
+    next_actions.add_argument(
         "--replan",
         action="store_true",
         help=(
@@ -503,7 +579,18 @@ def build_parser() -> argparse.ArgumentParser:
     next_step.add_argument(
         "--reason",
         dest="force_reason",
-        help=("Required explanation for --force; retained with the skipped item."),
+        help=(
+            "Required explanation for --force or --skip; retained with the "
+            "skipped item."
+        ),
+    )
+    next_step.add_argument(
+        "--artifact",
+        default=None,
+        help=(
+            "With --skip: the Markdown result recorded for the skipped item, "
+            "such as its artifact from an earlier run."
+        ),
     )
     next_step.add_argument(
         "--reassign",
@@ -517,7 +604,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--yes",
         action="store_true",
         help=(
-            "Confirm --retry, --force or --replan without the y/N "
+            "Confirm --retry, --force, --skip or --replan without the y/N "
             "prompt. Only for carrying out a decision the operator stated."
         ),
     )
@@ -632,39 +719,49 @@ def build_parser() -> argparse.ArgumentParser:
         "debug",
         parents=[json_output],
         help=(
-            "List, show, note or report the debug records ww collected about "
-            "its own behaviour (ww.json debug.collect); note keeps the "
-            "operator's observation on a record, task or request; report "
-            "sends one GitHub issue per record, each shown in full and "
-            "confirmed first."
+            "List, show, note or flag the local debug reports about ww itself "
+            "(ww.json debug.collect), each written only on the operator's yes. "
+            "show prints one as Markdown to hand to ww's developers yourself; "
+            "ww sends nothing. note keeps the operator's observation on a "
+            "report, task or request; flag records a sensitivity check's verdict."
         ),
     )
     debug.add_argument(
         "debug_action",
-        choices=["list", "show", "report", "note"],
+        choices=["list", "show", "note", "flag"],
         nargs="?",
         default="list",
     )
     debug.add_argument(
         "record_id",
         nargs="?",
-        help="A record ID; for note, also a task ID or a request ID.",
+        help="A report ID; for note, also a task ID or a request ID.",
+    )
+    debug.add_argument(
+        "--path",
+        action="store_true",
+        help="show: print the report file's path instead of its Markdown.",
     )
     debug.add_argument(
         "--summary",
         help=(
             "note: the operator's one-sentence note on how ww behaved, kept "
-            "on the target's debug record or with its pending events."
+            "on the target's debug report or with its pending events."
         ),
     )
     debug.add_argument("--detail", help="note: what happened, in full.")
-    debug.add_argument(
-        "--yes",
-        action="store_true",
+    flag = debug.add_mutually_exclusive_group()
+    flag.add_argument(
+        "--warning",
         help=(
-            "Send without asking at a terminal: the operator has seen each "
-            "record and agreed to report it."
+            "flag: what in the report may not be shared, shown in debug list "
+            "and at the top of debug show."
         ),
+    )
+    flag.add_argument(
+        "--clean",
+        action="store_true",
+        help="flag: the sensitivity check found nothing that may not be shared.",
     )
     workflow_feedback = subparsers.add_parser(
         "workflow-feedback",
@@ -678,6 +775,30 @@ def build_parser() -> argparse.ArgumentParser:
         "workflow_feedback_action", choices=["list", "show"], nargs="?", default="list"
     )
     workflow_feedback.add_argument("record_id", nargs="?")
+    review = subparsers.add_parser(
+        "review",
+        parents=[json_output],
+        help=(
+            "Show how much gathered feedback each review skill has not reviewed "
+            "yet; done marks a kind reviewed, decline snoozes its suggestion "
+            "for the next completed runs."
+        ),
+    )
+    review.add_argument(
+        "review_action",
+        choices=["status", "done", "decline"],
+        nargs="?",
+        default="status",
+    )
+    review.add_argument(
+        "review_kind",
+        nargs="?",
+        choices=list(REVIEW_KINDS),
+        help=(
+            "debug (ww-debug-report), workflow-feedback (ww-workflow-feedback) "
+            "or feedback-candidates (ww-feedback-rules)."
+        ),
+    )
     interact = subparsers.add_parser(
         "interact",
         parents=[json_and_role],
@@ -1447,6 +1568,31 @@ def _rules_parser(
         help=(
             "List every declared rule with the checkout's local counters, "
             "the most failing first; rules never applied are marked."
+        ),
+    )
+    run = actions.add_parser(
+        "run",
+        parents=[after],
+        help=(
+            "Apply rule groups to the code now, outside any workflow: run "
+            "their checks over the branch's changes, or --files, and list the "
+            "rules without one for the agent to judge. Changes nothing."
+        ),
+    )
+    run.add_argument(
+        "groups",
+        nargs="*",
+        metavar="GROUP",
+        help="The rule groups to apply (default: every group).",
+    )
+    run.add_argument(
+        "--files",
+        action="append",
+        default=[],
+        metavar="GLOB",
+        help=(
+            "Check the existing files matching this glob, relative to the "
+            "checkout, each whole, instead of the branch's changes; repeatable."
         ),
     )
     dry_run = _Parser(add_help=False)

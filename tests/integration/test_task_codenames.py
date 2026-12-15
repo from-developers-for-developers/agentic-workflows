@@ -292,3 +292,21 @@ def test_set_codename_validates_and_trims() -> None:
     assert validate_codename("Project_Atlas-2.0") == "Project_Atlas-2.0"
     with pytest.raises(StateError, match="must not be empty"):
         validate_codename("  ")
+
+
+def test_a_task_id_in_another_letter_case_names_the_stored_task(
+    tmp_path: Path,
+) -> None:
+    """A file system that ignores case finds ``task-1`` as ``TASK-1``: both
+    spellings resolve to the stored ID, so they share one lock."""
+    service = WorkflowService(Storage(tmp_path))
+    tasks = service.tasks
+    (tmp_path / ".ww/tasks/TASK-1/api").mkdir(parents=True)
+    (tmp_path / ".ww/tasks/TASK-1/state.json").write_text("{}", encoding="utf-8")
+    (tmp_path / ".ww/tasks/TASK-1/api/state.json").write_text("{}", encoding="utf-8")
+    if not tasks.task_exists("task-1"):
+        pytest.skip("this file system tells letter case apart")
+
+    assert resolve_task(tasks, "task-1") == "TASK-1"
+    assert resolve_task(tasks, "Task-1/API") == "TASK-1/api"
+    assert resolve_task(tasks, "TASK-1") == "TASK-1"

@@ -44,12 +44,16 @@ from .usage import (
 class CodexHooks(HookProtocol):
     settings_file = ".codex/hooks.json"
     user_settings_file = "~/.codex/hooks.json"
-    registrations = (Registration("SessionStart", "session-start"),)
+    registrations = (
+        Registration("SessionStart", "session-start"),
+        Registration("Stop", "stop"),
+    )
 
     def parse(self, event: HookEvent, payload: dict[str, Any]) -> HookPayload:
         return HookPayload(
             directory=path_value(payload.get("cwd")),
             source=text_value(payload.get("source")),
+            session=text_value(payload.get("session_id")),
         )
 
 

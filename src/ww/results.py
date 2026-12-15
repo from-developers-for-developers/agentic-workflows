@@ -88,6 +88,10 @@ class ItemUpdateResult:
     item: WorkItem
 
 
+# The step state of a task that has direct work and has never run a workflow.
+DIRECT_WORK_ONLY = "direct work only"
+
+
 @dataclass(frozen=True)
 class TaskStatus:
     """Compact, current-state view for a workflow task."""

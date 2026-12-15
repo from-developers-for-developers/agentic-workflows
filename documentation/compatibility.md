@@ -84,7 +84,9 @@ Finish that task with the ww named, or reset it, before upgrading further.
 | rule dispute log | `.ww/rule-disputes.json` | `schema_version` |
 | rule stats | `.ww/rules/stats.json` | `schema` |
 | feedback store | `.ww/feedback.json` | `schema` |
-| run report | `.ww/debug/<id>.json`, `.ww/feedback/<id>.json` | `schema` |
+| run report | `.ww/feedback/<id>.json`; an older ww's `.ww/debug/<id>.json`, converted to a debug report when read | `schema` |
+| debug report | `.ww/debug/<id>.md`, in the first line's metadata comment | `schema` |
+| review state | `.ww/reviews.json` | `schema` |
 
 Every format is at schema 1 except the plan snapshot, at schema 2: its plan
 items' `artifact_dependency` became the list `artifact_dependencies` when
@@ -493,8 +495,7 @@ installed ww together with the operator:
 4. `verify` runs `ww migrate --check --deprecations` and `ww lint` again and
    reports what is left.
 
-It runs in the current checkout with `runtime: single` and is
-`restartable`. Like the setup workflows, it creates no branch, worktree or
+It runs in the current checkout with `runtime: single`. Like the setup workflows, it creates no branch, worktree or
 commit: the changed configuration files are left uncommitted for the
 operator to review and commit. Start it as any workflow, for example
 `ww start MIGRATE-1 --workflow ww-migrate --agent claudecode`.

@@ -262,11 +262,17 @@ class CheckoutFiles:
 
     def is_file(self, path: str) -> bool:
         self.looked_at[path] = None
-        return (self.directory / path).is_file()
+        try:
+            return (self.directory / path).is_file()
+        except (OSError, ValueError):
+            return False
 
     def is_dir(self, path: str) -> bool:
         self.looked_at[path] = None
-        return (self.directory / path).is_dir()
+        try:
+            return (self.directory / path).is_dir()
+        except (OSError, ValueError):
+            return False
 
     def listing(self, directory: str) -> Iterable[str]:
         self.looked_at[directory] = None
@@ -399,6 +405,8 @@ def _named(path: str, data: Any, source: ConfigFiles) -> Iterator[str]:
     base = posixpath.dirname(path)
     for value in _strings(data):
         for candidate in (value, *ROOT_REFERENCE.findall(value)):
+            if not _may_name_a_file(candidate):
+                continue
             for relative in dict.fromkeys((candidate, posixpath.join(base, candidate))):
                 found = normalized(relative)
                 if found is None:
@@ -411,27 +419,60 @@ def _named(path: str, data: Any, source: ConfigFiles) -> Iterator[str]:
                     )
 
 
-def _commands(data: Any, location: str) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Every mapping in ``data`` that is a command, with where it is."""
+def _commands(
+    data: Any, location: str, seen: set[int] | None = None
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Every mapping in ``data`` that is a command, with where it is.
+
+    A container YAML aliases share is walked once, at its first location:
+    walking it once per path grows exponentially with nested aliases.
+    """
+    seen = set() if seen is None else seen
+    if isinstance(data, (dict, list)):
+        if id(data) in seen:
+            return
+        seen.add(id(data))
     if isinstance(data, dict):
         if any(key in data for key in _COMMAND_KEYS):
             yield location, data
             return
         for key, value in data.items():
-            yield from _commands(value, f"{location}.{key}" if location else str(key))
+            yield from _commands(
+                value, f"{location}.{key}" if location else str(key), seen
+            )
     elif isinstance(data, list):
         for index, value in enumerate(data):
-            yield from _commands(value, f"{location}[{index}]")
+            yield from _commands(value, f"{location}[{index}]", seen)
 
 
-def _strings(data: Any) -> Iterator[str]:
+def _strings(data: Any, seen: set[int] | None = None) -> Iterator[str]:
+    """Every string in ``data``, keys included; shared containers once."""
+    seen = set() if seen is None else seen
     if isinstance(data, str):
         yield data
-    elif isinstance(data, dict):
+        return
+    if not isinstance(data, (dict, list)) or id(data) in seen:
+        return
+    seen.add(id(data))
+    if isinstance(data, dict):
         for key, value in data.items():
             if isinstance(key, str):
                 yield key
-            yield from _strings(value)
-    elif isinstance(data, list):
+            yield from _strings(value, seen)
+    else:
         for value in data:
-            yield from _strings(value)
+            yield from _strings(value, seen)
+
+
+# Longer than any path a file system takes: prose, not a file name.
+_PATH_LIMIT = 1024
+
+
+def _may_name_a_file(value: str) -> bool:
+    """Whether ``value`` could be a relative path at all, before asking the disk."""
+    return (
+        0 < len(value) <= _PATH_LIMIT
+        and "\n" not in value
+        and "\0" not in value
+        and all(len(part) <= 255 for part in value.split("/"))  # noqa: PLR2004
+    )

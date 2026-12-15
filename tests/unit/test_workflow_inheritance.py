@@ -18,7 +18,7 @@ HOTFIX = """hooks:
         - prepare: Prepare the branch.
 workflows:
   - hotfix: Fix a bug on main.
-    restartable: true
+    explicit: true
     runtime: single
     hooks:
       after_complete:
@@ -47,7 +47,7 @@ def test_an_heir_copies_steps_hooks_and_settings(tmp_path: Path) -> None:
     assert bugfix.inherits == "hotfix"
     assert bugfix.description == "Fix a bug on dev."
     assert (bugfix.steps, bugfix.hooks) == (hotfix.steps, hotfix.hooks)
-    assert (bugfix.restartable, bugfix.runtime) == (True, "single")
+    assert (bugfix.explicit, bugfix.runtime) == (True, "single")
     # The global hook written for hotfix runs for its heir as well.
     plan = compile_workflow_plan(configuration, tmp_path, "bugfix", "codex")
     # So does the copied workflow hook, after every step.
@@ -68,12 +68,12 @@ def test_an_heir_s_own_settings_replace_the_copied_ones(tmp_path: Path) -> None:
         tmp_path,
         HOTFIX
         + "  - bugfix: ~\n    inherit: hotfix\n    runtime: auto\n"
-        + "    restartable: false\n",
+        + "    explicit: false\n",
     )
     bugfix = configuration.workflows_by_name["bugfix"]
 
     assert bugfix.description == "Fix a bug on main."
-    assert (bugfix.runtime, bugfix.restartable) == ("auto", False)
+    assert (bugfix.runtime, bugfix.explicit) == ("auto", False)
 
 
 def test_explicit_visibility_inherits_through_workflows_and_structures(
@@ -160,8 +160,8 @@ def test_a_recommendation_is_inherited_unless_cleared(tmp_path: Path) -> None:
     configuration = _load(
         tmp_path,
         HOTFIX.replace(
-            "    restartable: true\n",
-            "    restartable: true\n    recommended_next_workflow: merge\n",
+            "    explicit: true\n",
+            "    explicit: true\n    recommended_next_workflow: merge\n",
         )
         + "  - bugfix: ~\n    inherit: hotfix\n"
         + "  - quiet: ~\n    inherit: hotfix\n    recommended_next_workflow: ~\n"
@@ -182,7 +182,7 @@ def test_an_unknown_recommendation_is_rejected(tmp_path: Path) -> None:
         _load(
             tmp_path,
             HOTFIX.replace(
-                "    restartable: true\n", "    recommended_next_workflow: nowhere\n"
+                "    explicit: true\n", "    recommended_next_workflow: nowhere\n"
             ),
         )
 

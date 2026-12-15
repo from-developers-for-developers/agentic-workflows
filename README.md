@@ -297,16 +297,28 @@ one:
   assignment uses `--role worker`.
 
 A request no workflow fits is direct work: the agent does it exactly as it
-would without ww, then registers it with `./ww record <task> --summary "..."`,
-and ww keeps the summary and the commits it finds for it. Questions and other
+would without ww and commits as usual. With ww's hooks installed, ww registers
+the session's commits as direct work by itself; otherwise the agent runs
+`./ww record <task> --summary "..."`, and ww keeps the summary and the commits
+it finds for it. Questions and other
 read-only work never start a task. The agent first runs `./ww lookup` with the
-task you named, however you wrote it (`12345` finds `FOOBAR-12345`), and asks
-you nothing unless the request clearly matches a workflow, in which case it
-offers that workflow or "just do it, register afterwards". Say `/noww` when
-you want the agent to leave ww out.
+task you named, however you wrote it (`12345` finds `FOOBAR-12345`). For a new
+request that names a ticket or clearly matches a workflow, and is more than a
+small change, it asks once whether to run that workflow or just do it; a
+follow-up on a task
+whose workflow has finished, any small change, and every change after the
+session's first direct work is direct work. Name a
+workflow or say "just do it" to choose yourself, and `/noww` when you want the
+agent to leave ww out.
 
 If you would rather open the task yourself — to pin an external ticket key, or
 to hand a prepared task to an agent — the same command works typed in.
+
+For a workflow made entirely of automated steps and hooks, you can run it
+yourself with one terminal command, for example `./ww run release`. ww checks
+the whole plan first, then runs it and records the result under a new task ID;
+add `--verbose` to see each command, its output and every step ww takes.
+[Terminal workflow runs](documentation/features.md#run-an-automated-workflow-from-the-terminal)
 
 ### 5. Let it run, and watch what it does
 
@@ -376,13 +388,18 @@ stale points. See [feedback learning](documentation/features.md#learning-from-op
 for commands and examples.
 
 Two further switches in `ww.json`, off by default, keep local run reports:
-`debug.collect` asks the agent at the end of each run how ww itself behaved and
-keeps the answer under `.ww/debug/`, redacted to ww-related data only, and
-`feedback.collect` asks how well the workflow was composed, kept under
-`.ww/feedback/`. Nothing leaves the machine by itself and ww never asks to
-send it: with `debug.report` on, your own `./ww debug report` publishes a
-debug record to ww's GitHub issues after showing it and asking, and the
-`ww-workflow-feedback` skill reviews the feedback with you. See [collecting debug info and workflow
+`debug.collect` has the agent, at the end of each run, ask you whether
+anything about ww itself is worth a debug report, and writes one only on your
+yes: a Markdown file under `.ww/debug/` that names your workflows, steps,
+handlers and rules only by placeholders (`workflow-a`, `step-1`, ...).
+`./ww debug list` and `./ww debug show <id>` let you read one and hand it to
+ww's developers yourself; under the `auto` runtime a cheap worker first
+checks it for anything that may not be shared. `feedback.collect` asks how
+well the workflow was composed, kept under `.ww/feedback/`, and the
+`ww-workflow-feedback` skill reviews it with you. ww sends nothing anywhere. Once 5 debug
+records, workflow feedback records or feedback candidates have piled up since
+their last review, the workflow-complete page suggests the skill that reviews
+them; decline it and that suggestion waits 5 more completed runs. See [collecting debug info and workflow
 feedback](documentation/features.md#collecting-debug-info-and-workflow-feedback).
 
 ### Runtimes: who actually performs a step
@@ -668,7 +685,9 @@ scripts/test
 `scripts/test` creates or reuses `.venv` with a Python version supported by
 `pyproject.toml`, repairs a partial development install, then runs ruff, mypy
 and the test suite. Set `WW_PYTHON` to choose the interpreter for a new
-environment. It preserves existing environments when setup fails.
+environment, and `WW_VENV` to use an environment elsewhere than `.venv`, such as
+a sandbox's own beside the host's. The checks always import the checkout's own
+`src`. It preserves existing environments when setup fails.
 
 Pushes to `dev` run the same checks in CI and publish nothing; releases are
 published from `main`. See

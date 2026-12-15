@@ -135,6 +135,28 @@ def test_completion_waits_for_an_answer_for_each_map_and_file(tmp_path: Path) ->
     assert (entry.task_id, entry.description) == ("TASK-1", "Add the Claude adapter")
 
 
+def test_a_completion_refused_after_the_maps_check_adds_no_task(
+    tmp_path: Path,
+) -> None:
+    service = _project(tmp_path)
+    _to_update_maps(service, tmp_path)
+    answered = "## Feature maps\nagents: updated\nsrc/billing.py: not feature code\n"
+
+    # The maps are answered for; a later check still refuses the completion.
+    with pytest.raises(StateError, match="report a rule selection"):
+        service.complete(
+            "TASK-1",
+            artifact=answered,
+            summary_for_next="Done.",
+            rule_selection=("style",),
+        )
+
+    assert read_task_list(tmp_path, "agents") == ()
+    service.complete("TASK-1", artifact=answered, summary_for_next="Done.")
+    [entry] = read_task_list(tmp_path, "agents")
+    assert (entry.task_id, entry.description) == ("TASK-1", "Add the Claude adapter")
+
+
 def test_completion_waits_for_every_pointer_of_a_touched_map(tmp_path: Path) -> None:
     service = _project(tmp_path)
     _to_update_maps(service, tmp_path)

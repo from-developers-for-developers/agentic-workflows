@@ -62,6 +62,7 @@ from ww.results import (
     InitializationResult,
     ResetResult,
 )
+from ww.reviews import SNOOZE_RUNS
 from ww.runtimes import requested_setting
 
 Lines = list[str]
@@ -517,6 +518,8 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
                 "```",
             ]
         )
+    _debug_report_check(lines, instruction)
+    _review_suggestions(lines, instruction)
     if instruction.handoff:
         lines.extend(["", f"Handoff: `{instruction.handoff}`"])
     if instruction.parent_task_id is not None:
@@ -534,6 +537,65 @@ def _completed(lines: Lines, instruction: Instruction) -> None:
     elif instruction.control == "handoff_manager":
         lines.extend(["", "Control is with the manager for final reporting."])
     _recommendation(lines, instruction)
+
+
+def _debug_report_check(lines: Lines, instruction: Instruction) -> None:
+    """Have the manager start the sensitivity check of the run's debug report."""
+    if instruction.debug_report_check is None:
+        return
+    report, command = instruction.debug_report_check
+    lines.extend(
+        [
+            "",
+            f"This run wrote the debug report `{report}`, on the operator's yes. "
+            "Before your final report, check it for anything that may not be "
+            "shared: start ww's `ww-check-debug-report` workflow with the "
+            "command below and follow its pages. Its `review` step goes to a "
+            "separate worker on the cheapest model with low reasoning, which "
+            "flags the report with a warning if it finds project-identifying "
+            "or sensitive content. Tell the operator the verdict; `"
+            + f"{ww_command()} debug show {report}` prints the report.",
+            "",
+            "```console",
+            command,
+            "```",
+        ]
+    )
+
+
+def _review_suggestions(lines: Lines, instruction: Instruction) -> None:
+    """Suggest reviewing gathered feedback that piled up; the operator decides."""
+    if not instruction.review_suggestions:
+        return
+    lines.extend(
+        [
+            "",
+            "Gathered feedback has piled up since its last review. Optionally, "
+            "suggest these reviews to the operator in your final report; run "
+            "none of them on your own:",
+            "",
+        ]
+    )
+    lines.extend(
+        f"- {suggestion.unreviewed} unreviewed {suggestion.entries}: the "
+        f"`{suggestion.skill}` skill reviews them."
+        for suggestion in instruction.review_suggestions
+    )
+    lines.extend(
+        [
+            "",
+            "If the operator declines one, record it with that kind's command "
+            f"below, which snoozes its suggestion for the next {SNOOZE_RUNS} "
+            "completed runs:",
+            "",
+            "```console",
+            *(
+                suggestion.decline_command
+                for suggestion in instruction.review_suggestions
+            ),
+            "```",
+        ]
+    )
 
 
 def _recommendation(lines: Lines, instruction: Instruction) -> None:
@@ -856,7 +918,17 @@ def _task_requirements(lines: Lines, instruction: Instruction) -> None:
     if amendments:
         lines.extend(["", "Amendments to the requirements, oldest first:", ""])
         lines.extend(
-            f"- {entry.at} · {entry.role}: {entry.text}" for entry in amendments
+            f"- {entry.at} · {entry.role}: {entry.text}"
+            + (
+                " (arrived after ww accepted the completion of "
+                + ", ".join(f"`{step}`" for step in entry.not_reflected_in)
+                + "; not reflected in "
+                + ("its artifact" if len(entry.not_reflected_in) == 1 else "theirs")
+                + ")"
+                if entry.not_reflected_in
+                else ""
+            )
+            for entry in amendments
         )
 
 

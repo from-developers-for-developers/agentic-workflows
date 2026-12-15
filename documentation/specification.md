@@ -151,6 +151,15 @@ overriding an explicit request, and does not change configuration or execution
 order. `discover` Markdown omits the rules notice (`rules_notice` stays in
 JSON and in task instructions).
 
+`discover --handlers --json` reports `guidance`, `show` (the command that shows
+one handler) and `handlers`, one `{name, kind, summary}` per root handler in
+declaration order. `kind` is `agent`, `command`, `extension` or `group`;
+`summary` is the description's first sentence, or the handler's commands, or
+its members, cut at 100 characters. Handoffs, child runs and handlers with
+none of these are left out. `discover --handlers <name> --json` reports one
+handler as `{name, kind, description, commands, members}`; an unknown name is
+an error that lists the known ones.
+
 ```yaml
 # ~/.config/ww/ww.yaml
 handlers:
@@ -309,7 +318,6 @@ Each item in `workflows` accepts:
 | `explicit` | boolean | no | Default `false`; every step inherits it unless it or an enclosing step sets its own; see the step key. |
 | `hooks_from` | string | no | The workflow whose global hooks this one runs with: a global hook filtered with `workflows` applies here when its filter admits this workflow's own name or the named workflow, so this workflow takes that lane's branch, worktree and commit handling. Extensions receive the lane as `ExtensionContext.lane` and key per-workflow settings by it: `ww/git` takes the lane's `branch_name_formats` and `base_branches` entries, while its records and `{{ww.task.workflow}}` keep the workflow's own name and `{{ww.task.lane}}` gives its formats and argv base-branch commands the lane. Rule groups and modes filtered with `workflows` keep matching the workflow's own name only: they are the lane's conventions, not its handling. Must name another workflow that has no `hooks_from` of its own. Set it in the workflow definition in `ww.yaml`. The plan freezes it, so a run keeps its lane. |
 | `needs_hooks_from` | boolean | no | The workflow refuses to run until `hooks_from` is set: `start` (before a bootstrap request is opened), a handoff to it, and a replan of a run whose recompiled workflow lacks it (a `plan_changed` refusal). The message names `hooks_from` in the workflow definition in `ww.yaml`. Defaults to `false`. |
-| `restartable` | boolean | no | A new `start` of this workflow while its previous run is unfinished abandons that run and opens a new one; the abandoned run stays in the task's history. Without it, a task with an unfinished run refuses another start. An unfinished run of a different workflow is never abandoned this way. Defaults to `false`. |
 | `readonly` | boolean | no | The run changes nothing: it checks code against rules and reports what breaks them. Every page tells the manager and workers to read and run commands only; `complete` refuses a step whose tree changed; rules apply to the branch's change set or to files a rule selection names; failures are reported instead of repaired; hooks that write, such as `ww/git`'s branch, worktree and commit hooks, are left out. Inherited through `inherit` like any setting; the plan freezes it. See [Readonly workflows](#readonly-workflows). Defaults to `false`. |
 | `manual` | boolean | no | The workflow is started only when the operator names it; `discover` leaves it out (the `workflows` catalog still lists it, with `manual: true`), and `start` accepts it unchanged. Never inherited through `inherit`: a copy is listed unless it sets `manual` itself. Defaults to `false`. |
 | `inherit` | workflow name | no | Copy that workflow completely: steps, workflow hooks, and every setting. The workflow's own keys other than `steps` and `hooks`, which it may not declare, replace the copied values. A global hook filtered to the inherited workflow also runs for this one. Chains are allowed; a cycle or unknown name is an error. |
@@ -366,8 +374,11 @@ requirements with a link to `ww requirements`.
 off by name; a same-named workflow in a YAML configuration replaces the bundled
 one. `executable` selects the command printed for the project and run by the
 `./ww` launcher. `runtime` defaults `start` when neither the command nor the
-workflow sets one. `update_check` controls update notices. `debug` and
-`feedback` enable the optional local run reports. `usage` controls token
+workflow sets one. `update_check` controls update notices. `debug.collect` and
+`feedback.collect` enable the optional local run reports: a debug report
+written only on the operator's yes, in placeholders, and workflow feedback;
+the former `debug.report` switch is dropped by the `debug-report` settings
+migration. `usage` controls token
 usage read from the agents' session logs: `false` switches it off,
 `log_roots` adds directories to look for logs in, and `prices` gives each
 model's price in dollars per million tokens of each kind (see `ww usage` in
@@ -394,7 +405,7 @@ shape written by `init`:
   "update_check": true,
   "feedback_learning": true,
   "feature_maps": false,
-  "debug": {"collect": false, "report": false},
+  "debug": {"collect": false},
   "feedback": {"collect": false},
   "usage": {"enabled": true, "log_roots": [], "prices": {}},
   "task_format": "TASK-{{uuid}}",
@@ -442,9 +453,10 @@ The built-in workflows:
 | `ww-rules-from-artifacts` | `onboarding.yaml` | Proposes rules from past artifacts of chosen steps. |
 | `ww-map-features` | `feature-maps.yaml` | Writes feature maps for the project's features, or refreshes stale ones; changes nothing outside `.ww/features/` and ends with a passing `ww features check`. |
 | `ww-automate` | `onboarding.yaml` | Proposes a script and its handler for a step's mechanical work. |
-| `ww-scriptize-rules` | `scriptize.yaml` | Scriptizes every rule with no check yet into checks, built and proven on a branch of its own from the required `ww/git` default base, following its worktree settings; automatic Git hooks, `restartable`. |
-| `ww-check-rules` | `check-rules.yaml` | Checks the branch's changes, or the files the request names, against the project's rules and reports what breaks them; `readonly`, `restartable`. A `scope` step (`select_rules_for: [check]`) chooses the rules and, for existing code, the files; a `check` step carries `rules: ["*"]`. See [Readonly workflows](#readonly-workflows). |
-| `ww-migrate` | `migrate.yaml` | Brings deprecated configuration up to date with the operator: `detect` (`ww migrate --json`, `ww migrate --check --deprecations`), `apply` (`ww migrate --apply`), the interactive `resolve`, where the operator decides each choice (`--choose <id>=<option>`) and manual change, and `verify` (`ww migrate --check --deprecations`, `ww lint`); `runtime: single`, `restartable`, no branch or commit. See [compatibility](compatibility.md#the-ww-migrate-workflow). |
+| `ww-scriptize-rules` | `scriptize.yaml` | Scriptizes every rule with no check yet into checks, built and proven on a branch of its own from the required `ww/git` default base, following its worktree settings; automatic Git hooks. |
+| `ww-check-rules` | `check-rules.yaml` | Checks the branch's changes, or the files the request names, against the project's rules and reports what breaks them; `readonly`. A `scope` step (`select_rules_for: [check]`) chooses the rules and, for existing code, the files; a `check` step carries `rules: ["*"]`. See [Readonly workflows](#readonly-workflows). |
+| `ww-check-debug-report` | `check-debug-report.yaml` | The sensitivity check of one local debug report, started by the manager when an `auto` run's workflow-complete page asks for it; `readonly`, `manual`, `runtime: auto`. Its `review` step (`model: cheapest`, `reasoning: low`) reads the report named in the requirements and records `ww debug flag <id> --warning "<what may not be shared>"` or `--clean`. Never asked for a debug report itself. See the features guide, [The sensitivity check](features.md#the-sensitivity-check). |
+| `ww-migrate` | `migrate.yaml` | Brings deprecated configuration up to date with the operator: `detect` (`ww migrate --json`, `ww migrate --check --deprecations`), `apply` (`ww migrate --apply`), the interactive `resolve`, where the operator decides each choice (`--choose <id>=<option>`) and manual change, and `verify` (`ww migrate --check --deprecations`, `ww lint`); `runtime: single`, no branch or commit. See [compatibility](compatibility.md#the-ww-migrate-workflow). |
 
 `onboarding.yaml` also declares the documents `project` (`scope: project`,
 `path: .ww/project.md`) and
@@ -580,10 +592,24 @@ a workflow; registering it creates the task directory.
 ]
 ```
 
-`source` is `agent` for an entry made by `record` and `reconciled` for one ww
-made itself. `commits` may be empty. The storage adapter reads and appends
+`source` is `agent` for an entry made by `record`, `reconciled` for one ww
+made itself on a manager page, and `session` for one the `stop` hook made from
+the session's commits. `commits` may be empty. The storage adapter reads and appends
 entries (`read_direct_work`, `append_direct_work`); removing the task removes
 the file.
+
+**`lookup --json`** carries `workspace` for a direct change: `null` unless
+ww/git is configured with `separate_branch` or `worktrees`, else `{state,
+branch, path, open, commit_format}`. `state` is `current` when the root
+checkout is on the branch `branches.jsonl` last recorded for the task,
+`worktree` when that record's `worktree` directory exists, and `ask`
+otherwise, with `open` the command
+`ww extension ww/git open-task-workspace <task> [<lane>]`, which runs
+`start-task-branch` and then `create-worktree` for the task outside any run
+(the lane's, else the `default`, branch format and base branch) and records
+the branch with no `workflow`. `commit_format` is ww/git's `commit_format`
+with the task ID and `<message>` filled in, or `null` when it holds other
+placeholders.
 
 **`record <task> --summary "<text>"`** appends one `agent` entry and prints it
 with `--json`. The task ID is checked like any other and need not have a run.
@@ -603,6 +629,39 @@ ww finds the commits itself; the agent never lists them:
   SHA is recorded twice. Anything git cannot answer, such as a deleted branch
   or a default base that is not a branch name, yields an empty list; the
   entry is still recorded.
+
+**Session registration.** With ww's hooks installed, `session-start` writes
+`.ww/sessions/<agent>/<session>.json` (`agent`, `session`, `directory` as the
+repository's top level, `started_at`, `head`, `checked_at`, `task_id`,
+`authored`) when the agent sends a session ID (`session_id`; Cursor's
+`conversation_id`), and a resumed session keeps it. It writes none, and its
+decision says why, without a session ID, outside a git checkout with a
+commit, without a `user.email`, or with an `explicit` `task_format`; the
+session line then says nothing of registration. Records untouched for 30 days
+are removed when a session begins.
+
+`stop` reads the time, then `HEAD`, and lists
+`git log --first-parent <head>..HEAD` in `directory`. It keeps the commits
+whose committer email is the local `user.email`, whose author date is at or
+after `checked_at`, whose author date and subject are not in `authored`, that
+are neither in `commits.jsonl` nor in any task's `direct-work.json`, and whose
+commit date falls in no window of a run working in `directory`: from its
+creation to its last update, plus 12 hours while it is not closed. Each kept
+commit goes to the task whose ID its message names, when ww holds that task,
+which then becomes the session's; the others go to the session's task: the
+one an `agent` entry holding a session commit belongs to, else `task_id`,
+else a new ID from `task_format`, checked and appended under that ID's lock.
+Consecutive commits for one task form one `session` entry; a checkout on a
+task branch recorded in `branches.jsonl` uses that task in place of
+`task_id`. Then, for every local branch whose tip differs from `tips` and that
+`branches.jsonl` records for a task, other than the checkout's own, `stop`
+appends the commits `record`'s branch search finds for that task, committed
+since `started_at`, as one `session` entry on it. `stop` then stores `head`,
+`checked_at`, `task_id`, the last 200 `authored` keys and `tips`, every local
+branch's tip. A
+`stop` for a session without a record writes one and registers from there.
+The hooks do nothing of this where ww is disabled or `on_request`; each call's
+decision is in the audit log.
 
 **Reconciliation.** `instruction <task> --role manager` runs the same search
 before it builds the page. When it finds commits ww had not seen, it appends
@@ -1772,6 +1831,45 @@ shell: grep -l TODO $WW_STEP_CHANGED_FILES || true
 assert: [empty]
 ```
 
+## Abandoning a run
+
+A task has at most one open run. `start` on a task whose run is neither
+`completed` nor `abandoned` is refused, naming the run, `instruction <task>
+--role manager` to continue it, and `--abandon-open-run`. With that flag,
+whatever the run's workflow, it abandons that run before the new one opens:
+
+1. It refuses, unless `--keep-uncommitted` is given, when `git status
+   --porcelain` in the run's workspace (its recorded working directory, else
+   the root) lists any path, naming them. The agent asks the operator whether
+   to commit them, set them aside, discard them or keep them for the new run.
+2. It appends the run plan's `abandon_items` after its items, with fresh
+   records under the operation scope `<run scope>:abandon`, moves the cursor
+   to the first, clears what the run waited on (active item, input request,
+   assignment, pending goto, operator pause, error) and sets
+   `abandoned_by` to the starting workflow.
+3. It runs them as `next` runs automatic items. When the cursor reaches the
+   end, the run's status becomes `abandoned` and `last_error`
+   `abandoned by a new start of '<workflow>'`. With `debug.collect` or
+   `feedback.collect` on, `abandon_items` end with the report items a finished
+   run asks for, compiled with `role: manager` after the hooks: `assess-ww`
+   (providing `debug_report`, `none` or the report the operator agreed to)
+   and `assess-abandoned-workflow` (providing `feedback_problems` and
+   `feedback_improvements`), for a workflow that does not hand off. The
+   start then stops at the first, outside the task lock, and returns the
+   page `next` gives for it with a notice that the run is being abandoned for
+   the starting workflow; another start shows it again. When the last is
+   completed, the run is abandoned and its run reports are written as a
+   completed run's are.
+4. A hook that fails leaves the run `failed` (or `interrupted`) on that item,
+   and the start is refused naming the error, `next <task> --retry` and
+   `next <task> --force --reason`. Either one runs the rest; the run is then
+   abandoned and the start can be made again. While `abandoned_by` is set, a
+   start does not run the hooks again or check the workspace.
+
+Every earlier record is kept. A command addressed to an abandoned run is
+refused with `run '<run>' of task '<task>' was abandoned by a later start;
+work on the current run`; its page shows `## Run abandoned`.
+
 ## Hooks
 
 A hooks mapping (workflow hooks; the agent's own hooks are `ww hook`, see
@@ -1782,6 +1880,7 @@ agent-hooks.md) accepts these lifecycle phases, each containing a list:
 - `before_complete`
 - `after_complete`
 - `before_complete_workflow`
+- `before_abandon_workflow`
 
 Each hook entry accepts one handler form and optional filters:
 
@@ -1804,10 +1903,17 @@ path. Exact paths take precedence, so `steps: [code-review]` selects a top-level
 slash-separated path such as `plan-and-fix/fix` to target one specific substep.
 Items substeps are compiled once, so their path is the plain step path, for
 example `review/fix`.
-`before_start_workflow` and `before_complete_workflow` are workflow boundaries:
-they run once per workflow in global then workflow order and cannot be declared
-at step scope. The completion boundary follows every step's `after_complete`
-hooks and precedes the built-in workflow summary and any handoff transition.
+`before_start_workflow`, `before_complete_workflow` and
+`before_abandon_workflow` are workflow boundaries: they run once per workflow
+in global then workflow order and cannot be declared at step scope. The
+completion boundary follows every step's `after_complete` hooks and precedes
+the built-in workflow summary and any handoff transition.
+`before_abandon_workflow` runs only when a later `start` on the task abandons
+the run (see [Abandoning a run](#abandoning-a-run)). It is compiled into the
+plan's `abandon_items`, not its `items`, and must be automatic: a command or
+an extension handler that provides no value, with no `on_failure: fix`,
+workflow transition or child workflow; anything else is a configuration error
+naming the hook.
 The other phases run in global, workflow, then step order for each matching step.
 
 For one action, put the shared [handler keys](#handlers) directly on the hook.
@@ -2441,6 +2547,16 @@ step and do not provide a general repetition mechanism.
 
 `next --force` applies to failed or interrupted recovery,
 including check waivers; it cannot terminate ordinary running work.
+`next --skip --reason "<why>" [--artifact "<result>"]` passes over the current
+item in any state, after the operator confirms it: a step together with the
+rest of its own work (its completion hooks, substeps and assessment outcomes),
+or a hook alone. Nothing of it runs, no outcome is asked and no goto is taken;
+each skipped record is completed with the reason as its result, and the
+current item keeps the given artifact, if any. A skip ends the open
+assignment, and returns the page for the next item without beginning it. It
+is refused at an assessment waiting for its outcome, at a repeat limit, on a
+rule verifier or its repair, on an items or children collection, and on a
+child workflow that has begun.
 
 Task documents and execution state use schema 1; plan snapshots use schema
 2, and a run an older ww started is migrated as it loads.

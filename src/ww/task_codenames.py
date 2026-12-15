@@ -88,13 +88,38 @@ def resolve_task(tasks: TaskStorageAdapter, reference: str) -> str:
     ``TASK-64``. Anything else is returned unchanged, for the command to
     accept or refuse as a task ID.
     """
-    if not reference or tasks.task_exists(reference):
+    if not reference:
         return reference
+    if tasks.task_exists(reference):
+        # On a file system that ignores letter case, ``task-62`` exists when
+        # ``TASK-62`` does: name the task as it is stored, so both lock and
+        # read the same task.
+        return _stored(tasks, reference)
     head, separator, rest = reference.partition("/")
     owner = codename_owner(tasks, head)
     if owner is None:
         return reference
     return f"{owner}/{rest}" if separator else owner
+
+
+def _stored(tasks: TaskStorageAdapter, reference: str) -> str:
+    """``reference`` spelled as the task it names is stored."""
+    head, separator, rest = reference.partition("/")
+    tops = tasks.task_ids()
+    if head in tops:
+        top = head
+    else:
+        folded = head.casefold()
+        top = next((each for each in tops if each.casefold() == folded), head)
+    if not separator:
+        return top
+    child = f"{top}/{rest}"
+    children = tasks.child_task_ids(top)
+    if child in children:
+        return child
+    return next(
+        (each for each in children if each.casefold() == child.casefold()), child
+    )
 
 
 def set_codename(

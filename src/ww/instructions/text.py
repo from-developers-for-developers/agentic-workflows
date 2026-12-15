@@ -54,6 +54,8 @@ def _stage(item: PlanItem | None) -> str | None:
         return "Before Workflow Start hook"
     if item.phase == "before_complete_workflow":
         return "Before Workflow Completion hook"
+    if item.phase == "before_abandon_workflow":
+        return "Before Run Abandonment hook"
     return item.phase.replace("_", " ").title() + " hook"
 
 

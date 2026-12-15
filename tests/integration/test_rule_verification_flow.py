@@ -945,3 +945,95 @@ def test_next_no_longer_takes_rule_decisions(
         with pytest.raises(SystemExit):
             main(["--root", str(root), "next", "TASK-1", *flags])
         assert "unrecognized arguments" in capsys.readouterr().err
+
+
+PARALLEL = f"""workflows:
+  - name: task
+    steps:
+      - name: review
+        description: Merge the reviews.
+        parallel: true
+        rules:
+          - {CLI}
+        steps:
+          - security: Review for security issues.
+          - quality: Review readability and tests.
+      - check: Check it.
+"""
+
+
+def test_a_parallel_step_s_verifier_is_a_plain_step(tmp_path: Path) -> None:
+    root = _project(tmp_path, PARALLEL)
+    service = _started(root)
+    service.next("TASK-1")
+    for branch in ("security", "quality"):
+        service.complete_branch("TASK-1", branch, f"# {branch}\n\nNo findings.")
+    (root / "app.py").write_text("print(1)\n", encoding="utf-8")
+
+    held = service.complete("TASK-1", artifact="Merged.", summary_for_next="Merged.")
+
+    # The verifier judges the rules; it never runs the step's branches.
+    assert held.item_name == "review-verify-1"
+    assert held.parallel_branches == ()
+    assert "### Parallel branches" not in _markdown(held)
+    done = _report(service, {**PASS, "id": "review/1"})
+    assert done.item_name == "check"
+    state, _ = service.load("TASK-1")
+    review = next(each for each in state.steps if each.path == "review")
+    assert review.status == "completed"
+
+
+def test_forcing_past_a_failed_verifier_records_the_step_without_its_rules(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    service = _started(root, runtime="auto")
+    service.next("TASK-1", caller_role="manager")
+    (root / "app.py").write_text("print(1)\n", encoding="utf-8")
+    service.complete(
+        "TASK-1",
+        artifact="Built.",
+        summary_for_next="Built.",
+        caller_role="worker",
+        assignment=assignment_token(service, "TASK-1"),
+    )
+    service.next("TASK-1", caller_role="manager")
+    service.fail(
+        "TASK-1",
+        "the verifier cannot judge this change",
+        caller_role="worker",
+        assignment=assignment_token(service, "TASK-1"),
+    )
+    assert "waive the rules it judges for `develop`" in service.force_target("TASK-1")
+
+    service.next(
+        "TASK-1", caller_role="manager", force=True, force_reason="cannot be judged"
+    )
+    page = service.next("TASK-1", caller_role="manager")
+
+    # The held completion is recorded, not verified again by a new verifier.
+    assert page.item_name == "check"
+    artifact = _artifact(root)
+    assert "## Result\n\nBuilt." in artifact
+    assert "(`develop/1`): cannot be judged" in artifact
+
+
+def test_an_amendment_after_a_held_completion_says_that_step_missed_it(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    service, held = _developed(root)
+    assert held.completion_held is True
+
+    amendment = service.amend("TASK-1", "Also log every greeting.")
+
+    assert amendment.not_reflected_in == ("develop",)
+    _report(service, PASS)
+    page = service.instruction("TASK-1")
+    assert page.item_name == "check"
+    assert (
+        ": Also log every greeting. (arrived after ww accepted the completion of "
+        "`develop`; not reflected in its artifact)"
+    ) in _markdown(page)
+    stored = service.tasks.read_amendments("TASK-1")
+    assert stored[0].not_reflected_in == ("develop",)

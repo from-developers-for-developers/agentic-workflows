@@ -19,9 +19,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import cast
 
-from ww import rule_conversion, rule_writes, run_reports, setup_apply, workflow_update
+from ww import rule_conversion, rule_writes, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
-from ww.agents import HOOK_EVENTS, Agent, AgentRegistry
+from ww.agents import HOOK_EVENTS, Agent, AgentRegistry, HookPayload
+from ww.builtin_workflows import is_builtin
 from ww.config import load_configuration
 from ww.config.composition import compose_configuration
 from ww.config_files import (
@@ -32,10 +33,17 @@ from ww.config_files import (
 )
 from ww.config_snapshots import GIT_EXTENSION, ConfigSnapshots, ConfigSource
 from ww.config_writes import FileWrite
+from ww.debug_reports import PATH as DEBUG_PATH
+from ww.debug_reports import DebugReport
 from ww.defaults import PROJECT_LAUNCHER
 from ww.design_docs import read_design_document
 from ww.direct_work import SHORT_SHA
-from ww.errors import StateError, WwError
+from ww.errors import (
+    UNREADABLE_TASK_ADVICE,
+    StateError,
+    UnreadableTaskError,
+    WwError,
+)
 from ww.executable import printed_executable, project_command, ww_command
 from ww.execution_models import ExecutionState
 from ww.extensions import ExtensionContext, ExtensionRegistry
@@ -87,7 +95,11 @@ from ww.plan import (
     compile_workflow_plan,
 )
 from ww.project_config import ProjectConfig, compose_settings, load_project_config
+from ww.reviews import KINDS as REVIEW_KINDS
+from ww.reviews import SNOOZE_RUNS
+from ww.reviews import render_status as render_review_status
 from ww.rule_disputes import DisputeLog
+from ww.rule_runs import checkout_directory, render_rule_run, run_rules
 from ww.rule_stats import RuleStatsStore, never_applied_rules
 from ww.rule_store import (
     CheckSpec,
@@ -103,12 +115,18 @@ from ww.rule_views import (
     rule_stats_listing,
     rules_listing,
 )
-from ww.run_reports import DEBUG, FEEDBACK, listing, render_listing, render_record
+from ww.run_reports import FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
+from ww.session_work import begin_session, register_session_commits
+from ww.skill_export import (
+    ExportedWorkflow,
+    SkillDirectory,
+    export_skills,
+)
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
 from ww.task_codenames import resolve_task
-from ww.task_ids import bare_request_id
+from ww.task_ids import EXPLICIT_TASK_FORMAT, bare_request_id
 from ww.task_list import render_task_rows, task_ids_in_order, task_rows
 from ww.upgrade import upgrade
 from ww.usage import (
@@ -127,6 +145,7 @@ from ww.workflow_config import (
     NameFilter,
     RuleDefinition,
     WorkflowConfiguration,
+    delegation_requests,
     every_step,
 )
 
@@ -140,7 +159,7 @@ from .catalogs import (
     _catalog_runtimes,
     _catalog_workflows,
 )
-from .discover import render_discover
+from .discover import render_discover, render_handlers
 from .features import FeaturesRequest, features
 from .initialization import (
     _finish_initialization,
@@ -148,6 +167,7 @@ from .initialization import (
     _link_agent_instructions,
     install_agent_hooks,
     install_agent_permissions,
+    installed_skill_directories,
 )
 from .lookup import render_lookup
 from .migrate import migrate_command
@@ -156,14 +176,14 @@ from .prompts import (
     _confirm_force_next,
     confirm_interrupted_retry,
     confirm_operator,
-    confirm_question,
 )
+from .terminal_run import run_terminal
 from .updates import announce, render_updates
 
 _MANAGER_ONLY_COMMANDS = frozenset({"start", "next"})
 # What an agent ww started headless never runs: it is a worker for one step.
 _HEADLESS_REFUSED_COMMANDS = frozenset(
-    {"start", "next", "wait", "launch", "start-child", "reset"}
+    {"start", "run", "next", "wait", "launch", "start-child", "reset"}
 )
 # Discovery, linting, and planning are side-effect free: no task state, artifacts,
 # commands, or execution-log records are created.
@@ -218,10 +238,10 @@ _CHECKOUT_CONFIG_COMMANDS = frozenset(
 # Commands after which the agents' logs hold a finished step's tokens.
 _USAGE_COMMANDS = frozenset({"complete", "fail", "record"})
 # Commands that may open a task run, whose starting facts usage records.
-_RUN_COMMANDS = frozenset({"start", "next", "start-child"})
+_RUN_COMMANDS = frozenset({"start", "run", "next", "start-child"})
 # Commands after which a run may have ended or moved to another commit, so a
 # configuration snapshot may no longer be read by anyone.
-_PRUNING_COMMANDS = frozenset({"next", "complete", "reset", "cleanup", "config"})
+_PRUNING_COMMANDS = frozenset({"run", "next", "complete", "reset", "cleanup", "config"})
 # Commands whose stdout is consumed by a program rather than read, whether or
 # not ``--json`` was passed. An update notice goes to stderr for these, so it
 # never lands in the middle of a document someone is parsing.
@@ -368,6 +388,39 @@ def _agents(context: _Context) -> _Outcome:
         context.storage, context.extensions, context.args.names
     )
     return _Outcome(text, exit_code=0 if ok else 1)
+
+
+def _export_skills(context: _Context) -> _Outcome:
+    """Write one ``ww-start-<workflow>`` skill per workflow ``discover`` lists."""
+    storage, extensions = context.storage, context.extensions
+    configuration = load_configuration(storage.config_path, extensions)
+    known = AgentRegistry.of(extensions).known()
+    directories = []
+    for directory in installed_skill_directories(storage):
+        readers = {
+            agent.name
+            for agent in known
+            if agent.layout is not None and agent.layout.directory == directory
+        }
+        agent = next(iter(readers)) if len(readers) == 1 else None
+        directories.append(SkillDirectory(directory, agent))
+    result = export_skills(
+        storage.root,
+        tuple(directories),
+        tuple(
+            ExportedWorkflow(
+                workflow.name,
+                workflow.description,
+                auto_runtime=bool(delegation_requests(workflow)),
+            )
+            for workflow in configuration.workflows
+            if not workflow.manual and not is_builtin(workflow)
+        ),
+        tuple(agent.name for agent in known),
+        command=ww_command(),
+        explicit_task_id=extensions.task_format() == EXPLICIT_TASK_FORMAT,
+    )
+    return _Outcome(result.render())
 
 
 def _lint(context: _Context) -> _Outcome:
@@ -870,6 +923,44 @@ def _collect_usage(storage: Storage, extensions: ExtensionRegistry) -> None:
         project_collector(storage, extensions).collect()
 
 
+def _verbose_trace(line: str) -> None:
+    """Write one line of ``run --verbose`` to standard error as it happens."""
+    sys.stderr.write(f"ww: {line}\n")
+    sys.stderr.flush()
+
+
+def _run_terminal(context: _Context) -> _Outcome:
+    args = context.args
+    page = run_terminal(
+        context.storage,
+        context.extensions,
+        args.workflow,
+        tuple(args.modes),
+        args.project,
+        args.requirements,
+        args.description,
+        _verbose_trace if args.verbose else None,
+    )
+    if page.status == "completed":
+        text = (
+            _json(page.to_dict())
+            if args.json_output
+            else f"{page.task_id} · {page.workflow} completed.\n"
+        )
+        return _Outcome(text, page.workflow, page.task_id)
+    error = page.error or "Workflow needs operator input"
+    result = _instruction_outcome(page, args.json_output)
+    if not args.json_output and page.recovery_commands:
+        commands = "\n".join(
+            f"{command.action}: {command.command}" for command in page.recovery_commands
+        )
+        result = replace(
+            result,
+            text=f"{page.task_id} · {page.workflow} stopped.\n{error}\n\n{commands}\n",
+        )
+    return replace(result, error=error, exit_code=1)
+
+
 def _start(context: _Context) -> _Outcome:
     args = context.args
     return _instruction_outcome(
@@ -888,6 +979,8 @@ def _start(context: _Context) -> _Outcome:
             fresh_items=args.fresh_items,
             description=args.description,
             codename=args.codename,
+            keep_uncommitted=args.keep_uncommitted,
+            abandon_open_run=args.abandon_open_run,
         ),
         args.json_output,
     )
@@ -914,6 +1007,8 @@ def _next(context: _Context) -> _Outcome:
             reassign=args.reassign,
             replan=args.replan,
             keep_plan=args.keep_plan,
+            skip=args.skip,
+            artifact=args.artifact,
         ),
         args.json_output,
     )
@@ -978,6 +1073,18 @@ def _rules(context: _Context) -> _Outcome:
         return _decline(context, configuration)
     if args.rules_action == "stats":
         return _rule_stats(context, configuration)
+    if args.rules_action == "run":
+        report = run_rules(
+            context.storage,
+            context.extensions,
+            tuple(args.groups),
+            tuple(args.files),
+            checkout_directory(context.storage.root, Path.cwd()),
+        )
+        return _Outcome(
+            _json(report.to_dict()) if args.json_output else render_rule_run(report),
+            exit_code=1 if report.failed else 0,
+        )
     if args.rules_action == "candidates":
         candidates = context.service.rule_candidates(args.task_id)
         return _Outcome(
@@ -1512,106 +1619,82 @@ def _feedback(context: _Context) -> _Outcome:
     return _Outcome("# Operator feedback candidates\n\n" + _json(result))
 
 
-def _show_report(text: str) -> None:
-    sys.stderr.write(text.rstrip("\n") + "\n\n")
-
-
 def _debug(context: _Context) -> _Outcome:
-    """The debug records ww collected about itself: list, show, or report."""
+    """The local debug reports about ww itself: list, show, note or flag."""
     args = context.args
-    store = context.service.run_reports[DEBUG.name]
+    store = context.service.debug_reports
     if args.debug_action == "list":
-        return _Outcome(
-            _json(listing(store)) if args.json_output else render_listing(store)
+        reports = store.reports()
+        if args.json_output:
+            return _Outcome(
+                _json(
+                    {
+                        "path": DEBUG_PATH,
+                        "total": len(reports),
+                        "reports": [report.to_dict(body=False) for report in reports],
+                    }
+                )
+            )
+        return _Outcome(_render_debug_list(reports))
+    if args.debug_action in {"show", "flag"} and not args.record_id:
+        raise StateError(
+            f"debug {args.debug_action} needs a report ID; debug list names them"
         )
     if args.debug_action == "show":
-        if not args.record_id:
-            raise StateError("debug show needs a record ID; debug list names them")
-        record = store.get(args.record_id)
-        return _Outcome(
-            _json(record) if args.json_output else render_record(record, DEBUG)
+        report = store.get(args.record_id)
+        if args.json_output:
+            return _Outcome(_json(report.to_dict()))
+        return _Outcome(f"{report.path}\n" if args.path else report.markdown())
+    if args.debug_action == "flag":
+        if (args.warning is None) == (not args.clean):
+            raise StateError('debug flag needs either --warning "<text>" or --clean')
+        report = store.flag(args.record_id, args.warning)
+        text = (
+            f"Flagged debug report `{report.id}`: {report.warning}\n"
+            if report.warning
+            else f"Debug report `{report.id}` passed its sensitivity check.\n"
         )
-    if args.debug_action == "note":
-        if not args.record_id:
-            raise StateError("debug note needs a record, task or request ID")
-        if not (args.summary or "").strip():
-            raise StateError("debug note needs --summary")
-        noted = context.service.debug_note(
-            args.record_id, summary=args.summary, detail=args.detail
-        )
-        where = (
-            f"kept with the pending events of `{noted['target']}` and in the "
-            f"standalone record `{noted['record']}` until its run completes"
-            if noted["pending"]
-            else f"added to record `{noted['record']}`"
-        )
-        return _Outcome(_json(noted) if args.json_output else f"Note {where}.\n")
-    if not load_project_config(context.storage.project_config_path).debug.report:
-        raise StateError(
-            "debug report is off: set debug.report to true in ww.json to publish "
-            "debug records to ww's GitHub issues"
-        )
-    records = [store.get(args.record_id)] if args.record_id else store.unreported()
-    if not records:
-        text = "No unreported debug records.\n"
-        return _Outcome(_json({"reported": []}) if args.json_output else text)
-    # Every report is shown in full on stderr, so the operator sees exactly
-    # what leaves the machine, and each one is confirmed on its own.
-    outcomes = run_reports.report_records(
-        store,
-        records,
-        confirm=lambda record, method: confirm_operator(
-            "ww debug report",
-            f"send record {record['id']} to ww's GitHub issues "
-            + (
-                "through the gh CLI"
-                if method == "gh"
-                else "by opening the prefilled new-issue page in your browser"
-            ),
-            "Send this report?",
-            "Report",
-            assume_yes=args.yes,
-        ),
-        confirm_submitted=lambda identifier: confirm_question(
-            f"Did you submit the issue for {identifier}? Answer no to keep it "
-            "unreported",
-            "Report",
-            assume_yes=args.yes,
-        ),
-        show=_show_report,
-        # Looked up at call time, so tests substitute them on the module.
-        gh_available=run_reports.gh_is_authenticated,
-        create_issue=run_reports.gh_create_issue,
-        open_browser=webbrowser.open,
+        return _Outcome(_json(report.to_dict(body=False)) if args.json_output else text)
+    if not args.record_id:
+        raise StateError("debug note needs a report, task or request ID")
+    if not (args.summary or "").strip():
+        raise StateError("debug note needs --summary")
+    noted = context.service.debug_note(
+        args.record_id, summary=args.summary, detail=args.detail
     )
-    sent = any(outcome.status in {"created", "opened"} for outcome in outcomes)
-    if args.json_output:
-        return _Outcome(
-            _json({"reported": [outcome.to_dict() for outcome in outcomes]}),
-            error=None if sent else "no report sent",
-            exit_code=0 if sent else 1,
-        )
+    where = (
+        f"kept with the pending events of `{noted['target']}`; the page that asks "
+        "whether to write its run's debug report lists it"
+        if noted["pending"]
+        else f"added to debug report `{noted['report']}`"
+    )
+    return _Outcome(_json(noted) if args.json_output else f"Note {where}.\n")
+
+
+def _render_debug_list(reports: list[DebugReport]) -> str:
     lines = ["# Debug reports", ""]
-    for outcome in outcomes:
-        if outcome.status == "created":
-            lines.append(f"- `{outcome.id}`: issue created at {outcome.url}")
-        elif outcome.status == "opened":
-            lines.append(f"- `{outcome.id}`: submitted through the browser")
-        elif outcome.status == "cancelled":
-            lines.append(f"- `{outcome.id}`: not submitted; still unreported")
-        else:
-            lines.append(f"- `{outcome.id}`: skipped; still unreported")
-    return _Outcome(
-        "\n".join(lines) + "\n",
-        error=None if sent else "no report sent",
-        exit_code=0 if sent else 1,
+    if not reports:
+        lines.append(f"No reports under `{DEBUG_PATH}`.")
+        return "\n".join(lines) + "\n"
+    lines.extend(
+        [
+            f"Kept under `{DEBUG_PATH}`, oldest first; `debug show <id>` prints one "
+            "as Markdown to hand to ww's developers yourself.",
+            "",
+        ]
     )
+    for report in reports:
+        date = report.recorded_at[:10] or "unknown date"
+        lines.append(
+            f"- `{report.id}` — {date} — {report.title} ({report.check_label()})"
+        )
+    return "\n".join(lines) + "\n"
 
 
 def _workflow_feedback(context: _Context) -> _Outcome:
     """The feedback records collected about the workflows: list or show."""
     args = context.args
-    store = context.service.run_reports[FEEDBACK.name]
+    store = context.service.workflow_feedback
     if args.workflow_feedback_action == "list":
         return _Outcome(
             _json(listing(store)) if args.json_output else render_listing(store)
@@ -1625,6 +1708,33 @@ def _workflow_feedback(context: _Context) -> _Outcome:
     return _Outcome(
         _json(record) if args.json_output else render_record(record, FEEDBACK)
     )
+
+
+def _review(context: _Context) -> _Outcome:
+    """The gathered feedback awaiting review: status, done or decline."""
+    args = context.args
+    store = context.service.reviews
+    if args.review_action == "status":
+        status = store.status(args.review_kind)
+        return _Outcome(
+            _json(status) if args.json_output else render_review_status(status)
+        )
+    if not args.review_kind:
+        raise StateError(
+            f"review {args.review_action} needs a kind: " + ", ".join(REVIEW_KINDS)
+        )
+    if args.review_action == "done":
+        status = store.mark_reviewed(args.review_kind)
+        text = (
+            f"Marked `{args.review_kind}` reviewed; its count starts again from zero.\n"
+        )
+    else:
+        status = store.decline(args.review_kind)
+        text = (
+            f"Recorded that the operator declined the `{args.review_kind}` review; "
+            f"its suggestion is snoozed for the next {SNOOZE_RUNS} completed runs.\n"
+        )
+    return _Outcome(_json(status) if args.json_output else text)
 
 
 def _interactions(context: _Context) -> _Outcome:
@@ -1691,10 +1801,19 @@ def _amend(context: _Context) -> _Outcome:
     )
     if args.json_output:
         return _Outcome(_json(amendment.to_dict()))
+    held = ", ".join(f"`{step}`" for step in amendment.not_reflected_in)
     return _Outcome(
         f"Recorded an amendment to the requirements of {context.task_id} "
         f"({amendment.role}, {amendment.at}). Later pages list it under the "
-        "task requirements.\n"
+        "task requirements."
+        + (
+            f" ww had already accepted the completion of {held}, so it is not "
+            "reflected there; later pages say so, for the next steps to "
+            "account for it."
+            if held
+            else ""
+        )
+        + "\n"
     )
 
 
@@ -1875,7 +1994,24 @@ def _setup(context: _Context) -> _Outcome:
     setup_apply.apply_setup(plan)
     if args.json_output:
         return _Outcome(_json(setup_apply.plan_to_dict(plan, root, applied=True)))
-    return _Outcome("Applied.\n" + summary)
+    shared = _commit_first(root) if args.audience == "team" else ""
+    return _Outcome("Applied.\n" + summary + shared)
+
+
+def _commit_first(root: Path) -> str:
+    """The reminder that a written configuration counts once it is committed.
+
+    Tasks read the configuration of the ref ``config_ref`` names, so ``plan``
+    and ``start`` see a change only once it is committed there; nothing when
+    they read the checkout.
+    """
+    ref = ConfigSnapshots(root).ref()
+    if ref is None:
+        return ""
+    return (
+        f"\nww reads workflows from the configuration committed to `{ref}`: "
+        f"commit these files to `{ref}` before `plan` or `start` can see them.\n"
+    )
 
 
 def _inspected_plan(context: _Context, writes: tuple[FileWrite, ...]) -> str:
@@ -2178,7 +2314,14 @@ def _extension(context: _Context) -> _Outcome:
 _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "init": _init,
     "discover": lambda c: _Outcome(
-        render_discover(c.storage, c.extensions, c.args.json_output) + "\n"
+        (
+            render_discover(c.storage, c.extensions, c.args.json_output)
+            if c.args.handlers is None
+            else render_handlers(
+                c.storage, c.extensions, c.args.handlers or None, c.args.json_output
+            )
+        )
+        + "\n"
     ),
     "docs": lambda c: _Outcome(read_design_document(c.args.document)),
     "inspect": _inspect,
@@ -2207,7 +2350,9 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "extension": _extension,
     "plan": _plan,
     "lint": _lint,
+    "export-skills": _export_skills,
     "start": _start,
+    "run": _run_terminal,
     "next": _next,
     "complete": _complete,
     "check": _check,
@@ -2219,6 +2364,7 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "feedback": _feedback,
     "debug": _debug,
     "workflow-feedback": _workflow_feedback,
+    "review": _review,
     "fail": _fail,
     "status": _status,
     "wait": _wait,
@@ -2278,13 +2424,15 @@ def main(argv: list[str] | None = None) -> int:
         if args.force and not args.force_reason:
             print("ww error: next --force requires --reason", file=sys.stderr)
             return 1
-        if args.retry and not confirm_interrupted_retry(assume_yes=args.yes):
+        if args.skip and not (args.force_reason or "").strip():
+            print("ww error: next --skip requires --reason", file=sys.stderr)
             return 1
-        if args.retry:
-            args.confirmation = _confirmation(args.yes)
-        if args.yes and not (args.retry or args.force or args.replan):
+        if args.artifact is not None and not args.skip:
+            print("ww error: --artifact on next requires --skip", file=sys.stderr)
+            return 1
+        if args.yes and not (args.retry or args.force or args.skip or args.replan):
             print(
-                "ww error: --yes confirms next --retry, --force or --replan",
+                "ww error: --yes confirms next --retry, --force, --skip or --replan",
                 file=sys.stderr,
             )
             return 1
@@ -2295,7 +2443,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     if args.command != "init":
         split_store = _split_store_primary(args, root)
-        if args.command == "start" and split_store is not None:
+        if args.command in {"run", "start"} and split_store is not None:
             if not args.separate_store:
                 print(
                     f"ww error: --root {root} is a git worktree of the ww project "
@@ -2333,13 +2481,17 @@ def main(argv: list[str] | None = None) -> int:
     workflow = cast(str | None, getattr(args, "workflow", None))
     task_id = cast(str | None, getattr(args, "task_id", None))
     logged = args.command not in _READ_ONLY_COMMANDS and not (
-        (args.command == "rules" and args.rules_action in {None, "stats", "candidates"})
+        (
+            args.command == "rules"
+            and args.rules_action in {None, "stats", "candidates", "run"}
+        )
         or (
             args.command == "feedback"
             and (args.feedback_action not in {"record", "prune"} or args.dry_run)
         )
         or (args.command == "onboarding" and not args.assignments)
-        or (args.command == "debug" and args.debug_action not in {"report", "note"})
+        or (args.command == "debug" and args.debug_action not in {"note", "flag"})
+        or (args.command == "review" and args.review_action == "status")
         or (args.command == "migrate" and not args.apply)
     )
 
@@ -2388,6 +2540,28 @@ def main(argv: list[str] | None = None) -> int:
             if not _confirm_force_next(effect, assume_yes=args.yes):
                 return 1
             args.confirmation = _confirmation(args.yes)
+        # Check that something can be retried before asking the operator to
+        # accept a duplicate effect, so a refused retry is reported, not
+        # confirmed and then refused.
+        if args.command == "next" and args.retry:
+            service.check_retry(args.task_id)
+            if not confirm_interrupted_retry(assume_yes=args.yes):
+                return 1
+            args.confirmation = _confirmation(args.yes)
+        # Every skip is the operator's: ww says what it passes over first.
+        if args.command == "next" and args.skip:
+            effect = service.skip_target(
+                args.task_id, artifact=args.artifact is not None
+            )
+            if not confirm_operator(
+                "ww next --skip",
+                effect,
+                "Skip it?",
+                "Skip",
+                assume_yes=args.yes,
+            ):
+                return 1
+            args.confirmation = _confirmation(args.yes)
         # A replan that rewinds runs finished steps again: the operator agrees
         # to that, knowing which ones, before anything changes.
         if args.command == "next" and args.replan:
@@ -2417,7 +2591,15 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.suppress(OSError, WwError):
                 log("error", str(error))
         _warn_extension_notices(args, extensions)
-        print(f"ww error: {error}{_worktree_root_hint(args, root)}", file=sys.stderr)
+        advice = (
+            f"\n{UNREADABLE_TASK_ADVICE}"
+            if isinstance(error, UnreadableTaskError)
+            else ""
+        )
+        print(
+            f"ww error: {error}{_worktree_root_hint(args, root)}{advice}",
+            file=sys.stderr,
+        )
         return 1
     _warn_extension_notices(args, extensions)
     if logged:
@@ -2594,6 +2776,7 @@ def _answer_hook(arguments: list[str]) -> int:
                 payload,
                 on_request=config.on_request,
                 on_turn=lambda turn: collector.record_turn(agent, turn),
+                **_session_work(storage, extensions, args.agent),
             )
     except BaseException as error:  # noqa: BLE001 - a hook must never break the agent
         if isinstance(error, KeyboardInterrupt):
@@ -2603,6 +2786,23 @@ def _answer_hook(arguments: list[str]) -> int:
     _log_hook(storage, args, "ok", answer.decision, agents)
     sys.stdout.write(answer.text)
     return 0
+
+
+def _session_work(
+    storage: Storage, extensions: ExtensionRegistry, agent: str
+) -> dict[str, Callable[[HookPayload], str]]:
+    """The hooks' session callbacks; none where ww is off or only on request."""
+    config = extensions.config
+    if config.disabled or config.on_request:
+        return {}
+    return {
+        "on_session_start": lambda payload: begin_session(
+            storage, extensions, agent, payload.session, payload.directory
+        ),
+        "on_stop": lambda payload: register_session_commits(
+            storage, extensions, agent, payload.session, payload.directory
+        ),
+    }
 
 
 def _log_hook(

@@ -493,6 +493,11 @@ def verification_item(item: PlanItem, ordinal: int, hints: RuleHints) -> PlanIte
         repeat_until=None,
         verification_plan=None,
         repair_of=None,
+        # The verifier judges; it never runs the step's branches, selects
+        # rules for later steps or waits on feature maps.
+        parallel_branches=(),
+        selects_rules_for=(),
+        write_feature_maps=False,
         verification_hook=None,
         assessment_outcomes=(),
         assessment_stops=(),

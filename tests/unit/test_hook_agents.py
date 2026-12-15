@@ -74,11 +74,13 @@ def _commands(document: dict) -> dict[str, list[str]]:
     return result
 
 
-def test_the_session_start_hook_is_registered_without_a_subagent_start() -> None:
+def test_session_start_and_stop_are_registered_without_subagent_events() -> None:
     claude = _commands(json.loads(hook_snippet(hook_agent("claudecode"))))
 
-    assert set(claude) == {"SessionStart"}
+    # ``Stop`` registers the session's commits as direct work.
+    assert set(claude) == {"SessionStart", "Stop"}
     assert "SubagentStart" not in claude
+    assert "SubagentStop" not in claude
     snippet = json.loads(hook_snippet(hook_agent("claudecode")))
     assert "matcher" not in snippet["hooks"]["SessionStart"][0]
     assert claude["SessionStart"] == [
@@ -89,8 +91,8 @@ def test_the_session_start_hook_is_registered_without_a_subagent_start() -> None
 @pytest.mark.parametrize(
     ("agent", "events"),
     [
-        ("codex", {"SessionStart"}),
-        # Cursor's stop reports the turn's tokens.
+        ("codex", {"SessionStart", "Stop"}),
+        # Cursor's stop also reports the turn's tokens.
         ("cursor", {"sessionStart", "stop"}),
     ],
 )
