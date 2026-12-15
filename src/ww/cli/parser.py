@@ -395,15 +395,26 @@ def build_parser() -> argparse.ArgumentParser:
     )
     start.add_argument(
         "--requirements",
-        required=True,
+        default=None,
         help=(
             "What the user asked, restated and normalized for grammar and style. "
-            "Saved immediately as the built-in init artifact."
+            "Saved immediately as the built-in init artifact. Required unless "
+            "--card gives it."
+        ),
+    )
+    start.add_argument(
+        "--card",
+        type=Path,
+        default=None,
+        metavar="FILE",
+        help=(
+            "Start the task another side handed over (ww peer send): its ID, "
+            "codename, description and requirements come from the card."
         ),
     )
     start.add_argument(
         "--description",
-        required=True,
+        default=None,
         help=(
             "The task in one short line, at most 120 characters, such as "
             "'Add a --quiet flag to the greet command'; ww tasks lists it."
@@ -1091,6 +1102,39 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _config_parser(subparsers, json_output)
     _peer_parser(subparsers, json_output)
+    adopt = subparsers.add_parser(
+        "adopt",
+        parents=[json_output],
+        help=(
+            "Take over another side's run at a commit you reviewed: a new run "
+            "here, on a branch at that commit, compiled from this side's "
+            "configuration."
+        ),
+    )
+    adopt.add_argument("task_id", metavar="SIDE/TASK/RUN")
+    adopt.add_argument("--commit", required=True, metavar="SHA")
+    adopt.add_argument(
+        "--branch", default=None, help="The sandbox run's branch, if not recorded."
+    )
+    adopt.add_argument(
+        "--from",
+        dest="remote",
+        default=None,
+        metavar="REMOTE",
+        help="The remote holding that branch (default: the first branch source).",
+    )
+    adopt.add_argument(
+        "-w",
+        "--workflow",
+        default=None,
+        help="Run another workflow this side defines (default: the sandbox run's).",
+    )
+    adopt.add_argument("-a", "--agent", required=True)
+    adopt.add_argument(
+        "--yes",
+        action="store_true",
+        help="Confirm that this side will run the adopted code.",
+    )
     updates = subparsers.add_parser(
         "updates",
         parents=[json_output],
@@ -1323,7 +1367,21 @@ def _peer_parser(
     add.add_argument(
         "state", type=Path, metavar="PATH", help="The directory of its store."
     )
+    add.add_argument(
+        "--cards",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="Where `ww peer send` writes task cards for that side.",
+    )
     actions.add_parser("list", parents=[after], help="List the configured peers.")
+    send = actions.add_parser(
+        "send",
+        parents=[after],
+        help="Hand a task to a side: write its task card to that side's cards folder.",
+    )
+    send.add_argument("task_id", metavar="TASK")
+    send.add_argument("side", metavar="SIDE")
     remove = actions.add_parser(
         "remove", parents=[after], help="Stop reading a side's state store."
     )

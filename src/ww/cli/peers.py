@@ -3,7 +3,8 @@
 
 ``add`` and ``remove`` edit ``peers`` in ``ww.local.json``, the only file
 that may hold it (see :mod:`ww.sides`), keeping every other key as it is;
-``list`` shows them. Nothing here opens a peer's store.
+``list`` shows them, and ``send`` writes a task card into a peer's cards
+folder (see :mod:`ww.task_cards`). Nothing here opens a peer's store.
 """
 
 from __future__ import annotations
@@ -15,7 +16,10 @@ from typing import Any
 
 from ww.config_files import LOCAL_SETTINGS_FILE
 from ww.config_writes import atomic_write
+from ww.direct_work import recorded_branch
 from ww.errors import ConfigurationError, StateError
+from ww.extensions import ExtensionStore
+from ww.service import WorkflowService
 from ww.sides import (
     PEERS_KEY,
     Peer,
@@ -27,18 +31,24 @@ from ww.sides import (
     validate_side,
 )
 from ww.storage import Storage
+from ww.task_cards import TaskCard, send_card
+from ww.task_descriptions import task_description
 
 
-def run_peer_command(storage: Storage, args: argparse.Namespace) -> str:
-    """Carry out ``ww peer add``, ``list`` or ``remove``; return its output."""
+def run_peer_command(
+    storage: Storage, service: WorkflowService, args: argparse.Namespace
+) -> str:
+    """Carry out ``ww peer add``, ``list``, ``remove`` or ``send``."""
     if args.peer_action == "list":
         return _listing(configured_peers(storage.root), args.json_output)
+    if args.peer_action == "send":
+        return _send(storage, service, args.task_id, args.side)
     with storage.lock_project():
         path = storage.root / LOCAL_SETTINGS_FILE
         raw = _read(path)
         peers = list(configured_peers(storage.root))
         if args.peer_action == "add":
-            peer = _new_peer(storage, args.side, args.state, peers)
+            peer = _new_peer(storage, args.side, args.state, args.cards, peers)
             peers.append(peer)
             text = (
                 f"ww now reads the state of {peer.side} at {peer.store_path}, "
@@ -52,9 +62,7 @@ def run_peer_command(storage: Storage, args: argparse.Namespace) -> str:
             peers = kept
             text = f"ww no longer reads the state of {side}.\n"
         if peers:
-            raw[PEERS_KEY] = [
-                {"side": peer.side, "state": str(peer.store_path)} for peer in peers
-            ]
+            raw[PEERS_KEY] = [_entry(peer) for peer in peers]
         else:
             raw.pop(PEERS_KEY, None)
         parse_peers(raw.get(PEERS_KEY), LOCAL_SETTINGS_FILE)
@@ -64,7 +72,50 @@ def run_peer_command(storage: Storage, args: argparse.Namespace) -> str:
     return text
 
 
-def _new_peer(storage: Storage, side_text: str, state: Path, peers: list[Peer]) -> Peer:
+def _entry(peer: Peer) -> dict[str, str]:
+    entry = {"side": peer.side, "state": str(peer.store_path)}
+    if peer.cards is not None:
+        entry["cards"] = str(peer.cards)
+    return entry
+
+
+def _send(storage: Storage, service: WorkflowService, task_id: str, side: str) -> str:
+    """Write a card for ``task_id`` into the cards folder of ``side``."""
+    peer = next(
+        (
+            each
+            for each in configured_peers(storage.root)
+            if side in {each.side, each.slug}
+        ),
+        None,
+    )
+    if peer is None:
+        raise StateError(f"no peer {side!r} is configured")
+    requirements = service.requirements(task_id).text
+    if not requirements:
+        raise StateError(f"{task_id} has no recorded requirements to send")
+    runs, _, _ = storage.task_persistence.read_task_record(task_id)
+    branch = recorded_branch(ExtensionStore(storage.root, "ww/git"), task_id)
+    base = branch.get("base") if branch else None
+    card = TaskCard(
+        task_id,
+        task_description(run.state.description for run in runs),
+        requirements,
+        storage.task_persistence.read_codename(task_id),
+        base if isinstance(base, str) else None,
+        runs[-1].state.config_commit if runs else None,
+    )
+    path = send_card(peer, card)
+    return f"Sent {task_id} to {peer.side}: {path}\n"
+
+
+def _new_peer(
+    storage: Storage,
+    side_text: str,
+    state: Path,
+    cards: Path | None,
+    peers: list[Peer],
+) -> Peer:
     side = validate_side(side_text, "the side")
     if side == current_side():
         raise ConfigurationError(f"{side!r} is this side, not a peer")
@@ -76,7 +127,13 @@ def _new_peer(storage: Storage, side_text: str, state: Path, peers: list[Peer]) 
     if not location.is_dir():
         raise ConfigurationError(f"{location} is not a directory")
     check_store_location(location, storage.runtime_path.resolve())
-    return Peer(side, location)
+    folder = None
+    if cards is not None:
+        folder = cards.expanduser().absolute()
+        if not folder.is_dir():
+            raise ConfigurationError(f"{folder} is not a directory")
+        check_store_location(folder, storage.runtime_path.resolve())
+    return Peer(side, location, folder)
 
 
 def _read(path: Path) -> dict[str, Any]:

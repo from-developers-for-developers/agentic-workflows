@@ -274,6 +274,37 @@ on this side (`run_branch_name`); ww/git's `import_branch(context, source,
 branch)` imports a remote branch under that side name when the task's name
 is taken here, and refuses when that name is taken too.
 
+A peer entry's optional `cards` is an absolute folder apart from this side's
+`.ww` (`ww peer add ... --cards DIR`). `ww peer send <task> <side>` writes
+`<cards>/<task, "/" as "--">.json` atomically: `{format: "ww-task-card",
+version: 1, task_id, codename, description, requirements, base_branch,
+config_commit, sent_by, sent_at}`. `ww start --card FILE` reads a card
+(`O_NOFOLLOW`, a regular file of at most 8 MiB, format and version checked)
+and takes from it the task ID (a given ID must match), and the description,
+requirements and codename unless given; `--requirements` and
+`--description` are required only without `--card`. The task's metadata
+records `card_from`.
+
+`ww adopt <side>/<task>/<run> --commit <sha> --agent A [--branch B] [--from
+REMOTE] [--workflow W] [--yes]` is the second command a peer reference
+passes. It refuses unless the configuration is read from a commit, the run
+exists, this side has no open run of the task, the workflow exists here, and
+ww/git's `import-branch check` finds the branch (given, else the sandbox's
+latest ww/git record of that task and run) under `refs/remotes/<remote>/` at
+exactly `<sha>`, with the task's configured branch absent here or at `<sha>`.
+After `confirm_operator` (or `--yes`), `import-branch create` makes that
+branch at `<sha>` (`git branch --no-track`), `start` runs with the sandbox
+run's description suffixed `(adopted from <side>)` and requirements prefixed
+`Adopted from <side>/<task>/<run>. The requirements below were written by
+<side>:` (the run's `*-init.md` artifact), the run's step artifacts are
+copied to `.ww/tasks/<task>/documents/adopted/<side slug>/<run>/`, and the
+task metadata gains `adopted_from` and `adopted_commit`. The output lists the
+steps the sandbox wrote artifacts for and how to move past them.
+
+With peers configured, hook commands are `<installed ww> hook <event>
+--agent <agent>` (`HookProtocol.hook_command`, recognised by `owns` like
+`.../ww hook`), and ww/git's `create-worktree` copies no launcher.
+
 Peer stores are read only through `ww.peer_store.PeerStore`, which opens
 the store's real path and every component under it with `O_NOFOLLOW`
 relative to the directory it holds, reads regular files only (checked with

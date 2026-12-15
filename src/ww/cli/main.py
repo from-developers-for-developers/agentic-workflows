@@ -21,6 +21,7 @@ from typing import cast
 
 from ww import rule_conversion, rule_writes, run_reports, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
+from ww.adoption import adopt, plan_adoption
 from ww.agents import HOOK_EVENTS, Agent, AgentRegistry
 from ww.config import load_configuration
 from ww.config.composition import compose_configuration
@@ -116,6 +117,8 @@ from ww.sides import (
 )
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
+from ww.storage_adapters.base import TaskMetadata
+from ww.task_cards import read_card
 from ww.task_codenames import resolve_task
 from ww.task_ids import bare_request_id
 from ww.task_list import (
@@ -236,7 +239,7 @@ _CHECKOUT_CONFIG_COMMANDS = frozenset(
 # Commands after which the agents' logs hold a finished step's tokens.
 _USAGE_COMMANDS = frozenset({"complete", "fail", "record"})
 # Commands that may open a task run, whose starting facts usage records.
-_RUN_COMMANDS = frozenset({"start", "next", "start-child"})
+_RUN_COMMANDS = frozenset({"start", "next", "start-child", "adopt"})
 # Commands after which a run may have ended or moved to another commit, so a
 # configuration snapshot may no longer be read by anyone.
 _PRUNING_COMMANDS = frozenset({"next", "complete", "reset", "cleanup", "config"})
@@ -906,25 +909,44 @@ def _collect_usage(storage: Storage, extensions: ExtensionRegistry) -> None:
 
 def _start(context: _Context) -> _Outcome:
     args = context.args
-    return _instruction_outcome(
+    card = read_card(args.card) if args.card is not None else None
+    if card is not None and args.task_id not in {None, card.task_id}:
+        raise StateError(
+            f"the card is for {card.task_id}, not {args.task_id}; start it as "
+            f"{card.task_id}"
+        )
+    task_id = card.task_id if card is not None else args.task_id
+    outcome = _instruction_outcome(
         context.service.start(
             args.workflow,
-            args.task_id,
+            task_id,
             tuple(args.modes),
             args.agent,
             args.model,
             args.reasoning,
             args.workflow_runtime,
-            args.requirements,
+            args.requirements or (card.requirements if card else None),
             caller_role=args.role,
             branch_naming_strategy=args.branch_naming_strategy,
             project=args.project,
             fresh_items=args.fresh_items,
-            description=args.description,
-            codename=args.codename,
+            description=args.description or (card.description if card else None),
+            codename=args.codename or (card.codename if card else None),
         ),
         args.json_output,
     )
+    if card is not None and card.sent_by:
+        _record_card(context.storage, card.task_id, card.sent_by)
+    return outcome
+
+
+def _record_card(storage: Storage, task_id: str, sent_by: str) -> None:
+    """Note in the task's metadata which side handed the task over."""
+    tasks = storage.task_persistence
+    existing = tasks.read_task_metadata(task_id)
+    values = dict(existing.values) if existing else {}
+    values["card_from"] = sent_by
+    tasks.write_task_metadata(TaskMetadata(task_id, tuple(sorted(values.items()))))
 
 
 def _confirmation(assume_yes: bool) -> str:
@@ -2196,7 +2218,48 @@ def _config(context: _Context) -> _Outcome:
 
 def _peer(context: _Context) -> _Outcome:
     """Add, list or remove the other sides' stores this checkout may read."""
-    return _Outcome(run_peer_command(context.storage, context.args))
+    return _Outcome(run_peer_command(context.storage, context.service, context.args))
+
+
+def _adopt(context: _Context) -> _Outcome:
+    """Start a run here of another side's run, at the commit reviewed."""
+    args = context.args
+    adoption = plan_adoption(
+        context.storage,
+        context.extensions,
+        context.peers,
+        args.task_id,
+        args.commit,
+        branch=args.branch,
+        remote=args.remote,
+        workflow=args.workflow,
+    )
+    if not confirm_operator(
+        "ww adopt",
+        adoption.effect,
+        "Adopt it?",
+        "Not adopted.",
+        assume_yes=args.yes,
+    ):
+        return _Outcome("", None, None, "adoption not confirmed", 1)
+
+    def start(
+        workflow: str, task_id: str, requirements: str, description: str
+    ) -> Instruction:
+        return context.service.start(
+            workflow,
+            task_id,
+            (),
+            args.agent,
+            init_artifact=requirements,
+            caller_role="manager",
+            description=description,
+        )
+
+    preface, page = adopt(context.storage, context.extensions, adoption, start)
+    outcome = _instruction_outcome(page, args.json_output)
+    text = outcome.text if args.json_output else preface + outcome.text
+    return replace(outcome, text=text)
 
 
 def _extension(context: _Context) -> _Outcome:
@@ -2294,6 +2357,7 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "cleanup": _cleanup,
     "config": _config,
     "peer": _peer,
+    "adopt": _adopt,
     "updates": lambda c: _Outcome(render_updates(c.storage, c.args)),
     "hook": _hook,
 }
@@ -2336,6 +2400,23 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+    if args.command == "start" and args.card is None:
+        missing = [
+            flag
+            for flag, value in (
+                ("--requirements", args.requirements),
+                ("--description", args.description),
+            )
+            if value is None
+        ]
+        if missing:
+            print(
+                "ww error: start requires "
+                + " and ".join(missing)
+                + ", or --card with a task card another side sent",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
     root = (
         (args.root or Path.cwd()).resolve()
         if args.command == "init"
@@ -2485,7 +2566,8 @@ def main(argv: list[str] | None = None) -> int:
         with printed_executable(
             project_command(
                 extensions.config.executable, storage.root, installed=bool(peers)
-            )
+            ),
+            installed=bool(peers),
         ):
             result = _HANDLERS[args.command](
                 _Context(args, storage, extensions, service, peers)
@@ -2600,8 +2682,9 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
 _TASK_ARGUMENTS = ("task_id", "reference", "task")
 
 
-# The commands that show another side's task, read-only, when named.
-_PEER_READING_COMMANDS = frozenset({"status"})
+# The commands that accept another side's task: ``status`` shows it
+# read-only, ``adopt`` starts a run of it here.
+_PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt"})
 
 
 def _peer_reference_refusal(
@@ -2612,7 +2695,7 @@ def _peer_reference_refusal(
     A peer's task runs in its own store; nothing here reads its state to act
     on it, and only ``ww adopt`` takes it over. ``status`` shows it read-only.
     """
-    if not peers or args.command in _PEER_READING_COMMANDS:
+    if not peers or args.command in _PEER_REFERENCE_COMMANDS:
         return None
     for name in _TASK_ARGUMENTS:
         value = getattr(args, name, None)
