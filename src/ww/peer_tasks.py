@@ -28,6 +28,7 @@ from ww.contracts import BOOTSTRAP_REQUEST_PREFIX
 from ww.errors import StateError
 from ww.peer_store import PeerStore, PeerUnreadableError
 from ww.sides import Peer
+from ww.storage_adapters.task_document import TASK_STATE_SCHEMA_VERSION
 from ww.task_envelope import (
     RUNS_DIRECTORY,
     STEPS_DIRECTORY,
@@ -308,6 +309,8 @@ def render_peer_status(task: PeerTask, run_id: str | None, as_json: bool) -> str
             "codename": task.shown_codename,
             "status": status,
             "unreadable": task.envelope.problem,
+            "schema_version": task.envelope.schema_version,
+            "written_by": task.envelope.written_by,
             "read_only": True,
             "runs": [
                 {
@@ -338,6 +341,15 @@ def render_peer_status(task: PeerTask, run_id: str | None, as_json: bool) -> str
         lines.append(f"codename: {task.shown_codename}")
     if task.envelope.problem:
         lines.append(f"unreadable: {task.envelope.problem}")
+    version = task.envelope.schema_version
+    if version is not None and version != TASK_STATE_SCHEMA_VERSION:
+        writer = task.envelope.written_by
+        lines.append(
+            f"schema: {version}"
+            + (f", written by ww {writer}" if writer else "")
+            + f" (this ww writes {TASK_STATE_SCHEMA_VERSION}; shown from its "
+            "envelope)"
+        )
     for run, artifacts, launches in views:
         lines += [
             "",

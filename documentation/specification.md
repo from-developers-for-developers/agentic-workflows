@@ -305,6 +305,31 @@ With peers configured, hook commands are `<installed ww> hook <event>
 --agent <agent>` (`HookProtocol.hook_command`, recognised by `owns` like
 `.../ww hook`), and ww/git's `create-worktree` copies no launcher.
 
+Side records written now also hold `schema` (the task state schema this ww
+writes); existing records are never rewritten. Peer rows in `ww tasks --json`
+carry `schema_version` and `written_by` from the task's index, and the text
+notes and `ww status <side>/<task>` (also as JSON keys) name a schema other
+than this ww's.
+
+With peers configured, `ConfigSnapshots.materialize` reuses an existing
+`.ww/config/<sha>/` only when its files, read without following links, are
+exactly the scan of `<sha>`'s tree (each equal to its blob) plus a record
+equal to `snapshot_record` of that scan; otherwise it rebuilds the snapshot
+and prints `ww warning: the configuration snapshot of <sha> did not match its
+commit; it was written again from Git`. A snapshot is checked once per
+process.
+
+`sandbox` in `ww.local.json` (only there) is `"shared"` or `{"mode":
+"shared", "refuse_actions": bool}`. Every command then warns on stderr; with
+`refuse_actions`, `start`, `next`, `complete`, `check`, `fail`, `start-child`,
+`launch` and `adopt` exit 1. `ww peer isolate` removes `sandbox` and appends
+every open run of this store to `.ww/untrusted-runs.json` (`{"runs":
+[{task_id, run_id, marked_at}]}`); a command naming such a task is refused
+unless it is `status`, `instruction`, `requirements`, `handoff`,
+`artifacts`, `items`, `item`, `documents`, `metadata`, `codename`, `lookup`,
+`reset` or `peer`. `ww peer trust <task> [--yes]` clears the task's marks
+after the operator confirms.
+
 Peer stores are read only through `ww.peer_store.PeerStore`, which opens
 the store's real path and every component under it with `O_NOFOLLOW`
 relative to the directory it holds, reads regular files only (checked with

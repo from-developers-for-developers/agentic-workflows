@@ -119,7 +119,7 @@ from ww.config_files import (
 from ww.errors import ConfigurationError
 from ww.migrations.config import migrate_loaded, ww_migrations
 from ww.runtimes import DEFAULT_RUNTIME, RUNTIME_INSTRUCTIONS
-from ww.sides import PEERS_KEY
+from ww.sides import PEERS_KEY, SANDBOX_KEY
 from ww.validation import expect_normalized_name, is_positive_int, is_strict_int
 
 FILE_NAME = SETTINGS_FILE
@@ -592,7 +592,7 @@ class _SettingsFile:
 # repo file may hold them.
 REPO_ONLY_SETTINGS = ("feature_maps",)
 # Settings only this machine may set, so only the local file may hold them.
-LOCAL_ONLY_SETTINGS = (PEERS_KEY,)
+LOCAL_ONLY_SETTINGS = (PEERS_KEY, SANDBOX_KEY)
 
 
 def _read_levels(levels: tuple[ConfigurationLevel, ...]) -> tuple[_SettingsFile, ...]:
@@ -776,6 +776,7 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         "agents",
         "usage",
         PEERS_KEY,
+        SANDBOX_KEY,
     }
     if unknown:
         raise ConfigurationError(

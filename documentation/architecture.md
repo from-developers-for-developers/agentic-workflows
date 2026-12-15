@@ -1730,6 +1730,17 @@ the task's metadata. `executable.printed_executable(..., installed=True)`
 also marks the command as the installed ww, which `HookProtocol.hook_command`
 puts in registered hooks.
 
+`../src/ww/untrusted_runs.py` keeps the runs `ww peer isolate` marked when a
+checkout stopped being shared (`mark_open_runs`, `trust`), and
+`untrusted_refusal`, which `cli.main` checks right after resolving a task
+reference. It asks the operator rather than recompiling: ww runs the concrete
+plan, which items, gotos and replans change on purpose, so a fresh compile
+cannot tell an edit from progress. `sides.shared_mode` reads `sandbox` from
+`ww.local.json`; `cli.main` warns for it and refuses
+`_SHARED_REFUSED_COMMANDS` with `refuse_actions`.
+`ConfigSnapshots._trusted` checks a reused snapshot against a rescan of its
+commit when peers are configured.
+
 `../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
 `refs/heads/<name>` when it exists, a `refs/` name is used as written, and
 otherwise the bare name stands unless `strict`, which peers make it.

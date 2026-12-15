@@ -28,6 +28,12 @@ for that side, which agbox mounts read-only into the sandbox.
 
 A task or run another side holds is named ``<side>/<task>``; every command
 here that acts on a task refuses such a reference.
+
+``sandbox`` in ``ww.local.json`` says this checkout is still shared with a
+sandbox that writes its files, ``.ww`` included (agbox's shared mode):
+``"shared"``, or ``{"mode": "shared", "refuse_actions": true}``. Every
+command then warns, and with ``refuse_actions`` the commands that run
+handlers, hooks or checks are refused.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from ww.config_files import (
 from ww.errors import ConfigurationError
 
 SIDE_VARIABLE = "WW_SIDE"
+SANDBOX_KEY = "sandbox"
 HOST_SIDE = "host"
 # The file inside a store naming the side that created it.
 SIDE_RECORD = "side.json"
@@ -152,6 +159,61 @@ def parse_peers(data: Any, path: str) -> tuple[Peer, ...]:
     return tuple(peers)
 
 
+@dataclass(frozen=True)
+class SharedMode:
+    """``sandbox`` in ``ww.local.json``: this checkout is shared with a sandbox."""
+
+    refuse_actions: bool = False
+
+
+def parse_sandbox(data: Any, path: str) -> SharedMode | None:
+    """The ``sandbox`` setting of a settings file, validated."""
+    if data is None:
+        return None
+    if data == "shared":
+        return SharedMode()
+    if isinstance(data, dict) and data.get("mode") == "shared":
+        unknown = set(data) - {"mode", "refuse_actions"}
+        refuse = data.get("refuse_actions", False)
+        if not unknown and isinstance(refuse, bool):
+            return SharedMode(refuse)
+    raise ConfigurationError(
+        f'{path}.{SANDBOX_KEY} must be "shared" or {{"mode": "shared", '
+        '"refuse_actions": true|false}'
+    )
+
+
+def _local_settings(root: Path) -> dict[str, Any]:
+    path = root / LOCAL_SETTINGS_FILE
+    if not configuration_file_exists(path):
+        return {}
+    try:
+        raw = json.loads(read_configuration_file(path))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigurationError(f"invalid {path}: {error}") from error
+    if not isinstance(raw, dict):
+        raise ConfigurationError(f"{path} must contain a JSON object")
+    return raw
+
+
+def shared_mode(root: Path) -> SharedMode | None:
+    """Whether the checkout at ``root`` is shared with a sandbox, from
+    ``ww.local.json`` alone."""
+    return parse_sandbox(_local_settings(root).get(SANDBOX_KEY), LOCAL_SETTINGS_FILE)
+
+
+def shared_warning(mode: SharedMode) -> str:
+    """What every command says while the checkout is shared with a sandbox."""
+    text = (
+        f"this checkout is shared with a sandbox ({LOCAL_SETTINGS_FILE}: "
+        f"{SANDBOX_KEY}): its files, .ww included, can be written by the "
+        "sandbox, and ww runs what they say"
+    )
+    if mode.refuse_actions:
+        text += "; commands that run handlers, hooks or checks are refused"
+    return text
+
+
 def configured_peers(root: Path) -> tuple[Peer, ...]:
     """The peers the checkout at ``root`` may read, from ``ww.local.json`` alone.
 
@@ -159,15 +221,7 @@ def configured_peers(root: Path) -> tuple[Peer, ...]:
     this checkout's own ``.ww``, lie inside it or hold it, so nothing that
     maintains this store ever touches a peer's.
     """
-    path = root / LOCAL_SETTINGS_FILE
-    if not configuration_file_exists(path):
-        return ()
-    try:
-        raw = json.loads(read_configuration_file(path))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ConfigurationError(f"invalid {path}: {error}") from error
-    if not isinstance(raw, dict):
-        raise ConfigurationError(f"{path} must contain a JSON object")
+    raw = _local_settings(root)
     peers = parse_peers(raw.get(PEERS_KEY), LOCAL_SETTINGS_FILE)
     own = current_side()
     store = (root / ".ww").resolve()
@@ -247,11 +301,17 @@ def record_side(runtime: Path) -> str | None:
     replaced. Returns a warning when the store was created by another side
     than this one, which means two sides write the same store.
     """
+    # Imported here: the storage adapters import the settings, which import
+    # this module.
+    from ww.storage_adapters.task_document import TASK_STATE_SCHEMA_VERSION
+
     side = current_side()
     runtime.mkdir(parents=True, exist_ok=True)
     record = {
         "side": side,
         "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # The task state schema this ww writes; older records lack it.
+        "schema": TASK_STATE_SCHEMA_VERSION,
     }
     try:
         descriptor = os.open(

@@ -1870,6 +1870,40 @@ in the task's metadata. ww cannot start a run at a later step: the run starts
 at its first step, and ww lists the steps the sandbox wrote artifacts for,
 which you move past with `ww next <task> --force --reason "..."`.
 
+### Shared checkouts, and leaving them
+
+In agbox's shared mode a sandbox writes this checkout, `.ww` included, so
+anything ww runs here may come from it. Saying so in `ww.local.json` makes
+every command warn, and can refuse the commands that run handlers, hooks or
+checks (`start`, `next`, `complete`, `check`, `fail`, `start-child`,
+`launch`, `adopt`):
+
+```json
+{"sandbox": {"mode": "shared", "refuse_actions": true}}
+```
+
+(`"sandbox": "shared"` warns only.) When the project moves to isolated mode,
+`ww peer isolate` drops the setting and marks every run then open as
+untrusted, since its saved plan could have been edited. ww shows such a run
+but acts on none of it until you have looked at it and run `ww peer trust
+<task> --yes`, or reset it:
+
+```console
+$ ./ww peer isolate
+This checkout is no longer shared with a sandbox. These runs were open while it was, ...
+- TASK-12 run 01-task
+$ ./ww next TASK-12
+ww error: TASK-12 run 01-task was open while this checkout was shared with a sandbox, ...
+$ ./ww peer trust TASK-12 --yes
+```
+
+With peers configured, ww also checks each configuration snapshot it reuses
+against its commit, once per command: a folder under `.ww/config/` that does
+not hold exactly what the commit gives is written again from Git, with a
+warning. A peer task written in another task state schema than this ww's is
+shown from its envelope all the same, and `ww tasks` and `ww status` say
+which schema and ww wrote it.
+
 With peers configured, the commands pages print start with the ww installed
 on this machine, by absolute path, never with `./ww` or another script in
 the repository, which a branch from a sandbox could change. So do the agent
