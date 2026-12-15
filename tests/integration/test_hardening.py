@@ -258,3 +258,17 @@ def test_without_any_of_it_nothing_warns(
     assert code == 0
     assert "shared with a sandbox" not in err
     assert "untrusted" not in err
+
+
+def test_reset_discards_an_untrusted_run_for_good(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path / "project")
+    _start(root, capsys, "T1")
+    _ok(root, capsys, "peer", "isolate")
+
+    _ok(root, capsys, "reset", "T1", "--yes")
+    _start(root, capsys, "T1")
+
+    _ok(root, capsys, "next", "T1")
+    assert not (root / ".ww" / "untrusted-runs.json").exists()

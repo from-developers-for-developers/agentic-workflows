@@ -130,7 +130,7 @@ from ww.task_list import (
     task_rows,
     with_peer_rows,
 )
-from ww.untrusted_runs import untrusted_refusal
+from ww.untrusted_runs import clear_marks, untrusted_refusal
 from ww.upgrade import upgrade
 from ww.usage import (
     UsageStore,
@@ -2172,6 +2172,7 @@ def _reset(context: _Context) -> _Outcome:
     if not args.yes:
         raise WwError("reset requires --yes because it deletes task artifacts")
     result = context.service.reset(context.task_id)
+    clear_marks(context.storage, context.task_id)
     return _Outcome(
         render_reset(result, args.json_output) + "\n", None, context.task_id
     )

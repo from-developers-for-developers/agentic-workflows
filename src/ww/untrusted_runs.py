@@ -127,6 +127,14 @@ def trust(storage: Storage, task_id: str) -> tuple[UntrustedRun, ...]:
     return cleared
 
 
+def clear_marks(storage: Storage, task_id: str) -> None:
+    """Drop the task's marks, if any: ``reset`` discarded the runs they named."""
+    runs = untrusted_runs(storage)
+    kept = tuple(run for run in runs if run.task_id != task_id)
+    if len(kept) != len(runs):
+        _write(storage, kept)
+
+
 def untrusted_refusal(storage: Storage, command: str, task_id: str) -> str | None:
     """Why ``command`` may not act on ``task_id``, while a run of it is marked."""
     if command in ALLOWED_COMMANDS:
