@@ -1830,9 +1830,51 @@ pinned configuration commit is missing here stops with "commit ... isn't in
 this repository; fetch it" instead of reading whatever snapshot folder
 carries that commit's name.
 
+### Handing a task over, and adopting a run back
+
+To hand a task to a sandbox, give its peer a cards folder, which agbox
+mounts read-only into the sandbox, and send the task's card there; in the
+sandbox, start from the card:
+
+```console
+$ ./ww peer add agbox:shop ~/.agbox/shop/ww --cards ~/.agbox/shop/cards
+$ ./ww peer send TASK-12 agbox:shop
+Sent TASK-12 to agbox:shop: /home/me/.agbox/shop/cards/TASK-12.json
+# in the sandbox:
+$ ./ww start --card /cards/TASK-12.json --workflow task --agent claudecode
+```
+
+The card holds the task's ID, codename, description and requirements, and
+the base branch and configuration commit the host used; the sandbox's task
+records which side sent it (`card_from` in its metadata).
+
+Adopting is the one point where a sandbox's code runs here. Review the
+sandbox's branch at a commit, then adopt the run at exactly that commit:
+
+```console
+$ ./ww adopt agbox:shop/TASK-12/01-task --commit 3f2a9c1… --agent claudecode
+```
+
+ww checks everything first: that this project reads its configuration from
+a commit (`config_ref`), that the run exists and no run of the task is open
+here, that the sandbox's branch (from its ww/git records, or `--branch`) is
+on a remote here (`--from`, else the first of ww/git's `branch_sources`) at
+exactly that commit, that the task's branch here is free or already there,
+and that this side defines the workflow (`--workflow` chooses another). It
+then says what will run and asks; `--yes` confirms for an agent the operator
+told to. ww creates the task's branch at the commit, starts a new run from
+this side's configuration, copies the sandbox run's step artifacts into the
+task's documents under `adopted/<side>/<run>/`, labels its description and
+requirements with the side, and records `adopted_from` and `adopted_commit`
+in the task's metadata. ww cannot start a run at a later step: the run starts
+at its first step, and ww lists the steps the sandbox wrote artifacts for,
+which you move past with `ww next <task> --force --reason "..."`.
+
 With peers configured, the commands pages print start with the ww installed
 on this machine, by absolute path, never with `./ww` or another script in
-the repository, which a branch from a sandbox could change. Without peers,
+the repository, which a branch from a sandbox could change. So do the agent
+hook commands `ww hook install` registers, and ww/git copies no launcher
+into new worktrees. Without peers,
 nothing changes.
 
 Everything ww reads from a peer goes through one reader that never writes,

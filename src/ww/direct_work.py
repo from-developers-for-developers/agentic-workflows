@@ -189,7 +189,7 @@ def task_commits(
     for entry in registered:
         for commit in entry.commits:
             commits.setdefault(commit.sha, commit)
-    if _recorded_branch(store, task_id) is not None:
+    if recorded_branch(store, task_id) is not None:
         for commit in _found_commits(root, config, store, task_id):
             commits.setdefault(commit.sha, commit)
     return tuple(
@@ -201,7 +201,7 @@ def _found_commits(
     root: Path, config: ProjectConfig, store: ExtensionStore, task_id: str
 ) -> tuple[DirectCommit, ...]:
     """The task's branch since its base, or, without one, commits naming it."""
-    branch = _recorded_branch(store, task_id)
+    branch = recorded_branch(store, task_id)
     default_base = _default_base(config)
     if branch is not None and isinstance(branch.get("branch"), str):
         base = branch.get("base")
@@ -305,7 +305,8 @@ def _default_base(config: ProjectConfig) -> str | None:
     return default if isinstance(default, str) and default else None
 
 
-def _recorded_branch(store: ExtensionStore, task_id: str) -> dict[str, Any] | None:
+def recorded_branch(store: ExtensionStore, task_id: str) -> dict[str, Any] | None:
+    """The task's latest ww/git branch record in ``store``, if any."""
     for line in reversed(store.read_lines(BRANCHES_FILE)):
         record = _json_line(line)
         if record is not None and record.get("task_id") == task_id:

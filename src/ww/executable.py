@@ -35,6 +35,8 @@ DEFAULT_EXECUTABLE = "ww-agentic-workflows"
 _EXECUTABLE: ContextVar[str] = ContextVar(
     "ww_executable", default=PROJECT_LAUNCHER_COMMAND
 )
+# Whether the printed command is the installed ww (peers are configured).
+_INSTALLED: ContextVar[bool] = ContextVar("ww_installed", default=False)
 
 
 def project_command(
@@ -95,13 +97,24 @@ def installed_command(configured: str | None, root: Path) -> str:
 
 
 @contextmanager
-def printed_executable(command: str) -> Iterator[None]:
-    """Print commands with ``command``, a project's :func:`project_command`."""
+def printed_executable(command: str, *, installed: bool = False) -> Iterator[None]:
+    """Print commands with ``command``, a project's :func:`project_command`.
+
+    ``installed`` says it is the installed ww, which then also starts the
+    hook commands ww registers with agents (:func:`installed_executable`).
+    """
     token = _EXECUTABLE.set(shlex.quote(command))
+    mark = _INSTALLED.set(installed)
     try:
         yield
     finally:
+        _INSTALLED.reset(mark)
         _EXECUTABLE.reset(token)
+
+
+def installed_executable() -> str | None:
+    """The installed ww, quoted, while commands name it; else ``None``."""
+    return _EXECUTABLE.get() if _INSTALLED.get() else None
 
 
 def ww_command() -> str:

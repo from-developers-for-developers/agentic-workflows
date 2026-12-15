@@ -1715,6 +1715,21 @@ and `import_branch` take branches from remote-tracking refs without ever
 resetting a local branch; `ConfigSnapshots.pinned` refuses, with peers, a
 pinned commit the repository lacks.
 
+`../src/ww/task_cards.py` writes and reads task cards (`send_card` into a
+peer's `cards` folder, `read_card` refusing links and large or malformed
+files); `cli/peers.py` sends them and `cli.main._start` starts from one.
+`../src/ww/adoption.py` adopts a peer's run: `plan_adoption` checks every
+precondition without changing anything (the configuration source, the peer
+run through `peer_tasks`, the local open run, the workflow, and the branch
+through ww/git's `import-branch check` command, reached by the extension
+API like any extension command), `cli.main._adopt` asks the operator, and
+`adopt` runs `import-branch create`, calls `WorkflowService.start` with
+labelled description and requirements, copies the peer's step artifacts
+through `PeerStore` into the task's documents and records the adoption in
+the task's metadata. `executable.printed_executable(..., installed=True)`
+also marks the command as the installed ww, which `HookProtocol.hook_command`
+puts in registered hooks.
+
 `../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
 `refs/heads/<name>` when it exists, a `refs/` name is used as written, and
 otherwise the bare name stands unless `strict`, which peers make it.

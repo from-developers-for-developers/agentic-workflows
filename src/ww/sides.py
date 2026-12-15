@@ -19,8 +19,12 @@ reach a checkout through commits and other projects. With no peers, ww
 behaves as it always did.
 
 ```json
-{"peers": [{"side": "agbox:shop", "state": "/home/me/.agbox/shop/ww"}]}
+{"peers": [{"side": "agbox:shop", "state": "/home/me/.agbox/shop/ww",
+            "cards": "/home/me/.agbox/shop/cards"}]}
 ```
+
+``cards``, optional, is the folder ``ww peer send`` writes task cards to
+for that side, which agbox mounts read-only into the sandbox.
 
 A task or run another side holds is named ``<side>/<task>``; every command
 here that acts on a task refuses such a reference.
@@ -64,6 +68,8 @@ class Peer:
 
     side: str
     store_path: Path
+    # Where ``ww peer send`` writes task cards for this side, if anywhere.
+    cards: Path | None = None
 
     @property
     def slug(self) -> str:
@@ -116,7 +122,7 @@ def parse_peers(data: Any, path: str) -> tuple[Peer, ...]:
         context = f"{path}.{PEERS_KEY}[{index}]"
         if not isinstance(item, dict):
             raise ConfigurationError(f"{context} must be an object")
-        unknown = set(item) - {"side", "state"}
+        unknown = set(item) - {"side", "state", "cards"}
         if unknown:
             raise ConfigurationError(
                 f"{context} has unknown key(s): {', '.join(sorted(unknown))}"
@@ -128,13 +134,21 @@ def parse_peers(data: Any, path: str) -> tuple[Peer, ...]:
         store = Path(location.strip()).expanduser()
         if not store.is_absolute():
             raise ConfigurationError(f"{context}.state must be an absolute path")
+        cards_value = item.get("cards")
+        cards = None
+        if cards_value is not None:
+            if not isinstance(cards_value, str) or not cards_value.strip():
+                raise ConfigurationError(f"{context}.cards must be a path")
+            cards = Path(cards_value.strip()).expanduser()
+            if not cards.is_absolute():
+                raise ConfigurationError(f"{context}.cards must be an absolute path")
         for earlier in peers:
             if earlier.side == side or earlier.slug == side_slug(side):
                 raise ConfigurationError(
                     f"{path}.{PEERS_KEY} lists side {side!r} twice "
                     f"(its slug {side_slug(side)!r} must be unique too)"
                 )
-        peers.append(Peer(side, store))
+        peers.append(Peer(side, store, cards))
     return tuple(peers)
 
 
@@ -164,6 +178,8 @@ def configured_peers(root: Path) -> tuple[Peer, ...]:
                 "but that is this side"
             )
         check_store_location(peer.store_path, store)
+        if peer.cards is not None:
+            check_store_location(peer.cards, store)
     return peers
 
 

@@ -66,6 +66,7 @@ changed and staged path resolves beneath it.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -75,7 +76,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ww.errors import ConfigurationError, WwError
+from ww.errors import ConfigurationError, StateError, WwError
 from ww.extensions.api import (
     Extension,
     ExtensionCheckResult,
@@ -124,6 +125,8 @@ _SETTING_KEYS = {
 SIGNING_FAILURE_POLICIES = ("operator", "unsigned")
 # The fields ``git log`` prints per commit when looking for an operation.
 _LOG_FIELDS = 3
+# A full commit hash, SHA-1 or SHA-256.
+_COMMIT_SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The positional ``args`` of merge-branch.
 MERGE_ARGUMENTS = ("branch", "message")
 # What git prints when it cannot sign: its own marker, and the signing
@@ -562,6 +565,18 @@ def _root_uses_task_branch(context: ExtensionContext, task_branch: str) -> bool:
     branch names participate in workspace selection.
     """
     return _current_branch(context, cwd=_repository(context)) == task_branch
+
+
+def _peers_configured(context: ExtensionContext) -> bool:
+    """Whether other sides' stores are configured here (see ``ww.sides``).
+
+    Then pages and hooks name the installed ww, never a worktree's launcher,
+    so a new worktree gets no copy of it.
+    """
+    try:
+        return bool(configured_peers(context.root))
+    except WwError:
+        return True
 
 
 def _copy_launcher(repository: Path, worktree: Path) -> None:
@@ -1751,7 +1766,8 @@ def _create_worktree(context: ExtensionContext) -> ExtensionResult:
     added = _git(context, "worktree", "add", str(path), branch, cwd=repository)
     if added.returncode:
         return ExtensionResult(False, error=_failed(added, "git worktree add failed"))
-    _copy_launcher(repository, path)
+    if not _peers_configured(context):
+        _copy_launcher(repository, path)
     _record_branch(
         context,
         task_id=context.task_id,
@@ -1967,6 +1983,89 @@ def _branch_strategies(config: Mapping[str, object]) -> tuple[str, ...]:
     return tuple(settings_from(dict(config)).branch_name_formats)
 
 
+def _import_branch_command(context: ExtensionContext) -> str:
+    """``import-branch check|create <commit> <branch> [<remote>]`` for adopt.
+
+    Takes another side's run's ``branch`` as this task's own branch, at
+    exactly ``commit``: the remote is ``<remote>``, else the first of
+    ``branch_sources`` that holds ``refs/remotes/<source>/<branch>``; its tip
+    must be ``commit``, or the branch moved past what the operator reviewed.
+    The local branch is the task's branch from configuration; an existing one
+    is never reset, only reused when it already is at ``commit``. ``check``
+    only verifies; ``create`` makes the branch. Prints JSON: ``local``,
+    ``remote``, ``base`` and whether the branch ``existed``.
+    """
+    arguments = context.arguments
+    if len(arguments) not in {3, 4} or arguments[0] not in {"check", "create"}:
+        raise StateError(
+            "usage: import-branch check|create <commit> <branch> [<remote>]"
+        )
+    action, commit, branch, *named = arguments
+    settings = _task_settings(context)
+    repository = _repository(context)
+    if not _COMMIT_SHA.fullmatch(commit):
+        raise StateError(f"{commit!r} is not a full commit hash")
+    invalid = _checked_branch_name(context, branch, repository)
+    if invalid:
+        raise StateError(invalid)
+    remotes = tuple(named) or settings.branch_sources
+    remote = next(
+        (
+            source
+            for source in remotes
+            if not _git(
+                context,
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                f"refs/remotes/{source}/{branch}",
+                cwd=repository,
+            ).returncode
+        ),
+        None,
+    )
+    if remote is None:
+        raise StateError(
+            f"no remote here holds {branch!r} ("
+            + (", ".join(remotes) or "no branch_sources configured")
+            + "); fetch it, or name the remote with --from"
+        )
+    tip = _git(
+        context,
+        "rev-parse",
+        "--verify",
+        f"refs/remotes/{remote}/{branch}",
+        cwd=repository,
+    ).stdout.strip()
+    if tip != commit:
+        raise StateError(
+            f"{remote}/{branch} is at {tip[:12]}, not the reviewed commit "
+            f"{commit[:12]}: review the branch again and adopt its tip"
+        )
+    local, base, error = _task_branch(context, settings)
+    if error or local is None:
+        raise StateError(error or "the task's branch could not be named")
+    existed = _branch_exists(context, local, cwd=repository)
+    if existed:
+        here = _git(
+            context, "rev-parse", "--verify", f"refs/heads/{local}", cwd=repository
+        ).stdout.strip()
+        if here != commit:
+            raise StateError(
+                f"{local} already exists here at {here[:12]}; ww never resets it. "
+                "Rename or remove it yourself, then adopt again"
+            )
+    elif action == "create":
+        created = _git(
+            context, "branch", "--no-track", "--", local, commit, cwd=repository
+        )
+        if created.returncode:
+            raise StateError(_failed(created, "git branch failed"))
+    return json.dumps(
+        {"local": local, "remote": remote, "base": base, "existed": existed}
+    )
+
+
 def _settings(context: ExtensionContext) -> str:
     """Print the resolved settings.
 
@@ -2082,6 +2181,13 @@ EXTENSION = Extension(
             _settings,
             "Print the resolved ww/git settings.",
             usage="settings",
+        ),
+        ExtensionCommand(
+            "import-branch",
+            _import_branch_command,
+            "Check or create a task branch at the reviewed commit of another "
+            "side's branch (ww adopt).",
+            usage="import-branch check|create <commit> <branch> [<remote>]",
         ),
     ),
 )
