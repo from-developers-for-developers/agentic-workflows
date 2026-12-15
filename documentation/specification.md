@@ -255,6 +255,25 @@ not refuse. `ww visualize` adds peer tasks to `/api/tasks` (with
 `unreadable_peers`), serves `/api/task` and `/api/artifact` for them, and
 marks them `reduced.kind: "peer"`.
 
+With peers configured, `ConfigSnapshots.pinned` first checks that the run's
+pinned commit is in the repository (`git cat-file -e <sha>^{commit}`) and
+otherwise fails with "commit <sha> ... isn't in this repository; fetch it",
+never reading an existing `.ww/config/<sha>/` in its place.
+
+ww/git's `branch_sources` (a list of remote names, no `/`, default none)
+supplies a missing task branch: `start-task-branch` checks the name with
+`git check-ref-format --branch`, creates it with `git branch --no-track --
+<branch> refs/remotes/<source>/<branch>` from the first source that has it,
+records `source` beside it, and reports `created <branch> from
+<source>/<branch>`. An existing local branch is never replaced by a remote
+one. Branch records carry `run_id`; a lookup takes the run's own latest
+record, else the task's latest. A run's branch and worktree name is the
+task's own for the task's only open run on this side, `<branch>-<side
+slug>` for another side's run, and adds `-<run id>` for a further open run
+on this side (`run_branch_name`); ww/git's `import_branch(context, source,
+branch)` imports a remote branch under that side name when the task's name
+is taken here, and refuses when that name is taken too.
+
 Peer stores are read only through `ww.peer_store.PeerStore`, which opens
 the store's real path and every component under it with `O_NOFOLLOW`
 relative to the directory it holds, reads regular files only (checked with

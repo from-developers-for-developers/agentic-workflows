@@ -40,6 +40,16 @@ refused signature, or when an interrupted attempt of the same operation left
 it in progress.
 Rendered task branch names are normalized to lowercase before Git operations.
 
+A task branch another side made, such as an agbox sandbox, reaches this
+repository as a remote-tracking ref. ``branch_sources`` names the remotes to
+look in, in order (``["agbox", "origin"]``; none by default): when the task
+branch is missing here, ``start-task-branch`` creates it from the first
+``refs/remotes/<source>/<branch>`` that exists and says which. An existing
+local branch is never reset to a remote one; a remote branch whose name is
+taken here is imported as ``<branch>-<side slug>`` instead. Branch records
+name the run that made them; a record without one, as earlier ww versions
+wrote, belongs to the task's current run.
+
 A note on worktrees
 -------------------
 
@@ -80,7 +90,7 @@ from ww.extensions.api import (
 )
 from ww.git_refs import branch_ref, strict_branch_error
 from ww.interpolation import dependencies, interpolate
-from ww.sides import configured_peers
+from ww.sides import configured_peers, current_side, side_slug
 from ww.variables import BRANCH_NAMING_STRATEGY, TASK_ID, TASK_WORKSPACE_DIR
 
 COMMITS_FILE = "commits.jsonl"
@@ -107,6 +117,7 @@ _SETTING_KEYS = {
     "worktree_dir",
     "worktree_name_format",
     "on_signing_failure",
+    "branch_sources",
 }
 # What the commit handler does when git cannot sign a commit: stop for the
 # operator, or commit once more without a signature and say so.
@@ -142,6 +153,9 @@ class Settings:
     worktree_dir: str | None = None
     worktree_name_format: str = DEFAULT_BRANCH_FORMAT
     on_signing_failure: str = "operator"
+    # Remotes whose ``refs/remotes/<source>/<branch>`` may supply a missing
+    # task branch, first match wins; none by default.
+    branch_sources: tuple[str, ...] = ()
 
     def branch_format(
         self, workflow: str | None, strategy: str | None = None
@@ -160,6 +174,7 @@ class Settings:
         return self.base_branches.get("default")
 
     def to_dict(self) -> dict[str, Any]:
+        sources = {"branch_sources": list(self.branch_sources)}
         return {
             "commit_format": self.commit_format,
             "base_branches": {
@@ -172,6 +187,7 @@ class Settings:
             "worktree_dir": self.worktree_dir,
             "worktree_name_format": self.worktree_name_format,
             "on_signing_failure": self.on_signing_failure,
+            **(sources if self.branch_sources else {}),
         }
 
 
@@ -223,6 +239,7 @@ def settings_from(config: Any) -> Settings:
             config, "worktree_name_format", DEFAULT_BRANCH_FORMAT
         ),
         on_signing_failure=_string(config, "on_signing_failure", "operator"),
+        branch_sources=_branch_sources(config.get("branch_sources")),
     )
     if settings.on_signing_failure not in SIGNING_FAILURE_POLICIES:
         raise ConfigurationError(
@@ -261,6 +278,20 @@ def _string(config: dict[str, Any], key: str, default: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ConfigurationError(f"ww/git {key} must be a non-empty string")
     return value
+
+
+def _branch_sources(value: Any) -> tuple[str, ...]:
+    """The remote names ``branch_sources`` lists, in order."""
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(
+        isinstance(item, str) and item.strip() and "/" not in item for item in value
+    ):
+        raise ConfigurationError(
+            "ww/git branch_sources must be a list of remote names, such as "
+            '["agbox", "origin"]'
+        )
+    return tuple(item.strip() for item in value)
 
 
 def _optional_string(config: dict[str, Any], key: str) -> str | None:
@@ -582,6 +613,9 @@ def _reserved_paths(context: ExtensionContext) -> tuple[Path, ...]:
 
 
 def _record_branch(context: ExtensionContext, **fields: Any) -> None:
+    """Append a branch record, naming the run that made it."""
+    if context.run_id and "run_id" not in fields:
+        fields["run_id"] = context.run_id
     context.store.append_line(
         BRANCHES_FILE,
         json.dumps({**fields, "recorded_at": _now()}, sort_keys=True),
@@ -602,7 +636,7 @@ def _adopt_branch(
     """
     if base == branch:
         return
-    record = _recorded_branch(context, context.task_id or "")
+    record = _own_record(context)
     if record is not None and record.get("branch") == branch:
         return
     _record_branch(
@@ -615,14 +649,52 @@ def _adopt_branch(
     )
 
 
-def _recorded_branch(context: ExtensionContext, task_id: str) -> dict[str, Any] | None:
+def _recorded_branch(
+    context: ExtensionContext, task_id: str, run_id: str | None = None
+) -> dict[str, Any] | None:
+    """The task's latest branch record: ``run_id``'s own first, if given.
+
+    Without a record of that run, the task's latest record stands, as one
+    written before records named their run belongs to the current run.
+    """
+    fallback: dict[str, Any] | None = None
     for line in reversed(context.store.read_lines(BRANCHES_FILE)):
         if not line:
             continue
         record = json.loads(line)
-        if record.get("task_id") == task_id:
+        if record.get("task_id") != task_id:
+            continue
+        if run_id is None or record.get("run_id") == run_id:
             return record
-    return None
+        if fallback is None:
+            fallback = record
+    return fallback
+
+
+def _own_record(context: ExtensionContext) -> dict[str, Any] | None:
+    """This run's branch record, else the task's latest."""
+    return _recorded_branch(context, context.task_id or "", context.run_id)
+
+
+def run_branch_name(
+    branch: str,
+    run_id: str | None,
+    *,
+    side: str | None = None,
+    only_run: bool = True,
+) -> str:
+    """The branch, or worktree name, one run of a task works on.
+
+    The task's only open run on this side keeps the task's own name, as
+    always. Another side's run adds that side's slug, and a further open run
+    on this side its run ID, so two runs never share a branch.
+    """
+    parts = [branch]
+    if side is not None and side != current_side():
+        parts.append(side_slug(side))
+    if not only_run and run_id:
+        parts.append(side_slug(run_id))
+    return "-".join(parts)
 
 
 def _record_commit(context: ExtensionContext, record: dict[str, Any]) -> None:
@@ -713,7 +785,7 @@ def _trusted_base(context: ExtensionContext, branch: str) -> str | None:
     from another base) must not choose the new task's base.  Only a record
     naming this very branch, which still exists, is the task's own.
     """
-    record = _recorded_branch(context, context.task_id or "")
+    record = _own_record(context)
     if record is None or record.get("branch") != branch:
         return None
     base = record.get("base")
@@ -1437,6 +1509,31 @@ def _start_branch(context: ExtensionContext) -> ExtensionResult:
     if error:
         return ExtensionResult(False, error=error)
     assert branch is not None and base is not None
+    if not _branch_exists(context, branch, cwd=repository) and settings.branch_sources:
+        source, source_error = _branch_from_sources(
+            context, settings, branch, repository
+        )
+        if source_error:
+            return ExtensionResult(False, error=source_error)
+        if source is not None:
+            if not settings.worktrees:
+                switched = _git(context, "switch", branch, cwd=repository)
+                if switched.returncode:
+                    return ExtensionResult(
+                        False, error=_failed(switched, "git switch failed")
+                    )
+            _record_branch(
+                context,
+                task_id=context.task_id,
+                workflow=context.workflow,
+                branch=branch,
+                base=base,
+                worktree=None,
+                source=source,
+            )
+            return ExtensionResult(
+                True, output=f"created {branch} from {source}/{branch}"
+            )
     if settings.worktrees:
         if not _branch_exists(context, branch, cwd=repository):
             start, start_error = _branch_revision(context, base, cwd=repository)
@@ -1490,6 +1587,93 @@ def _start_branch(context: ExtensionContext) -> ExtensionResult:
         worktree=None,
     )
     return ExtensionResult(True, output=f"created {branch} from {base}")
+
+
+def _checked_branch_name(context: ExtensionContext, name: str, cwd: Path) -> str | None:
+    """Why ``name`` is no branch name Git accepts, or ``None`` when it is."""
+    checked = _git(context, "check-ref-format", "--branch", name, cwd=cwd)
+    if checked.returncode or name.startswith("-"):
+        return f"{name!r} is not a valid branch name"
+    return None
+
+
+def _branch_from_sources(
+    context: ExtensionContext, settings: Settings, branch: str, repository: Path
+) -> tuple[str | None, str | None]:
+    """Create the missing ``branch`` from the first source that has it.
+
+    Returns ``(source, error)``; ``(None, None)`` when no source has it.
+    """
+    invalid = _checked_branch_name(context, branch, repository)
+    if invalid:
+        return None, invalid
+    for source in settings.branch_sources:
+        remote = f"refs/remotes/{source}/{branch}"
+        found = _git(
+            context, "rev-parse", "--verify", "--quiet", remote, cwd=repository
+        )
+        if found.returncode:
+            continue
+        created = _git(
+            context, "branch", "--no-track", "--", branch, remote, cwd=repository
+        )
+        if created.returncode:
+            return None, _failed(created, "git branch failed")
+        return source, None
+    return None, None
+
+
+def import_branch(
+    context: ExtensionContext, source: str, branch: str
+) -> tuple[str | None, str | None]:
+    """Make a local branch of ``refs/remotes/<source>/<branch>``.
+
+    It is ``branch`` itself while that name is free here; an existing local
+    branch is never reset, so a taken name gives ``<branch>-<side slug>``,
+    the side being the peer the remote belongs to (by side or slug), else
+    the remote's own name. Returns ``(local branch, error)``; the message
+    says which name it took.
+    """
+    repository = _repository(context)
+    for name in (source, branch):
+        invalid = _checked_branch_name(context, name, repository)
+        if invalid:
+            return None, invalid
+    remote = f"refs/remotes/{source}/{branch}"
+    if _git(
+        context, "rev-parse", "--verify", "--quiet", remote, cwd=repository
+    ).returncode:
+        return None, f"{source}/{branch} does not exist here; fetch it first"
+    local = branch
+    if _branch_exists(context, branch, cwd=repository):
+        local = run_branch_name(branch, None, side=_source_side(context, source))
+        if local == branch:
+            local = f"{branch}-{side_slug(source)}"
+        if _branch_exists(context, local, cwd=repository):
+            return None, (
+                f"{local} already exists here; ww does not reset it to "
+                f"{source}/{branch}"
+            )
+    created = _git(context, "branch", "--no-track", "--", local, remote, cwd=repository)
+    if created.returncode:
+        return None, _failed(created, "git branch failed")
+    return local, None
+
+
+def _source_side(context: ExtensionContext, source: str) -> str:
+    """The peer side a remote belongs to, by its side id or slug, else itself."""
+    try:
+        peers = configured_peers(context.root)
+    except WwError:
+        peers = ()
+    return next(
+        (
+            peer.side
+            for peer in peers
+            if source in {peer.side, peer.slug} or side_slug(source) == peer.slug
+        ),
+        source,
+    )
 
 
 def _worktree_holding(
@@ -1597,7 +1781,7 @@ def _task_workspace_dir(context: ExtensionContext) -> str | None:
         return str(root)
     if context.workspace is not None and context.workspace.is_dir():
         return str(context.workspace.resolve())
-    record = _recorded_branch(context, context.task_id)
+    record = _own_record(context)
     location = record.get("worktree") if record else None
     if isinstance(location, str) and Path(location).is_dir():
         return str(Path(location).resolve())
@@ -1612,7 +1796,7 @@ def _recorded_field(context: ExtensionContext, key: str) -> str | None:
     """
     if not context.task_id:
         return None
-    record = _recorded_branch(context, context.task_id)
+    record = _own_record(context)
     value = record.get(key) if record else None
     return value if isinstance(value, str) and value else None
 
@@ -1697,7 +1881,7 @@ def _remove_worktree(context: ExtensionContext) -> ExtensionResult:
         return ExtensionResult(True, output="worktrees are not enabled")
     if not context.task_id:
         return ExtensionResult(False, error="a task is required to find its worktree")
-    record = _recorded_branch(context, context.task_id)
+    record = _own_record(context)
     location = record.get("worktree") if record else None
     if not location:
         return ExtensionResult(
@@ -1721,7 +1905,7 @@ def _return_to_base(context: ExtensionContext) -> ExtensionResult:
         return ExtensionResult(True, output="worktrees leave the main checkout alone")
     if not settings.separate_branch:
         return ExtensionResult(True, output="no task branch was created")
-    record = _recorded_branch(context, context.task_id or "") or {}
+    record = _own_record(context) or {}
     base = record.get("base")
     if not isinstance(base, str) or not base:
         base, error = _resolve_base_branch(

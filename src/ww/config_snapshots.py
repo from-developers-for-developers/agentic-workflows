@@ -185,11 +185,25 @@ class ConfigSnapshots:
         return ConfigSource(self.materialize(commit), ref, commit)
 
     def pinned(self, commit: str, ref: str | None) -> ConfigSource:
-        """The configuration a run recorded, written again when it is gone."""
+        """The configuration a run recorded, written again when it is gone.
+
+        With peers configured, the commit must be in this repository: a
+        snapshot folder alone, which anything able to write the store could
+        have left, is never read in its place.
+        """
         if self._repository_prefix() is None:
             raise StateError(
                 f"the task reads the configuration of commit {commit}, but "
                 f"{self.root} is no longer a Git repository"
+            )
+        if (
+            configured_peers(self.root)
+            and self._git("cat-file", "-e", f"{commit}^{{commit}}") is None
+        ):
+            raise StateError(
+                f"commit {commit[:12]}, whose configuration the task reads, isn't "
+                "in this repository; fetch it (for example `git fetch <remote>`), "
+                "then retry"
             )
         return ConfigSource(self.materialize(commit), ref, commit)
 
