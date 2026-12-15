@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-15
 
+- Added: with peers, ww rebuilds a configuration snapshot that does not match its commit and says when a peer task uses another state schema; `sandbox` in `ww.local.json` warns about, or refuses actions in, a checkout still shared with a sandbox, and `ww peer isolate` holds the runs open while it was shared until `ww peer trust`. `3c6a3d6`
 - Added: `ww peer send` hands a task to a sandbox as a task card, which `ww start --card` starts there, and `ww adopt <side>/<task>/<run> --commit <sha>` takes a sandbox run back as a new run here at exactly the reviewed commit, after checking everything and asking. `d3cceea`
 - Added: ww/git's `branch_sources` lets a task take its missing branch from another side's remote, such as an agbox sandbox's, never resetting a local branch; branch records name their run, and with peers configured a task whose pinned configuration commit is missing here stops and says to fetch it. `cc79a9c`
 - Added: `ww tasks`, `ww status <side>/<task>` and `ww visualize` show other sides' tasks, such as an agbox sandbox's, named `<side>/<task>` and read-only. `f1cd6ff`
