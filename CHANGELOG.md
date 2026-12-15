@@ -8,9 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-15
 
-- Added: peers, other sides' ww state stores (such as an agbox sandbox's) that ww reads but never writes, listed only in `ww.local.json` and managed with `ww peer add|list|remove`; every command that names another side's task (`<side>/<task>`) refuses it, and with peers configured printed commands use the ww installed on the machine instead of `./ww`.
-- Added: each store records the side that created it (`WW_SIDE`, else `host`) in `.ww/side.json`, and ww warns when another side writes it.
-- Fixed: a bare branch name in `config_ref` or a ww/git base branch could resolve to a tag of the same name, so a fetched tag decided which commit's configuration tasks read and where task branches started; it now means the local branch whenever one exists, and with peers configured only that branch.
+- Added: peers, other sides' ww state stores such as an agbox sandbox's, which ww reads but never writes or acts on (`ww peer add|list|remove`, `ww.local.json` only); a bare `config_ref` or base branch name now means the local branch before a same-named tag. `ebc2c79`
 
 ## 2026-11-19
 
