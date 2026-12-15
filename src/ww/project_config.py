@@ -74,9 +74,10 @@ built-in agent's entry takes only ``headless``: how ww runs it headless
 (see :func:`ww.agents.launch.parse_headless_settings`).
 
 ``peers`` lists the state stores of other sides, such as an agbox
-sandbox, that ww may read but never write (see :mod:`ww.sides`). Only
-``ww.local.json`` may hold it: the other files reach a checkout from commits
-or from other projects.
+sandbox, that ww may read but never write. :func:`ww.sides.configured_peers`
+reads and validates it, before any configuration loads; here it is only
+accepted, and only from ``ww.local.json``: the other files reach a checkout
+from commits or from other projects.
 
 ``task_format`` is the generated task ID format: a template over the
 ``{{timestamp}}``, ``{{digit}}``, and ``{{uuid}}`` placeholders, or ``explicit`` to
@@ -118,7 +119,7 @@ from ww.config_files import (
 from ww.errors import ConfigurationError
 from ww.migrations.config import migrate_loaded, ww_migrations
 from ww.runtimes import DEFAULT_RUNTIME, RUNTIME_INSTRUCTIONS
-from ww.sides import PEERS_KEY, Peer, parse_peers
+from ww.sides import PEERS_KEY
 from ww.validation import expect_normalized_name, is_positive_int, is_strict_int
 
 FILE_NAME = SETTINGS_FILE
@@ -432,8 +433,6 @@ class ProjectConfig:
     config_ref: str | Literal[False] | None = None
     # Agents the project describes with data, addressed by their bare names.
     agents: tuple[DeclaredAgent, ...] = ()
-    # Other sides' state stores ww may read, never write; local file only.
-    peers: tuple[Peer, ...] = ()
     # How each agent runs headless, by name: ``agents.<name>.headless``.
     headless: Mapping[str, HeadlessSettings] = field(default_factory=dict)
     # Each settings file's own extension sections, user to local, so an
@@ -850,7 +849,6 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         config_ref=_parse_config_ref(raw.get("config_ref"), path),
         agents=declared,
         headless=headless,
-        peers=parse_peers(raw.get(PEERS_KEY), path),
         **_parse_rules(raw.get("rules"), path),
     )
 
