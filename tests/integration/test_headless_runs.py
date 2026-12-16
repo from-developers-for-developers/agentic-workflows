@@ -491,10 +491,10 @@ def test_the_prompt_names_the_page_and_forbids_manager_commands(
 def test_reset_waits_for_a_just_launched_supervisor_before_stopping_it(
     tmp_path: Path,
 ) -> None:
-    runs = HeadlessRuns(tmp_path, ProjectConfig(), AgentRegistry())
+    runs = HeadlessRuns(Storage(tmp_path), ProjectConfig(), AgentRegistry())
     sleeper = subprocess.Popen(["sleep", "60"], start_new_session=True)
     record = LaunchRecord(
-        id="late",
+        id="1a7e0001",
         task_id="TASK-1",
         run_id="01-task",
         item_id="item",
@@ -521,7 +521,7 @@ def test_reset_waits_for_a_just_launched_supervisor_before_stopping_it(
 
     reporter = threading.Thread(target=supervisor_reports)
     reporter.start()
-    (stopped,) = runs.stop_all("TASK-1")
+    (stopped,) = runs.stop_all("TASK-1").stopped
     reporter.join()
     for lock in locks:
         if lock is not None:
@@ -643,7 +643,7 @@ def test_a_relaunch_waits_for_room_under_max_parallel(
     _ww(project, capsys, "wait", "TASK-1")
     # Another run of the same agent, in another task, takes the only place.
     other = LaunchRecord(
-        id="other",
+        id="07e40001",
         task_id="TASK-9",
         run_id="01-task",
         item_id="item",
@@ -667,7 +667,7 @@ def test_a_relaunch_waits_for_room_under_max_parallel(
 
 def _record(tmp_path: Path, **fields: object) -> LaunchRecord:
     values: dict[str, object] = {
-        "id": "gone",
+        "id": "90e00001",
         "task_id": "TASK-1",
         "run_id": "01-task",
         "item_id": "item",
@@ -703,10 +703,8 @@ def test_a_run_whose_supervisor_died_is_lost_and_nothing_else_is_signalled(
     (found,) = store.runs("TASK-1", "01-task")
     assert found.status == "lost" and found.finished
     assert store.running("codex") == 0
-    assert (
-        HeadlessRuns(tmp_path, ProjectConfig(), AgentRegistry()).stop_all("TASK-1")
-        == ()
-    )
+    runs = HeadlessRuns(Storage(tmp_path), ProjectConfig(), AgentRegistry())
+    assert runs.stop_all("TASK-1").stopped == ()
     assert stranger.poll() is None
     stranger.kill()
     stranger.wait()
@@ -739,11 +737,11 @@ def test_launches_of_one_second_keep_the_order_they_were_made_in(
     tmp_path: Path,
 ) -> None:
     store = LaunchStore(tmp_path)
-    for name, sequence in (("ffff", 1), ("0000", 2)):
+    for name, sequence in (("ffffffff", 1), ("00000000", 2)):
         store.write(_record(tmp_path, id=name, status="exited", sequence=sequence))
 
     latest = store.latest("TASK-1", "01-task", "item")
-    assert latest is not None and latest.id == "0000"
+    assert latest is not None and latest.id == "00000000"
 
 
 def test_a_reassigned_step_stops_its_old_headless_agent(
@@ -769,9 +767,9 @@ def test_a_reassigned_step_stops_its_old_headless_agent(
 def test_a_stop_keeps_the_end_a_run_recorded_by_itself(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    runs = HeadlessRuns(tmp_path, ProjectConfig(), AgentRegistry())
+    runs = HeadlessRuns(Storage(tmp_path), ProjectConfig(), AgentRegistry())
     record = LaunchRecord(
-        id="done",
+        id="d0e00001",
         task_id="TASK-1",
         run_id="01-task",
         item_id="item",
@@ -801,12 +799,137 @@ def test_a_stop_keeps_the_end_a_run_recorded_by_itself(
 
     monkeypatch.setattr("ww.headless.runs.stop_group", supervisor_ends_first)
     try:
-        stopped = runs.stop("TASK-1", "01-task", reason="the step was reassigned")
+        result = runs.stop("TASK-1", "01-task", reason="the step was reassigned")
     finally:
         assert lock is not None
         os.close(lock)
 
     assert signalled == [999_999]
-    assert stopped == ()
+    assert result.stopped == ()
     (kept,) = runs.store.runs("TASK-1", "01-task")
     assert kept.status == "exited" and kept.exit_code == 0
+
+
+def _planted(project: Path) -> Path:
+    """The headless directory of TASK-1's run, where a sandbox sharing the
+    checkout may write anything."""
+    headless = project / ".ww/tasks/TASK-1/runs/01-task/headless"
+    headless.mkdir(parents=True, exist_ok=True)
+    return headless
+
+
+@pytest.mark.parametrize("link", ["symlink", "hardlink"])
+def test_reset_signals_no_process_whose_lock_is_another_file(
+    project: Path, capsys: pytest.CaptureFixture[str], link: str
+) -> None:
+    """A planted record names any process, and its lock is ww's own activity
+    gate, which reset holds: the lock is not the run's, so nothing is
+    signalled."""
+    _start(project, capsys)
+    headless = _planted(project)
+    victim = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    try:
+        record = _record(
+            project,
+            id="abcd0123",
+            status="running",
+            supervisor_pid=victim.pid,
+            agent_pid=victim.pid,
+            sequence=time.time_ns(),
+        )
+        write_record(headless / "abcd0123.json", record)
+        gate = project / ".ww/locks/.activity.lock"
+        gate.parent.mkdir(parents=True, exist_ok=True)
+        gate.touch()
+        lock = headless / "abcd0123.supervisor.lock"
+        if link == "symlink":
+            lock.symlink_to("../../../../../locks/.activity.lock")
+        else:
+            os.link(gate, lock)
+
+        code, out = _ww(project, capsys, "reset", "TASK-1", "--yes")
+
+        assert code == 0, out
+        assert victim.poll() is None
+    finally:
+        victim.kill()
+        victim.wait()
+
+
+@pytest.mark.parametrize("written_by_sandbox", ["shared", "untrusted"])
+def test_reset_leaves_a_run_a_sandbox_could_record_to_be_stopped_by_hand(
+    project: Path, capsys: pytest.CaptureFixture[str], written_by_sandbox: str
+) -> None:
+    _start(project, capsys)
+    if written_by_sandbox == "shared":
+        settings = project / "ww.local.json"
+        local = json.loads(settings.read_text(encoding="utf-8"))
+        settings.write_text(json.dumps({**local, "sandbox": "shared"}))
+    else:
+        (project / ".ww/untrusted-runs.json").write_text(
+            json.dumps(
+                {
+                    "runs": [
+                        {
+                            "task_id": "TASK-1",
+                            "run_id": "01-task",
+                            "marked_at": "2026-12-15T00:00:00Z",
+                        }
+                    ]
+                }
+            )
+        )
+    store = LaunchStore(project)
+    victim = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    record = _record(
+        project,
+        id="abcd0123",
+        status="running",
+        supervisor_pid=victim.pid,
+        sequence=time.time_ns(),
+    )
+    store.write(record)
+    # The lock is the run's own and held: only the record's origin is in doubt.
+    lock = take(store.supervisor_lock(record))
+    try:
+        code, out = _ww(project, capsys, "reset", "TASK-1", "--yes")
+        assert code == 0, out
+        assert victim.poll() is None
+        assert (
+            f"stop process group {victim.pid} of TASK-1 run 01-task "
+            "(headless launch abcd0123) by hand"
+        ) in out
+    finally:
+        assert lock is not None
+        os.close(lock)
+        victim.kill()
+        victim.wait()
+
+
+def test_a_planted_record_never_steers_where_ww_writes(
+    project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A record is written back only where it was read, and only when its own
+    task, run and ID name that file."""
+    _start(project, capsys)
+    target = tmp_path / "outside_target" / "victim.json"
+    target.parent.mkdir()
+    target.write_text('{"keep": true}\n', encoding="utf-8")
+    headless = _planted(project)
+    planted = _record(project, status="running").to_dict()
+    (headless / "x.json").write_text(
+        json.dumps({**planted, "id": "../../../../../../../outside_target/victim"})
+    )
+    # Filed under TASK-1, naming another task.
+    (headless / "abcd0123.json").write_text(
+        json.dumps({**planted, "id": "abcd0123", "task_id": "TASK-2"})
+    )
+
+    # `next` on any task counts every task's runs.
+    assert LaunchStore(project).running("codex") == 0
+    code, out = _ww(project, capsys, "reset", "TASK-1", "--yes")
+
+    assert code == 0, out
+    assert target.read_text(encoding="utf-8") == '{"keep": true}\n'
+    assert list(target.parent.iterdir()) == [target]
+    assert not (project / ".ww/tasks/TASK-2").exists()

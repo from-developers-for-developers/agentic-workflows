@@ -18,6 +18,8 @@ class ResetResult:
     removed: bool
     # A child's identity request was reset, not a task with runs.
     identity_request: bool = False
+    # Headless runs ww would not signal, with what to stop by hand.
+    by_hand: tuple[str, ...] = ()
 
 
 # Note added by init when ww.yaml defines no workflow.

@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-15
 
+- Fixed: a launch record a sandbox wrote into a shared `.ww` no longer makes ww signal a process or write a file of its choosing. ww reads a record only when its task, run and ID name the file it is in, and writes it back only there; a lock counts only when it is the run's own file, never a symbolic or hard link to another; and while the checkout is shared with a sandbox, or for a run marked untrusted, `reset`, skipping, reassigning or abandoning signals nothing and names the process groups to stop by hand.
 - Added: with peers, ww rebuilds a configuration snapshot that does not match its commit and says when a peer task uses another state schema; `sandbox` in `ww.local.json` warns about, or refuses actions in, a checkout still shared with a sandbox, and `ww peer isolate` holds the runs open while it was shared until `ww peer trust`. `3c6a3d6`
 - Added: `ww peer send` hands a task to a sandbox as a task card, which `ww start --card` starts there, and `ww adopt <side>/<task>/<run> --commit <sha>` takes a sandbox run back as a new run here at exactly the reviewed commit, after checking everything and asking. `d3cceea`
 - Added: ww/git's `branch_sources` lets a task take its missing branch from another side's remote, such as an agbox sandbox's, never resetting a local branch; branch records name their run, and with peers configured a task whose pinned configuration commit is missing here stops and says to fetch it. `cc79a9c`

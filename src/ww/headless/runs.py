@@ -8,13 +8,17 @@ supervisor (:mod:`ww.headless.supervisor`) detached.  The manager's page
 then says the run is going and tells it to ``wait``; once the run ends
 without completing the step, the page shows why and offers resuming,
 starting again, or taking the step back into a session.
+
+Stopping a run signals the processes its record names, so ww signals none
+while a sandbox could have written that record: in a checkout shared with a
+sandbox, or for a run marked untrusted (:mod:`ww.untrusted_runs`).  Such a
+run is recorded stopped with the process groups to stop by hand.
 """
 
 from __future__ import annotations
 
 import fcntl
 import os
-import secrets
 import subprocess
 import sys
 import time
@@ -31,7 +35,7 @@ from ww.agents import (
     HeadlessLauncher,
     LaunchRequest,
 )
-from ww.errors import StateError
+from ww.errors import StateError, WwError
 from ww.instructions.commands import (
     headless_launch_command,
     headless_wait_command,
@@ -44,8 +48,11 @@ from ww.instructions.models import (
     Instruction,
 )
 from ww.project_config import ProjectConfig
+from ww.sides import shared_mode
+from ww.storage import Storage
+from ww.untrusted_runs import untrusted_runs
 
-from .records import LaunchRecord, LaunchStore, read_record, write_record
+from .records import LaunchRecord, LaunchStore, new_id, write_record
 from .supervisor import stop_group
 
 # Set in a headless agent's environment: the launch it belongs to.  ww
@@ -70,6 +77,15 @@ class LaunchRefusedError(StateError):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+@dataclass(frozen=True)
+class StopResult:
+    """The runs a stop recorded stopped, and, for those ww would not signal,
+    what the operator has to stop by hand."""
+
+    stopped: tuple[LaunchRecord, ...] = ()
+    by_hand: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -204,17 +220,18 @@ class HeadlessRuns:
 
     def __init__(
         self,
-        root: Path,
+        storage: Storage,
         config: ProjectConfig,
         registry: AgentRegistry,
         *,
         environ: Mapping[str, str] | None = None,
     ) -> None:
-        self.root = root
+        self.storage = storage
+        self.root = storage.root
         self.config = config
         self.registry = registry
-        self.store = LaunchStore(root)
-        self.cache = CatalogCache(root / ".ww" / "agents" / "catalogs")
+        self.store = LaunchStore(self.root)
+        self.cache = CatalogCache(self.root / ".ww" / "agents" / "catalogs")
         self.environ = os.environ if environ is None else environ
 
     # -- the manager's page ------------------------------------------------
@@ -351,7 +368,7 @@ class HeadlessRuns:
         assert instruction.item_id is not None and instruction.run_id is not None
         step = instruction.step or instruction.item_name or instruction.item_id
         record = LaunchRecord(
-            id=secrets.token_hex(4),
+            id=new_id(),
             task_id=instruction.task_id,
             run_id=instruction.run_id,
             item_id=instruction.item_id,
@@ -474,15 +491,18 @@ class HeadlessRuns:
             raise StateError(f"branch {branch!r} does not run headless")
         return _branch_target(instruction, found)
 
-    def stop_all(self, task_id: str) -> tuple[LaunchRecord, ...]:
+    def stop_all(self, task_id: str) -> StopResult:
         """Stop every run of ``task_id`` still going, such as on ``reset``."""
         runs = self.store.tasks / task_id / "runs"
         stopped: list[LaunchRecord] = []
+        by_hand: list[str] = []
         for directory in sorted(runs.glob("*/headless")):
-            stopped += self.stop(
+            result = self.stop(
                 task_id, directory.parent.name, reason="the task was reset"
             )
-        return tuple(stopped)
+            stopped += result.stopped
+            by_hand += result.by_hand
+        return StopResult(tuple(stopped), tuple(by_hand))
 
     def stop(
         self,
@@ -491,36 +511,70 @@ class HeadlessRuns:
         *,
         item_id: str | None = None,
         reason: str,
-    ) -> tuple[LaunchRecord, ...]:
+    ) -> StopResult:
         """Stop the runs still going of ``run_id`` (of its item ``item_id``).
 
         A process is signalled only while it holds its run's lock, so one that
-        ended long ago, whose ID the system gave to another program, is never.
+        ended long ago, whose ID the system gave to another program, is never;
+        and only while no sandbox could have written its record.
         """
         stopped = []
+        by_hand = []
         for record in self.store.runs(task_id, run_id):
             if record.finished or (item_id is not None and record.item_id != item_id):
                 continue
             path = self.store.path(record)
-            record = _started(path) or record
+            record = _started(self.store, path) or record
             if record.finished:
                 continue
             supervisor, agent = self.store.alive(record)
-            # The supervisor first: it ends on the signal without writing, so
-            # it cannot record the agent's end, which this stop causes, as an
-            # exit of the agent's own.
-            if supervisor:
-                stop_group(record.supervisor_pid)
-            if agent:
-                stop_group(record.agent_pid)
-            current = read_record(path) or record
+            groups = tuple(
+                pid
+                for pid, holds in (
+                    (record.supervisor_pid, supervisor),
+                    (record.agent_pid, agent),
+                )
+                if holds and pid is not None
+            )
+            refusal = self._signal_refusal(task_id, run_id) if groups else None
+            error = reason
+            if refusal is None:
+                # The supervisor first: it ends on the signal without writing,
+                # so it cannot record the agent's end, which this stop causes,
+                # as an exit of the agent's own.
+                for pid in groups:
+                    stop_group(pid)
+            else:
+                error = _by_hand(record, groups, refusal)
+            current = self.store.read(path) or record
             if current.finished and current.status != "lost":
                 # It ended by itself before it was stopped: that end stands.
                 continue
-            record = replace(current, status="stopped", error=reason, ended_at=_now())
+            record = replace(current, status="stopped", error=error, ended_at=_now())
             write_record(path, record)
             stopped.append(record)
-        return tuple(stopped)
+            if refusal is not None:
+                by_hand.append(error)
+        return StopResult(tuple(stopped), tuple(by_hand))
+
+    def _signal_refusal(self, task_id: str, run_id: str) -> str | None:
+        """Why ww may not signal the processes the run's records name: a
+        sandbox could have written them, naming any process of this machine."""
+        try:
+            if shared_mode(self.root) is not None:
+                return (
+                    "this checkout is shared with a sandbox, which can write "
+                    "its launch record"
+                )
+            marked = untrusted_runs(self.storage)
+        except WwError as error:
+            return f"ww cannot tell whether a sandbox wrote its launch record: {error}"
+        if any(run.task_id == task_id and run.run_id == run_id for run in marked):
+            return (
+                "the run was open while this checkout was shared with a sandbox, "
+                "which could write its launch record"
+            )
+        return None
 
     # -- views ---------------------------------------------------------------
 
@@ -570,7 +624,19 @@ def _what(target: Target) -> str:
     return f"branch {target.branch!r}" if target.branch else "this step"
 
 
-def _started(path: Path, seconds: float = STARTUP_SECONDS) -> LaunchRecord | None:
+def _by_hand(record: LaunchRecord, groups: tuple[int, ...], refusal: str) -> str:
+    """What the operator is told to stop, when ww would not signal it."""
+    named = ", ".join(str(pid) for pid in groups)
+    return (
+        f"ww signalled nothing, since {refusal}; stop process group {named} of "
+        f"{record.task_id} run {record.run_id} (headless launch {record.id}) "
+        "by hand, once you have checked it is that run's"
+    )
+
+
+def _started(
+    store: LaunchStore, path: Path, seconds: float = STARTUP_SECONDS
+) -> LaunchRecord | None:
     """The record at ``path`` once its supervisor has recorded its pid.
 
     A run just launched is ``starting`` until its supervisor's first write;
@@ -578,7 +644,7 @@ def _started(path: Path, seconds: float = STARTUP_SECONDS) -> LaunchRecord | Non
     anyway.  After ``seconds`` the record is taken as it is.
     """
     deadline = time.monotonic() + seconds
-    record = read_record(path)
+    record = store.read(path)
     while (
         record is not None
         and not record.finished
@@ -586,7 +652,7 @@ def _started(path: Path, seconds: float = STARTUP_SECONDS) -> LaunchRecord | Non
         and time.monotonic() < deadline
     ):
         time.sleep(0.1)
-        record = read_record(path)
+        record = store.read(path)
     return record
 
 

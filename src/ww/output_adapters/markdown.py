@@ -184,12 +184,15 @@ class MarkdownOutputAdapter(OutputAdapter):
                 f"Identity request {result.task_id} was not found; nothing was "
                 "removed.\n"
             )
-        if result.removed:
-            return (
-                f"Task {result.task_id} was reset. Its state, plan, artifacts, "
-                "and handoff marker were removed.\n"
-            )
-        return f"Task {result.task_id} was not found; nothing was removed.\n"
+        text = (
+            f"Task {result.task_id} was reset. Its state, plan, artifacts, "
+            "and handoff marker were removed.\n"
+            if result.removed
+            else f"Task {result.task_id} was not found; nothing was removed.\n"
+        )
+        return text + "".join(
+            f"A headless run may still be going: {each}.\n" for each in result.by_hand
+        )
 
     def render_initialization(self, result: InitializationResult) -> str:
         lines = [
