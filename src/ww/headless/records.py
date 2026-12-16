@@ -15,6 +15,9 @@ for as long as each lives, and the system frees them when it ends, however it
 ends: a crash, a kill or a restart of the machine.  A run whose locks are both
 free is ``lost``, and nothing is signalled that does not hold its lock, so a
 process ID the system gave to another program is never stopped.
+
+A record is read only where it says it belongs: its own task, run and ID name
+the file it is in, so writing it back never reaches another file.
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
+import secrets
+import stat
 import tempfile
 import time
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -30,6 +36,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ww.agents import TokenCounts
+from ww.errors import StateError
+from ww.task_ids import validate_task_id
 
 LaunchStatus = Literal[
     # Recorded, supervisor not yet reporting.
@@ -55,10 +63,17 @@ FINISHED: frozenset[LaunchStatus] = frozenset(
 DIRECTORY = "headless"
 # How long a just-written record may wait for its supervisor to take its lock.
 STARTUP_SECONDS = 60.0
+# What ww names a launch (``new_id``); a record naming anything else is not
+# one ww wrote.
+_ID = re.compile(r"[0-9a-f]{8}")
 LOST = (
     "its supervisor ended without recording how the run ended, as when ww is "
     "stopped or the machine restarts"
 )
+
+
+def new_id() -> str:
+    return secrets.token_hex(4)
 
 
 @dataclass(frozen=True)
@@ -123,6 +138,7 @@ class LaunchStore:
         self.tasks = root / ".ww" / "tasks"
 
     def directory(self, task_id: str, run_id: str) -> Path:
+        validate_task_id(task_id)
         return self.tasks / task_id / "runs" / run_id / DIRECTORY
 
     def path(self, record: LaunchRecord) -> Path:
@@ -137,12 +153,25 @@ class LaunchStore:
     def write(self, record: LaunchRecord) -> None:
         write_record(self.path(record), record)
 
+    def read(self, path: Path) -> LaunchRecord | None:
+        """The record at ``path``; ``None`` unless its task, run and ID name
+        that very file, as in every record ww writes.  A sandbox may have
+        written the file: its fields must never steer ww to another path."""
+        record = read_record(path)
+        if record is None or not _ID.fullmatch(record.id):
+            return None
+        try:
+            belongs = self.path(record) == path
+        except StateError:
+            return None
+        return record if belongs else None
+
     def runs(self, task_id: str, run_id: str) -> tuple[LaunchRecord, ...]:
         """The run's launches, oldest first."""
         directory = self.directory(task_id, run_id)
         records = []
         for path in sorted(directory.glob("*.json")):
-            record = read_record(path)
+            record = self.read(path)
             if record is not None:
                 records.append(self.reconcile(record))
         return tuple(
@@ -165,7 +194,7 @@ class LaunchStore:
         return sum(
             1
             for path in self.tasks.glob(f"**/{DIRECTORY}/*.json")
-            if (record := read_record(path)) is not None
+            if (record := self.read(path)) is not None
             and record.agent == agent
             and not self.reconcile(record).finished
         )
@@ -205,12 +234,24 @@ class LaunchStore:
 
 
 def held(path: Path) -> bool | None:
-    """Whether a live process holds the lock file ``path``; ``None`` without one."""
+    """Whether a live process holds the lock file ``path``; ``None`` without one.
+
+    Only the run's own lock file counts.  A symbolic link, or a file linked
+    under another name too, could lend it the lock of any process, ww's own
+    included, so it counts as free: nothing is signalled for it.
+    """
     try:
-        descriptor = os.open(path, os.O_RDONLY)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     except OSError:
         return None
     try:
+        opened, found = os.fstat(descriptor), os.lstat(path)
+        if (
+            not stat.S_ISREG(opened.st_mode)
+            or opened.st_nlink != 1
+            or (opened.st_dev, opened.st_ino) != (found.st_dev, found.st_ino)
+        ):
+            return False
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return True
@@ -227,7 +268,7 @@ def take(path: Path) -> int | None:
     ``None`` when another process holds it already.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -263,8 +304,20 @@ def _now() -> str:
 
 
 def read_record(path: Path) -> LaunchRecord | None:
+    """The record at ``path``; ``None`` unless it is a readable regular file.
+
+    It is opened without following a link or waiting on a pipe, so a planted
+    FIFO cannot hang ww.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            data = json.loads(handle.read().decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):

@@ -44,6 +44,7 @@ from ww.project_config import (
     load_project_config,
     overlay_settings,
 )
+from ww.sides import shared_mode
 from ww.variables import OVERRIDABLE_CORE_VARIABLE_NAMES, namespaced
 from ww.workflow_config import ModeDefinition
 
@@ -900,6 +901,11 @@ class ExtensionRegistry:
 def _project_providers(root: Path) -> tuple[_ExtensionProvider, ...]:
     directory = root / EXTENSION_DIRECTORY
     if not directory.is_dir():
+        return ()
+    shared = shared_mode(root)
+    if shared is not None and shared.refuse_actions:
+        # The sandbox can write the checkout's extensions, and importing one
+        # runs it: only bundled and installed extensions load.
         return ()
     found = []
     ww_checkout = is_ww_checkout(root)

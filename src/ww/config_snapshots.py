@@ -342,7 +342,7 @@ class ConfigSnapshots:
         kept = set(keep)
         removed = []
         for entry in sorted(self.directory.iterdir()):
-            if not entry.is_dir() or entry.name in kept:
+            if not (entry.is_dir() or entry.is_symlink()) or entry.name in kept:
                 continue
             _remove(entry)
             if not entry.name.startswith("."):
@@ -453,9 +453,18 @@ def _make_read_only(directory: Path) -> None:
 
 
 def _remove(directory: Path) -> None:
-    """Remove a read-only snapshot: its directories are made writable first."""
+    """Remove a read-only snapshot: its directories are made writable first.
+
+    A symbolic link is removed itself, and never followed, so nothing outside
+    the snapshot folder has its permissions changed.
+    """
+    if directory.is_symlink():
+        directory.unlink()
+        return
     for current, folders, _ in os.walk(directory):
         Path(current).chmod(0o755)
         for name in folders:
-            Path(current, name).chmod(0o755)
+            path = Path(current, name)
+            if not path.is_symlink():
+                path.chmod(0o755)
     shutil.rmtree(directory, ignore_errors=True)

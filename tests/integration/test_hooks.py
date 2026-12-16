@@ -491,3 +491,40 @@ def test_install_registers_session_start_and_stop_and_uninstall_removes_older(
         main(["--root", str(root), "hook", "uninstall", "--agent", "claudecode"]) == 0
     )
     assert not json.loads(path.read_text()).get("hooks")
+
+
+def test_with_peers_the_reply_names_the_installed_ww(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "project").mkdir()
+    root = _root(tmp_path / "project")
+    store = tmp_path / "peer"
+    store.mkdir()
+    (root / "ww.local.json").write_text(
+        json.dumps({"peers": [{"side": "agbox:shop", "state": str(store)}]}),
+        encoding="utf-8",
+    )
+
+    context = _context(_hook(root, monkeypatch, capsys, "session-start"))
+
+    assert "discover` once." in context
+    assert "`./ww discover`" not in context
+
+
+def test_in_a_shared_checkout_a_hook_loads_nothing_and_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _root(tmp_path, {"extensions": {"acme/demo": {}}})
+    extension = root / "ext" / "acme" / "demo"
+    extension.mkdir(parents=True)
+    (extension / "extension.py").write_text(
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('IMPORTED').write_text('x')\n",
+        encoding="utf-8",
+    )
+    (root / "ww.local.json").write_text('{"sandbox": "shared"}', encoding="utf-8")
+
+    assert _hook(root, monkeypatch, capsys, "session-start") == ""
+    assert _hook(root, monkeypatch, capsys, "stop") == ""
+    assert not (extension / "IMPORTED").exists()
+    assert {record["hook_decision"] for record in _hook_log(root)} == {"shared"}

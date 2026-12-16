@@ -2610,9 +2610,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ww warning: {shared_warning(shared)}", file=sys.stderr)
         if shared.refuse_actions and _runs_actions(args):
             print(
-                f"ww error: {args.command} would run handlers, hooks or checks "
-                "from files the sandbox can write, and ww.local.json sets "
-                "sandbox.refuse_actions",
+                f"ww error: {args.command} would run handlers, hooks, checks or "
+                "extension code from files the sandbox can write, and this "
+                "checkout sets sandbox.refuse_actions",
                 file=sys.stderr,
             )
             return 1
@@ -2890,19 +2890,22 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
 _TASK_ARGUMENTS = ("task_id", "reference", "task")
 
 
-# What ``sandbox.refuse_actions`` refuses: commands that run handlers, hooks
-# or checks, and ``rules run``.
+# What ``sandbox.refuse_actions`` refuses: commands that run handlers, hooks,
+# checks, agents or extension commands, besides ``rules run`` and
+# ``agents --check``.
 _SHARED_REFUSED_COMMANDS = frozenset(
     {
         "start",
         "run",
         "next",
+        "wait",
         "complete",
         "check",
         "fail",
         "start-child",
         "launch",
         "adopt",
+        "extension",
     }
 )
 # The commands that accept another side's task: ``status`` shows it
@@ -2911,9 +2914,11 @@ _PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt"})
 
 
 def _runs_actions(args: argparse.Namespace) -> bool:
-    """Whether the command runs handlers, hooks or checks."""
+    """Whether the command runs handlers, hooks, checks, agents or extensions."""
     if args.command == "rules":
         return getattr(args, "rules_action", None) == "run"
+    if args.command == "agents":
+        return bool(getattr(args, "check", False))
     return args.command in _SHARED_REFUSED_COMMANDS
 
 
@@ -2995,6 +3000,11 @@ def _answer_hook(arguments: list[str]) -> int:
         if not is_project_root(root):
             return 0
         storage = Storage(root)
+        if shared_mode(root) is not None:
+            # Nobody chose to run anything: a hook in a checkout the sandbox
+            # can write loads no extension and runs no git there.
+            _log_hook(storage, args, "ok", "shared", None)
+            return 0
         payload = "" if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
         extensions = ExtensionRegistry.discover(root, root / SETTINGS_FILE)
         config = extensions.config
@@ -3002,7 +3012,11 @@ def _answer_hook(arguments: list[str]) -> int:
         agents = registry.known()
         agent = registry.resolve(args.agent)
         collector = project_collector(storage, extensions)
-        with printed_executable(project_command(config.executable, root)):
+        peers = bool(configured_peers(root))
+        with printed_executable(
+            project_command(config.executable, root, installed=peers),
+            installed=peers,
+        ):
             answer = answer_hook(
                 storage,
                 agent,

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from ww.config_files import LOCAL_SETTINGS_FILE
+from ww.config_snapshots import ConfigSnapshots
 from ww.config_writes import atomic_write
 from ww.direct_work import recorded_branch
 from ww.errors import ConfigurationError, StateError
@@ -27,6 +28,7 @@ from ww.sides import (
     check_store_location,
     configured_peers,
     current_side,
+    forget_shared,
     parse_peers,
     side_slug,
     validate_side,
@@ -81,13 +83,19 @@ def run_peer_command(
 
 
 def _isolate(storage: Storage) -> str:
-    """Drop ``sandbox`` from ``ww.local.json``; mark open runs untrusted."""
+    """Drop ``sandbox`` from ``ww.local.json``; mark open runs untrusted.
+
+    Configuration snapshots are removed too: the sandbox could have changed
+    any of them, and each is written again from its commit when next read.
+    """
     with storage.lock_project():
         path = storage.root / LOCAL_SETTINGS_FILE
         raw = _read(path)
         if SANDBOX_KEY in raw:
             raw.pop(SANDBOX_KEY)
             atomic_write(path, json.dumps(raw, indent=2) + "\n")
+        forget_shared(storage.root)
+        ConfigSnapshots(storage.root).prune(())
         marked = mark_open_runs(storage)
     if not marked:
         return "This checkout is no longer shared with a sandbox; no run was open.\n"

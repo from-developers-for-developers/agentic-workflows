@@ -16,8 +16,9 @@ from typing import Any
 
 import pytest
 
+from tests.planted_repository import plant_signing_repository
 from ww.agents import TokenCounts
-from ww.direct_work import COMMITS_FILE, GIT_EXTENSION
+from ww.direct_work import BRANCHES_FILE, COMMITS_FILE, GIT_EXTENSION
 from ww.errors import StateError
 from ww.extensions.store import ExtensionStore
 from ww.service import WorkflowService
@@ -271,6 +272,33 @@ def test_an_older_task_opens_with_its_runs_artifacts_and_commits(root: Path) -> 
     assert detail["values"] == {}
     assert all("items" not in run for run in detail["runs"])
     json.dumps(detail)
+
+
+def test_a_worktree_the_repository_does_not_list_is_never_asked_for_commits(
+    root: Path,
+) -> None:
+    # A sandboxed agent may write anything under .ww/, a repository whose
+    # configuration runs a program on ``git log`` and a branch record naming
+    # it as the task's worktree among them.
+    _developed_once_rejected(root)
+    marker = root / "ran"
+    base = plant_signing_repository(root / ".ww/planted", marker)
+    ExtensionStore(root, GIT_EXTENSION).append_line(
+        BRANCHES_FILE,
+        json.dumps(
+            {
+                "task_id": "TASK-1",
+                "branch": "master",
+                "base": base,
+                "worktree": str(root / ".ww/planted"),
+            }
+        ),
+    )
+
+    detail = task_detail(Project.load(Storage(root)), "TASK-1")
+
+    assert detail["commits"] == []
+    assert not marker.exists()
 
 
 def test_an_older_task_s_step_artifacts_and_nothing_else_are_served(

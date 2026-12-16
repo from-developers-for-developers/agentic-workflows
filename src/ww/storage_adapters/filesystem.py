@@ -122,6 +122,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         if not self._state_path(task_id).exists():
             return _StoredTask((), None, 0, {}, {})
         path = self._state_path(task_id)
+        self._refuse_links(path)
         try:
             index = decode_task_index(self._load_json(path), task_id)
         except (OSError, json.JSONDecodeError, ValueError) as error:
@@ -130,6 +131,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         documents: dict[str, dict[str, object]] = {}
         for run_id, revision in index.run_revisions:
             run_path = self._run_state_path(task_id, run_id, revision)
+            self._refuse_links(run_path)
             try:
                 document = self._load_json(run_path)
                 if not isinstance(document, dict):
@@ -152,6 +154,22 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         return _StoredTask(
             tuple(runs), index.handoff, index.revision, ledger, documents
         )
+
+    def _refuse_links(self, path: Path) -> None:
+        """Refuse a task state file reached through a symbolic link.
+
+        A link can hide a task from the listings that ``ww peer isolate``
+        marks while still serving its plan to the commands that run it, so
+        state is read only from ww's own directories below ``tasks``.
+        """
+        current = self.tasks_path
+        for part in path.relative_to(self.tasks_path).parts:
+            current = current / part
+            if current.is_symlink():
+                raise UnreadableTaskError(
+                    f"invalid task state {path}: {current} is a symbolic link; "
+                    "ww reads task state only from its own directories"
+                )
 
     @staticmethod
     def _load_json(path: Path) -> object:

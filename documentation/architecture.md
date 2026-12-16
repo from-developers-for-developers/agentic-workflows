@@ -1814,8 +1814,15 @@ checkout stopped being shared (`mark_open_runs`, `trust`), and
 reference. It asks the operator rather than recompiling: ww runs the concrete
 plan, which items, gotos and replans change on purpose, so a fresh compile
 cannot tell an edit from progress. `sides.shared_mode` reads `sandbox` from
-`ww.local.json`; `cli.main` warns for it and, with `refuse_actions`, refuses
-the commands `_runs_actions` names: `_SHARED_REFUSED_COMMANDS` and `rules run`.
+`ww.local.json` and remembers it in the user's `shared-checkouts.json`,
+which only `forget_shared` (`ww peer isolate`) clears; `cli.main` warns for
+it and, with `refuse_actions`, refuses the commands `_runs_actions` names:
+`_SHARED_REFUSED_COMMANDS`, `rules run` and `agents --check`.
+`extensions.registry._project_providers` then imports nothing from `ext/`,
+and `_answer_hook` returns before loading anything in any shared checkout.
+`FileTaskStorageAdapter._refuse_links` makes task state reached
+through a symbolic link unreadable, and `_isolate` prunes every
+configuration snapshot, links removed rather than followed.
 `ConfigSnapshots._trusted` checks a reused snapshot against a rescan of its
 commit when peers are configured.
 
@@ -2887,12 +2894,21 @@ own copy, so the agent and anything it starts hold it; the system frees both
 however a process ends. `LaunchStore.reconcile`, applied on every read,
 records a run whose locks are both free as `lost` (after `STARTUP_SECONDS`
 for a just-written record; a lock-less record of an earlier ww is trusted
-while its supervisor's pid lives). `HeadlessRuns.stop` signals a process
-only while it holds its lock, so a reused process ID is never signalled; it
-stops the supervisor first, which then cannot record the agent's end as an
-exit of its own, and keeps an end the run recorded by itself just before.
-`stop_all` (`reset`), `_reassign`, `--force` past a step and abandoning a run
-call it. Each check-then-launch (`dispatch` with `launch=True`, `relaunch`)
+while its supervisor's pid lives). A lock counts only when it is the run's
+own regular file: `held` opens it without following a symbolic link and
+takes a file with a second link, or one that is not the file at its path, as
+free, so a planted link to a lock some other process holds, ww's own activity
+gate included, lends a record nothing. `LaunchStore.read` accepts a record
+only when its ID has the form `new_id` makes and its task, run and ID name the
+very file it was read from, so a record written back never reaches another
+file. `HeadlessRuns.stop` signals a process only while it holds its lock, so
+a reused process ID is never signalled; it stops the supervisor first, which
+then cannot record the agent's end as an exit of its own, and keeps an end
+the run recorded by itself just before. It signals nothing while a sandbox
+could have written the record (the checkout is in shared mode, or the run is
+marked untrusted): it records the run stopped with the process groups to stop
+by hand, which `reset` prints. `stop_all` (`reset`), `_reassign`, `--force`
+past a step and abandoning a run call it. Each check-then-launch (`dispatch` with `launch=True`, `relaunch`)
 holds `.ww/agents/launch.lock`, so no step is launched twice and no agent
 past its `max_parallel`; records are ordered by `sequence`, the launch's
 nanosecond time.

@@ -1960,16 +1960,29 @@ which you move past with `ww next <task> --force --reason "..."`.
 
 In agbox's shared mode a sandbox writes this checkout, `.ww` included, so
 anything ww runs here may come from it. Saying so in `ww.local.json` makes
-every command warn, and can refuse the commands that run handlers, hooks or
-checks (`start`, `run`, `next`, `complete`, `check`, `fail`, `start-child`,
-`launch`, `adopt`, `rules run`):
+every command warn, and can refuse the commands that run handlers, hooks,
+checks, agents or extension commands (`start`, `run`, `next`, `wait`,
+`complete`, `check`, `fail`, `start-child`, `launch`, `adopt`, `extension`,
+`rules run`, `agents --check`), and then loads no extension from the
+project's `ext/` folder:
 
 ```json
 {"sandbox": {"mode": "shared", "refuse_actions": true}}
 ```
 
-(`"sandbox": "shared"` warns only.) When the project moves to isolated mode,
-`ww peer isolate` drops the setting and marks every run then open as
+(`"sandbox": "shared"` warns only.) Agent hooks stay silent in a shared
+checkout. ww remembers the setting outside the checkout, in your own
+configuration directory, so the sandbox cannot turn it off by editing
+`ww.local.json`: only `ww peer isolate` ends it.
+
+This is a guard, not a boundary: the sandbox can still change the
+repository's own `.git/config`, the project's scripts and anything else in
+the checkout, which every tool you run there, Git included, trusts. Only
+isolated mode, with peers, keeps the sandbox's writes away from the host.
+
+When the project moves to isolated mode, `ww peer isolate` drops the
+setting, removes the configuration snapshots under `.ww/config/` (each is
+written again from Git when needed), and marks every run then open as
 untrusted, since its saved plan could have been edited. ww shows such a run
 but acts on none of it until you have looked at it and run `ww peer trust
 <task> --yes`, or reset it:

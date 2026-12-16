@@ -43,6 +43,15 @@ def validate_task_id(task_id: str) -> None:
         raise StateError("invalid task ID; a child task cannot be named 'runs'")
 
 
+def is_task_id(task_id: str) -> bool:
+    """Whether ``task_id`` is valid: one that cannot name a path elsewhere."""
+    try:
+        validate_task_id(task_id)
+    except StateError:
+        return False
+    return True
+
+
 def validate_child_id(child_id: str) -> None:
     validate_task_id(child_id)
     if "/" in child_id:

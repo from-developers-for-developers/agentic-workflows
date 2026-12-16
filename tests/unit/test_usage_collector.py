@@ -163,6 +163,37 @@ def test_a_session_charges_the_task_and_step_its_latest_command_put_it_on(
     }
 
 
+def test_a_start_logged_with_a_task_id_that_is_a_path_writes_no_usage_file(
+    tmp_path: Path, home: Path
+) -> None:
+    # An agent may append to .ww/executions.jsonl: a task ID it writes must
+    # never name a usage file outside .ww/usage/.
+    _log(tmp_path, _invocation("2026-11-01T10:00:30Z", "start", "../../../planted"))
+    claude_session(
+        home,
+        [
+            claude_assistant("2026-11-01T09:59:30Z", "m0", usage=_tokens(5)),
+            claude_assistant(
+                "2026-11-01T10:00:29Z",
+                "m1",
+                usage=_tokens(7),
+                bash="./ww start --workflow task --role manager",
+            ),
+        ],
+    )
+    collector = Collector(
+        Storage(tmp_path),
+        UsageSettings(),
+        environ={"CLAUDE_CONFIG_DIR": str(home)},
+        now=NOW,
+    )
+
+    collector.collect()
+
+    assert not (tmp_path / "planted.jsonl").exists()
+    assert list(tmp_path.rglob("planted.jsonl")) == []
+
+
 def test_a_second_collection_reads_only_new_lines(tmp_path: Path, home: Path) -> None:
     _log(tmp_path, _invocation("2026-11-01T10:02:00Z", "next", "TASK-1"))
     path = claude_session(

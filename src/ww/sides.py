@@ -50,7 +50,9 @@ from ww.config_files import (
     LOCAL_SETTINGS_FILE,
     configuration_file_exists,
     read_configuration_file,
+    user_directory,
 )
+from ww.config_writes import atomic_write
 from ww.errors import ConfigurationError
 
 SIDE_VARIABLE = "WW_SIDE"
@@ -196,10 +198,64 @@ def _local_settings(root: Path) -> dict[str, Any]:
     return raw
 
 
+# Checkouts this user's ww saw shared with a sandbox, kept outside every
+# checkout: the sandbox can rewrite ``ww.local.json``, but not this file.
+SHARED_CHECKOUTS_FILE = "shared-checkouts.json"
+
+
 def shared_mode(root: Path) -> SharedMode | None:
-    """Whether the checkout at ``root`` is shared with a sandbox, from
-    ``ww.local.json`` alone."""
-    return parse_sandbox(_local_settings(root).get(SANDBOX_KEY), LOCAL_SETTINGS_FILE)
+    """Whether the checkout at ``root`` is shared with a sandbox.
+
+    ``ww.local.json`` says so, and ww remembers it in the user's own
+    configuration directory: removing the setting from the checkout, which
+    the sandbox can write, changes nothing, and only ``ww peer isolate``
+    (:func:`forget_shared`) ends it. Refusing actions, once set, stays set.
+    """
+    local = parse_sandbox(_local_settings(root).get(SANDBOX_KEY), LOCAL_SETTINGS_FILE)
+    key = str(root.resolve())
+    checkouts = _shared_checkouts()
+    remembered = checkouts.get(key)
+    recorded = (
+        SharedMode(remembered.get("refuse_actions") is True)
+        if isinstance(remembered, dict)
+        else None
+    )
+    if local is None:
+        return recorded
+    mode = SharedMode(
+        local.refuse_actions or bool(recorded and recorded.refuse_actions)
+    )
+    if mode != recorded and current_side() == HOST_SIDE:
+        checkouts[key] = {"refuse_actions": mode.refuse_actions}
+        _write_shared_checkouts(checkouts)
+    return mode
+
+
+def forget_shared(root: Path) -> None:
+    """Stop treating the checkout at ``root`` as shared: ``ww peer isolate``."""
+    checkouts = _shared_checkouts()
+    if checkouts.pop(str(root.resolve()), None) is not None:
+        _write_shared_checkouts(checkouts)
+
+
+def _shared_checkouts() -> dict[str, Any]:
+    path = user_directory() / SHARED_CHECKOUTS_FILE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigurationError(f"invalid {path}: {error}") from error
+    checkouts = raw.get("checkouts") if isinstance(raw, dict) else None
+    if not isinstance(checkouts, dict):
+        raise ConfigurationError(f"{path} must hold a checkouts object")
+    return checkouts
+
+
+def _write_shared_checkouts(checkouts: dict[str, Any]) -> None:
+    path = user_directory() / SHARED_CHECKOUTS_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write(path, json.dumps({"checkouts": checkouts}, indent=2) + "\n")
 
 
 def shared_warning(mode: SharedMode) -> str:
