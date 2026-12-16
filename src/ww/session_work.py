@@ -49,8 +49,10 @@ from typing import TYPE_CHECKING, Any
 from ww.contracts import CLOSED_RUN_STATUSES
 from ww.direct_work import (
     GIT_EXTENSION,
+    NO_SIGNATURES,
     DirectCommit,
     DirectWork,
+    project_checkout,
     reconciled_summary,
 )
 from ww.errors import StateError
@@ -208,6 +210,9 @@ def register_session_commits(
     record = _read(path)
     if record is None:
         return begin_session(storage, extensions, agent, session, directory)
+    if not project_checkout(storage.root, record.directory):
+        # The record is in ww's store, which an agent may have written.
+        return "not registering: the session's checkout is not this project's"
     where = Path(record.directory)
     # Read before HEAD, so a commit made in between is written after it.
     checked_at = _now()
@@ -464,6 +469,7 @@ def _new_commits(
     user = (_git(where, "config", "user.email") or "").strip().lower()
     output = _git(
         where,
+        *NO_SIGNATURES,
         "log",
         "--reverse",
         "--first-parent",

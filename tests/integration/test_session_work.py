@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.planted_repository import plant_signing_repository
 from tests.workflow_helpers import start_after_init
 from ww.cli import main
 from ww.service import WorkflowService
@@ -293,6 +294,30 @@ def test_a_session_in_a_subdirectory_is_the_repositorys(
     assert _direct_work(project, "RUN-1") == []
     record = next((project / ".ww/sessions").glob("*/*.json"))
     assert json.loads(record.read_text())["directory"] == str(project.resolve())
+
+
+def test_a_session_record_naming_another_repository_runs_no_git_there(
+    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A sandboxed agent may rewrite the session's record under .ww/ to name a
+    # repository whose configuration runs a program on ``git log``.
+    marker = project / "ran"
+    planted = project / ".ww/planted"
+    base = plant_signing_repository(planted, marker)
+    _hook(project, monkeypatch, capsys, "session-start")
+    record = next((project / ".ww/sessions").glob("*/*.json"))
+    data = json.loads(record.read_text())
+    record.write_text(
+        json.dumps({**data, "directory": str(planted), "head": base}),
+        encoding="utf-8",
+    )
+
+    _hook(project, monkeypatch, capsys, "stop")
+
+    assert not marker.exists()
+    assert _decisions(project)[-1] == (
+        "not registering: the session's checkout is not this project's"
+    )
 
 
 def test_without_a_git_user_nothing_is_claimed_or_registered(

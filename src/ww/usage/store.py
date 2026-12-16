@@ -31,6 +31,7 @@ from typing import Any
 from ww.agents import TokenCounts
 from ww.migrations.data import UnsupportedSchemaError, header, upgrade
 from ww.storage import Storage
+from ww.task_ids import is_task_id, validate_task_id
 
 # Where a record's tokens came from.
 TRANSCRIPT = "transcript"
@@ -225,6 +226,7 @@ class UsageStore:
 
     def task_path(self, task_id: str) -> Path:
         # A child's ID, ``parent/child``, nests like its task directory.
+        validate_task_id(task_id)
         return self.directory / "tasks" / f"{task_id}.jsonl"
 
     def lock(self) -> Any:
@@ -299,9 +301,15 @@ class UsageStore:
         self.storage.locks.atomic_write(self.state_path, text)
 
     def append(self, stretches: Iterable[Stretch]) -> None:
-        """Append each stretch to its task's file, or to the outside file."""
+        """Append each stretch to its task's file, or to the outside file.
+
+        A stretch whose task ID is invalid, which only an agent's edit of the
+        execution log could give it, is left out.
+        """
         lines: dict[Path, list[str]] = {}
         for stretch in stretches:
+            if stretch.task and not is_task_id(stretch.task):
+                continue
             path = self.task_path(stretch.task) if stretch.task else self.outside_path
             lines.setdefault(path, []).append(
                 json.dumps(stretch.to_dict(), sort_keys=True) + "\n"

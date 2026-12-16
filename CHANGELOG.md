@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-15
 
+- Fixed: a path an agent writes into ww's store no longer makes ww run a program or write outside the store. ww runs git only in the project root or a worktree the project's repository lists, never in a task worktree or session directory merely recorded under `.ww/`, and its `git log` never shows signatures, which runs `gpg.program`; token usage skips a task ID from the execution log that is not a valid ID instead of writing a file outside `.ww/usage/`.
 - Added: with peers, ww rebuilds a configuration snapshot that does not match its commit and says when a peer task uses another state schema; `sandbox` in `ww.local.json` warns about, or refuses actions in, a checkout still shared with a sandbox, and `ww peer isolate` holds the runs open while it was shared until `ww peer trust`. `3c6a3d6`
 - Added: `ww peer send` hands a task to a sandbox as a task card, which `ww start --card` starts there, and `ww adopt <side>/<task>/<run> --commit <sha>` takes a sandbox run back as a new run here at exactly the reviewed commit, after checking everything and asking. `d3cceea`
 - Added: ww/git's `branch_sources` lets a task take its missing branch from another side's remote, such as an agbox sandbox's, never resetting a local branch; branch records name their run, and with peers configured a task whose pinned configuration commit is missing here stops and says to fetch it. `cc79a9c`
