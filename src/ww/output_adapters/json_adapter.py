@@ -18,7 +18,12 @@ class JsonOutputAdapter(OutputAdapter):
 
     def render_reset(self, result: ResetResult) -> str:
         return json.dumps(
-            {"task_id": result.task_id, "removed": result.removed}, indent=2
+            {
+                "task_id": result.task_id,
+                "removed": result.removed,
+                "stop_by_hand": list(result.by_hand),
+            },
+            indent=2,
         )
 
     def render_initialization(self, result: InitializationResult) -> str:

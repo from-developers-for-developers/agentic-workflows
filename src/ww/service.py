@@ -482,7 +482,7 @@ class WorkflowService:
         )
         self.documents = DocumentStore(self.storage)
         self.headless = HeadlessRuns(
-            self.storage.root,
+            self.storage,
             self.extensions.config,
             AgentRegistry.of(self.extensions),
         )
@@ -3855,7 +3855,7 @@ class WorkflowService:
                     + ", ".join(children)
                 )
             # A headless agent still working on the task stops first.
-            self.headless.stop_all(task_id)
+            stopped = self.headless.stop_all(task_id)
             # Side records go first, so the task directory is empty for the
             # storage adapter to remove.
             self.interactions.remove(task_id)
@@ -3863,7 +3863,9 @@ class WorkflowService:
             # Extension records outlive task state otherwise, and a later
             # task under the same ID would inherit them.
             self.extensions.forget_task(task_id)
-            return ResetResult(task_id, self.tasks.remove_task(task_id))
+            return ResetResult(
+                task_id, self.tasks.remove_task(task_id), by_hand=stopped.by_hand
+            )
 
     def _reset_request(self, request_id: str) -> ResetResult:
         """Forget an identity request, so ``start-child`` can open it afresh.
