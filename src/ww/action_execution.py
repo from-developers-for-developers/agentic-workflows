@@ -8,7 +8,9 @@ the execution ledger, process boundary, output storage, and workflow cursor.
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -69,6 +71,19 @@ Clock = Callable[[], str]
 WriteCommandOutput = Callable[[CommandOutputAddress, str], str]
 ReadCommandOutput = Callable[[str], str]
 TaskValues = Callable[[ExecutionState, WorkflowPlan], dict[str, str]]
+# Receives one line of a verbose account of what the executor does.
+Trace = Callable[[str], None]
+
+
+def item_label(item: PlanItem) -> str:
+    """How a verbose account and a refusal name a plan item."""
+    return f"{item.workflow}/{item.step} ({item.phase}, {item.name})"
+
+
+def trace_output(trace: Trace, stream: str, text: str) -> None:
+    """Pass a command's whole output to ``trace``, each line marked by stream."""
+    for line in text.splitlines():
+        trace(f"    {stream}| {line}")
 
 
 @dataclass
@@ -133,15 +148,25 @@ class _CommandService:
             "WW_OPERATION_ID": command_operation_id,
             "WW_OPERATION_ATTEMPT": str(started.attempts),
         }
+        workspace, _ = executor.item_scope(
+            self._dispatch.state, self._dispatch.snapshot.plan, item
+        )
+        cwd = workspace or executor.root
+        # Only the names of the variables ww adds: their values may be secret.
+        executor.emit(
+            f"  command {segment + 1} (attempt {started.attempts}): "
+            f"{shlex.join(request.argv)}"
+        )
+        executor.emit(f"    in {cwd}")
+        if request.environment:
+            executor.emit(
+                "    with environment " + ", ".join(sorted(request.environment))
+            )
+        began = time.monotonic()
         try:
             process = _PROCESS.Popen(
                 request.argv,
-                cwd=(
-                    executor.item_scope(
-                        self._dispatch.state, self._dispatch.snapshot.plan, item
-                    )[0]
-                    or executor.root
-                ),
+                cwd=cwd,
                 stdout=_PROCESS.PIPE,
                 stderr=_PROCESS.PIPE,
                 text=True,
@@ -164,9 +189,17 @@ class _CommandService:
                 executor.now(),
             )
             executor.commit(self._dispatch.state, self._dispatch.snapshot)
+            executor.emit(f"    could not start: {detail}")
             return CommandOutcome(False, stderr=detail, launch_error=detail)
         with process:
             stdout, stderr = process.communicate()
+        if executor.trace is not None:
+            executor.emit(
+                f"    exit status {process.returncode} after "
+                f"{time.monotonic() - began:.2f}s"
+            )
+            trace_output(executor.trace, "stdout", stdout)
+            trace_output(executor.trace, "stderr", stderr)
 
         def address(stream: str) -> CommandOutputAddress:
             return CommandOutputAddress(
@@ -268,6 +301,14 @@ class _ExtensionService:
                 "extension handler arguments are missing variable(s): "
                 + ", ".join(missing)
             )
+        arguments = tuple(
+            interpolate(argument, values) for argument in planned.arguments
+        )
+        executor.emit(
+            f"  extension handler {planned.reference}"
+            + (f": {shlex.join(arguments)}" if arguments else "")
+        )
+        executor.emit(f"    in {workspace or executor.root}")
         return ExtensionContext(
             root=executor.root,
             store=executor.extensions.store(reference.identifier),
@@ -277,9 +318,7 @@ class _ExtensionService:
             workflow=state.workflow,
             lane=self._dispatch.snapshot.plan.lane,
             values=values,
-            arguments=tuple(
-                interpolate(argument, values) for argument in planned.arguments
-            ),
+            arguments=arguments,
             workspace=workspace,
             item_id=item.id,
             work_item_id=None,
@@ -498,6 +537,13 @@ class ActionExecutor:
         self.task_values = task_values
         self.metadata_publisher = metadata_publisher
         self.child_values = child_values
+        # Set by ``ww run --verbose``: told each thing the executor does.
+        self.trace: Trace | None = None
+
+    def emit(self, line: str) -> None:
+        """Report ``line`` to the verbose account, when one is kept."""
+        if self.trace is not None:
+            self.trace(line)
 
     def item_settings(
         self, state: ExecutionState, item: PlanItem, planned: Extension
@@ -551,6 +597,8 @@ class ActionExecutor:
             planned, _PreflightContext.create(self, state, snapshot.plan, item)
         )
         state = self._start_item(state, snapshot, item)
+        record = state.item_executions[state.cursor]
+        self.emit(f"run {item_label(item)}: {item.kind}, attempt {record.attempts}")
         dispatch = _Dispatch(self, state, snapshot, item)
         # Only a failure the action itself reported is a known outcome worth
         # another attempt; agent-supplied values would fail the same way again.
@@ -571,6 +619,7 @@ class ActionExecutor:
             if result.ok or not reported or retries == 0:
                 break
             retries -= 1
+            self.emit(f"  failed, ww retries it by itself: {result.error}")
             dispatch.state = self._record_retry(
                 dispatch.state, snapshot, bounded(result.error)
             )
@@ -650,6 +699,11 @@ class ActionExecutor:
             assert self.commit_items is not None
             self.commit_items(completed, snapshot, updated_items)
         completed, _ = self.metadata_publisher.reconcile(completed, snapshot)
+        self.emit(f"  completed {item_label(item)}")
+        for name, value in result.values.items():
+            self.emit(f"    value {name} = {value!r}")
+        if result.working_directory is not None:
+            self.emit(f"    working directory is now {result.working_directory}")
         return completed
 
     def validate_inputs(self, item: PlanItem, values: Mapping[str, str]) -> str | None:
@@ -774,6 +828,7 @@ class ActionExecutor:
     ) -> ExecutionState:
         records = list(state.item_executions)
         message = bounded(message)
+        self.emit(f"  failed {item_label(item)}: {message}")
         records[state.cursor] = replace(
             records[state.cursor],
             status="failed",

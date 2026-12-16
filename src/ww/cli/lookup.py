@@ -17,7 +17,9 @@ import json
 from dataclasses import dataclass
 
 from ww.agents import AgentRegistry
+from ww.direct_work import GIT_EXTENSION, task_workspace
 from ww.errors import StateError
+from ww.executable import ww_command
 from ww.extensions import ExtensionRegistry
 from ww.instructions.commands import (
     TASK_PLACEHOLDER,
@@ -41,10 +43,11 @@ ON_REQUEST_NOTE = (
     "for ww; otherwise make the change without ww and do not ask."
 )
 DIRECT_NOTE = (
-    "Work directly, as you would in a plain conversation, with no workflow "
-    "and no question to the operator, then register what you did. If the "
-    "registration fails or is forgotten, ww records the commits it had not "
-    "seen on the next run; do not retry it endlessly."
+    "Work directly, as you would in a plain conversation, with no workflow, "
+    "then register what you did, unless this session began with ww saying it "
+    "registers the session's commits. If the registration fails or is "
+    "forgotten, ww records the commits it had not seen on the next run; do "
+    "not retry it endlessly."
 )
 
 
@@ -69,9 +72,35 @@ def lookup(
     reference: str | None,
     agent: str,
 ) -> dict[str, object]:
-    """Resolve ``reference`` for a direct change and choose the next step."""
+    """Resolve ``reference`` for a direct change and choose the next step.
+
+    A direct change also learns where to work: ``workspace`` (see
+    ``direct_work.task_workspace``), where ww/git keeps task branches.
+    """
+    report = _resolve(extensions, tasks, reference, agent)
+    task_id = report.get("task_id")
+    if (
+        report.get("outcome") == "direct"
+        and isinstance(task_id, str)
+        and task_id != TASK_PLACEHOLDER
+    ):
+        workspace = task_workspace(
+            storage.root,
+            extensions.config,
+            task_id,
+            f"{ww_command()} extension {GIT_EXTENSION} open-task-workspace {task_id}",
+        )
+        report["workspace"] = workspace.to_dict() if workspace else None
+    return report
+
+
+def _resolve(
+    extensions: ExtensionRegistry,
+    tasks: TaskStorageAdapter,
+    reference: str | None,
+    agent: str,
+) -> dict[str, object]:
     host = AgentRegistry.of(extensions).resolve(agent)
-    del storage
     task_format = extensions.task_format()
     known = tasks.task_ids()
     named = reference
@@ -237,6 +266,9 @@ def _markdown(report: dict[str, object]) -> list[str]:
     if report.get("on_request"):
         lines.extend([f"**{ON_REQUEST_NOTE}**", ""])
     lines.append(str(report["message"]))
+    workspace = report.get("workspace")
+    if isinstance(workspace, dict):
+        lines.extend(["", *_workspace_lines(workspace)])
     command = report.get("command")
     if isinstance(command, str):
         lead = (
@@ -273,4 +305,31 @@ def _markdown(report: dict[str, object]) -> list[str]:
             "work it registers.",
         ]
     )
+    return lines
+
+
+def _workspace_lines(workspace: dict[str, object]) -> list[str]:
+    """Where the direct change happens, as ww/git keeps task branches."""
+    state, branch = workspace["state"], workspace.get("branch")
+    if state == "current":
+        lines = [f"The checkout is on the task's branch `{branch}`: work here."]
+    elif state == "worktree":
+        lines = [
+            f"The task has a worktree at `{workspace['path']}` on `{branch}`: "
+            "work there."
+        ]
+    else:
+        lines = [
+            "The task has no worktree. Before changing files, ask the operator, "
+            "in one short question, whether to open a branch and worktree for "
+            "it as a workflow would. If yes, run this and work where it says; "
+            "if no, work in the current checkout:",
+            "",
+            "```console",
+            str(workspace["open"]),
+            "```",
+        ]
+    example = workspace.get("commit_format")
+    if isinstance(example, str):
+        lines.extend(["", f"Write commit messages as `{example}`."])
     return lines

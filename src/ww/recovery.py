@@ -202,20 +202,39 @@ class RecoveryCoordinator:
         self, state: ExecutionState, snapshot: PlanSnapshot
     ) -> ExecutionState:
         """Mark an automatic item still recorded as running by a dead process."""
+        if self._stale_automatic(state, snapshot):
+            return self.lifecycle.mark_interrupted(state, snapshot)
+        return state
+
+    @staticmethod
+    def _stale_automatic(state: ExecutionState, snapshot: PlanSnapshot) -> bool:
+        """Whether an automatic ww item is still recorded as running."""
         if (
             state.status == "interrupted"
             or not state.active_item_id
             or state.cursor >= len(snapshot.plan.items)
         ):
-            return state
+            return False
         item = snapshot.plan.items[state.cursor]
-        if (
+        return (
             item.owner == "ww"
             and item.execution == "automatic"
             and state.item_executions[state.cursor].status == "in_progress"
+        )
+
+    @classmethod
+    def check_retry(cls, state: ExecutionState, snapshot: PlanSnapshot) -> None:
+        """Raise unless ``recover(retry=True)`` has something to retry.
+
+        Read-only, so the CLI can refuse a retry before asking the operator to
+        confirm one: a failed item, an interrupted automatic handler, or one
+        still recorded as running (which ``recover`` marks interrupted first).
+        """
+        if state.status in {"failed", "interrupted"} or cls._stale_automatic(
+            state, snapshot
         ):
-            return self.lifecycle.mark_interrupted(state, snapshot)
-        return state
+            return
+        raise StateError("task has no interrupted automatic handler")
 
     @staticmethod
     def _interrupted_target(

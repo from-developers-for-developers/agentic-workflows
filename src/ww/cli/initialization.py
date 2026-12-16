@@ -551,6 +551,22 @@ def _agent_directories(storage: Storage) -> tuple[str, ...]:
     )
 
 
+def installed_skill_directories(storage: Storage) -> tuple[str, ...]:
+    """The agent directories ``init`` installed ww's skills into.
+
+    Those the operator chose there, as remembered, and any that holds the
+    ``ww`` skill; asks nothing and remembers nothing.
+    """
+    saved = _init_choices(storage).get("agents", {})
+    chosen = saved if isinstance(saved, dict) else {}
+    return tuple(
+        directory
+        for directory in _known_agent_directories(storage)
+        if chosen.get(directory) is True
+        or (storage.root / _skill_location(directory)).exists()
+    )
+
+
 def _known_agent_directories(storage: Storage) -> tuple[str, ...]:
     """Shared agent skills plus each agent's own project directory."""
     return (

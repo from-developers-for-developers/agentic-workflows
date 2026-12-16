@@ -117,6 +117,10 @@ def _invocation(args: argparse.Namespace) -> str:
             values.append("--force")
         if args.retry:
             values.append("--retry")
+        if args.skip:
+            values.append("--skip")
+        if args.artifact is not None:
+            values.extend(["--artifact", "<redacted>"])
         if args.force_reason is not None:
             values.extend(["--reason", "<redacted>"])
         if args.reassign:
@@ -150,6 +154,10 @@ def _invocation(args: argparse.Namespace) -> str:
             values.extend(["--summary", "<redacted>"])
             if args.detail is not None:
                 values.extend(["--detail", "<redacted>"])
+        if args.debug_action == "flag":
+            values.append("--clean" if args.clean else "--warning")
+            if args.warning is not None:
+                values.append("<redacted>")
     if args.command == "reset" and args.yes:
         values.append("--yes")
     if getattr(args, "json_output", False):

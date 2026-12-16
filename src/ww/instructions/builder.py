@@ -51,6 +51,7 @@ from ww.items import WorkItem
 from ww.plan import ParallelBranch, PlanItem, PlannedMode, PlannedRule, WorkflowPlan
 from ww.plan.gotos import step_span
 from ww.project_config import load_project_config
+from ww.reviews import ReviewSuggestion
 from ww.runtimes import requested_setting, runtime_instruction
 from ww.step_values import StepValues, no_step_values
 from ww.storage_adapters import TaskStorageAdapter
@@ -179,9 +180,17 @@ class InstructionBuilder:
         config: ConfigSource | None = None,
         child_values: StepValues = no_step_values,
         worker_requirements: Callable[[], str] = lambda: "full",
+        review_suggestions: Callable[[], tuple[ReviewSuggestion, ...]] = tuple,
+        debug_report_check: Callable[
+            [ExecutionState], tuple[str, str] | None
+        ] = lambda state: None,
         agents: AgentRegistry | None = None,
     ) -> None:
         self.tasks = tasks
+        # The feedback reviews due, read when a completed workflow's page is built.
+        self.review_suggestions = review_suggestions
+        # The run's debug report awaiting its sensitivity check, and its command.
+        self.debug_report_check = debug_report_check
         # Resolves the agent a task was started for into its adapter.
         self.agents = agents or AgentRegistry()
         # ``pages.worker_requirements``, read per page so an edit applies at once.
@@ -434,11 +443,16 @@ class InstructionBuilder:
                     )
                     else None
                 ),
+                review_suggestions=self.review_suggestions(),
+                debug_report_check=self.debug_report_check(state),
             )
         if state.status == "awaiting_input":
             return self._awaiting_input(state, plan)
         if state.status in {"failed", "interrupted"}:
             return self._stopped(state, plan)
+        if state.status == "abandoned" and state.cursor >= len(plan.items):
+            # Its abandon hooks ran to the end of the plan; it is not complete.
+            return _base(state, None)
         if state.cursor >= len(plan.items):
             return replace(
                 _base(state, None, status="completed"),

@@ -52,7 +52,10 @@ class ClaudeCodeHooks(HookProtocol):
     # included. SubagentStart is left alone: workers get only their bootstrap.
     # ``stop`` and ``interrupt`` are no longer registered; calls from an older
     # installation are still accepted and answered with nothing.
-    registrations = (Registration("SessionStart", "session-start"),)
+    registrations = (
+        Registration("SessionStart", "session-start"),
+        Registration("Stop", "stop"),
+    )
 
     def command(self, agent: str, event: HookEvent) -> str:
         return f'"$CLAUDE_PROJECT_DIR"/ww hook {event} --agent {shlex.quote(agent)}'
@@ -61,6 +64,7 @@ class ClaudeCodeHooks(HookProtocol):
         return HookPayload(
             directory=path_value(payload.get("cwd")),
             source=text_value(payload.get("source")),
+            session=text_value(payload.get("session_id")),
         )
 
 

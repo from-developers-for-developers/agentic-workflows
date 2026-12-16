@@ -68,7 +68,9 @@ scripts/test
 On the first run it creates a virtual environment in `.venv` with `python3`
 (Python 3.10 or newer) and installs the project with its development
 dependencies; later runs reuse it. It then runs ruff, mypy and the test suite. Arguments go to pytest alone, so
-`scripts/test tests/unit -k loops` runs a subset of the tests. To set the
+`scripts/test tests/unit -k loops` runs a subset of the tests. `WW_VENV`
+names an environment to use instead of `.venv`: a Linux container that shares
+the checkout with a macOS host, for example, keeps its own there. To set the
 environment up by hand instead:
 
 ```console

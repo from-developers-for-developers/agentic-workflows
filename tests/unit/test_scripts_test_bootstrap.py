@@ -40,7 +40,8 @@ def _runner_project(tmp_path: Path, *, supported: bool = True) -> tuple[Path, Pa
         '  printf \'%s\\n\' "$*" >> "$(dirname "$0")/pip.log"\n'
         '  case "$*" in *\' -e .[dev]\'*) touch "$(dirname "$0")/tools-ready" ;; esac\n'
         'elif [ "$1" = "-m" ] && [ "$2" = "pytest" ]; then\n'
-        '  printf \'%s\\n\' "$*" >> "$(dirname "$0")/pytest.log"\n'
+        '  printf \'%s PYTHONPATH=%s\\n\' "$*" "$PYTHONPATH" '
+        '>> "$(dirname "$0")/pytest.log"\n'
         "fi\n"
         "exit 0\n"
         "PYTHON\n"
@@ -66,11 +67,13 @@ def _run(
     *,
     override: str = "",
     installer_fails: bool = False,
+    venv: str = "",
 ) -> subprocess.CompletedProcess[str]:
     environment = {
         **os.environ,
         "PATH": f"{fake_bin}:/usr/bin:/bin",
         "WW_PYTHON": override,
+        "WW_VENV": venv,
         "FAKE_PIP_FAILS": "1" if installer_fails else "",
     }
     return subprocess.run(
@@ -195,3 +198,26 @@ def test_failed_install_preserves_an_existing_partial_environment(
     assert (venv_bin / "marker").read_text(encoding="utf-8") == "keep"
     assert not (venv_bin / "tools-ready").exists()
     assert not (venv_bin / "pytest.log").exists()
+
+
+def test_a_named_environment_is_used_and_dot_venv_left_alone(
+    tmp_path: Path,
+) -> None:
+    """A sandbox points WW_VENV at its own environment beside a host's .venv."""
+    project, fake_bin = _runner_project(tmp_path)
+    host_venv = project / ".venv/bin"
+    host_venv.mkdir(parents=True)
+    # Another platform's interpreter: it cannot run here.
+    (host_venv / "python").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    (host_venv / "python").chmod(0o755)
+    sandbox = tmp_path / "sandbox-venv"
+
+    result = _run(project, fake_bin, venv=str(sandbox))
+
+    assert result.returncode == 0, result.stderr
+    assert (sandbox / "bin/tools-ready").exists()
+    log = (sandbox / "bin/pytest.log").read_text(encoding="utf-8")
+    assert "tests/unit" in log
+    # The checks import this checkout's code, whatever the environment holds.
+    assert f"PYTHONPATH={project}/src" in log
+    assert sorted(path.name for path in host_venv.iterdir()) == ["python"]

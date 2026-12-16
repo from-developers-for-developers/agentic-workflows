@@ -225,6 +225,21 @@ def test_a_shared_checkout_warns_and_may_refuse_actions(
     assert _run(root, capsys, "status", "T1")[0] == 0
 
 
+@pytest.mark.parametrize("command", [("run", "task"), ("rules", "run")])
+def test_a_refusing_shared_checkout_runs_no_workflow_or_rule_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
+) -> None:
+    root = _project(tmp_path / "project")
+    _local(root, {"sandbox": {"mode": "shared", "refuse_actions": True}})
+
+    code, _, err = _run(root, capsys, *command)
+
+    assert code == 1
+    assert "sets sandbox.refuse_actions" in err
+    assert not (root / ".ww" / "tasks").exists()
+    assert _run(root, capsys, "rules")[0] == 0
+
+
 @pytest.mark.parametrize(
     "value", ["yes", {"mode": "isolated"}, {"mode": "shared", "x": 1}]
 )

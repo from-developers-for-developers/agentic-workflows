@@ -21,6 +21,8 @@ _GLOB = re.compile(r"[*?\[{]")
 _BRACES = re.compile(r"\{([^{}]*)\}")
 _MARKDOWN = frozenset({".md", ".markdown"})
 _HEADING = re.compile(r"^ {0,3}#{1,6}[ \t]+(.*?)[ \t]*#*[ \t]*$")
+# More alternatives than any map needs: ``{a,b}`` groups multiply.
+_MAX_PATTERNS = 64
 
 
 @dataclass(frozen=True)
@@ -48,22 +50,43 @@ class Pointer:
             return "names no path"
         if self.anchor == "":
             return "has an empty anchor after #"
-        pure = PurePosixPath(self.path)
-        if pure.is_absolute() or ".." in pure.parts:
-            return "must be a path inside the project"
+        if _BRACES.sub("", self.path).count("{") or self.path.count("}") != (
+            self.path.count("{")
+        ):
+            return "has an unbalanced or nested { } group"
+        if _pattern_count(self.path) > _MAX_PATTERNS:
+            return f"expands to more than {_MAX_PATTERNS} patterns"
+        for pattern in _expanded(self.path):
+            pure = PurePosixPath(pattern)
+            if pure.is_absolute() or ".." in pure.parts:
+                return "must be a path inside the project"
+            if any("**" in part and part != "**" for part in pure.parts):
+                return "uses ** inside a name; write it as its own path segment"
         if self.anchor is not None and (self.is_glob or self.path.endswith("/")):
             return "an anchor needs a single file, not a glob or a directory"
         return None
 
     def files(self, root: Path) -> tuple[Path, ...]:
-        """The existing paths this pointer names under ``root``."""
+        """The existing paths this pointer names under ``root``.
+
+        Nothing for a malformed pointer, and nothing a symbolic link leads
+        out of the project to.
+        """
+        if self.shape_problem() is not None:
+            return ()
+        inside = root.resolve()
         if not self.is_glob:
-            target = root / self.path
-            return (target,) if target.exists() else ()
-        found = {
-            match for pattern in _expanded(self.path) for match in root.glob(pattern)
-        }
-        return tuple(sorted(found))
+            candidates: set[Path] = {root / self.path}
+        else:
+            candidates = set()
+            for pattern in _expanded(self.path):
+                try:
+                    candidates.update(root.glob(pattern))
+                except (ValueError, NotImplementedError, OSError):
+                    continue
+        return tuple(
+            sorted(path for path in candidates if _exists_inside(path, inside))
+        )
 
     def patterns(self) -> tuple[str, ...]:
         """The path with every ``{a,b}`` group expanded: git pathspecs."""
@@ -108,6 +131,21 @@ def pointer_problems(pointer: Pointer, root: Path) -> tuple[str, ...]:
     elif not _whole_word(pointer.anchor).search(text):
         return (f"does not contain {pointer.anchor!r}",)
     return ()
+
+
+def _exists_inside(path: Path, root: Path) -> bool:
+    try:
+        return path.exists() and path.resolve().is_relative_to(root)
+    except (OSError, ValueError):
+        return False
+
+
+def _pattern_count(pattern: str) -> int:
+    """How many patterns ``pattern``'s ``{a,b}`` groups expand to."""
+    count = 1
+    for group in _BRACES.findall(pattern):
+        count *= group.count(",") + 1
+    return count
 
 
 def _expanded(pattern: str) -> tuple[str, ...]:

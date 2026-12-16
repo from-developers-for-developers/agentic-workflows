@@ -12,12 +12,14 @@ starting again, or taking the step back into a session.
 
 from __future__ import annotations
 
+import fcntl
 import os
 import secrets
 import subprocess
 import sys
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -153,11 +155,29 @@ def _clean_environment(
     return {key: value for key, value in environ.items() if key not in dropped}
 
 
-def _git_directory(workspace: Path) -> Path | None:
-    """The repository's shared Git directory, which commits write to."""
+def _commit_directories(workspace: Path) -> tuple[Path, ...]:
+    """The Git directories outside ``workspace`` a commit in it writes to.
+
+    In a worktree, the shared object store, refs and reflogs, and the
+    worktree's own Git directory; never the repository's ``hooks`` or
+    ``config``, which Git runs or reads outside any sandbox.
+    """
+    common = _rev_parse(workspace, "--git-common-dir")
+    own = _rev_parse(workspace, "--git-dir")
+    if common is None or own is None or common.is_relative_to(workspace):
+        return ()
+    # Only folders that exist: reflogs may be off, and a sandbox may refuse
+    # to start with a writable root it cannot find.
+    shared = tuple(
+        path for name in ("objects", "refs", "logs") if (path := common / name).is_dir()
+    )
+    return (*shared, own) if own != common and own.is_dir() else shared
+
+
+def _rev_parse(workspace: Path, option: str) -> Path | None:
     try:
         found = subprocess.run(
-            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            ["git", "rev-parse", "--path-format=absolute", option],
             cwd=workspace,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -168,7 +188,7 @@ def _git_directory(workspace: Path) -> Path | None:
     except (OSError, subprocess.SubprocessError):
         return None
     path = found.stdout.strip()
-    return Path(path) if found.returncode == 0 and path else None
+    return Path(path).resolve() if found.returncode == 0 and path else None
 
 
 def _tail(path: Path, lines: int = TAIL_LINES) -> tuple[str, ...]:
@@ -256,10 +276,17 @@ class HeadlessRuns:
             return self.view(instruction, latest)
         if not launch:
             return self._pending_view(instruction, target, "not_started")
-        if not self._has_room(target.agent):
-            return self._pending_view(instruction, target, "queued")
         try:
-            return self.view(instruction, self.launch(instruction, target))
+            with self._launching():
+                # Read again under the lock: another ``next`` or ``wait`` may
+                # have launched it, or taken the last free slot, meanwhile.
+                latest = self._latest(instruction, target)
+                if latest is not None:
+                    return None if latest.released else self.view(instruction, latest)
+                if not self._has_room(target.agent):
+                    return self._pending_view(instruction, target, "queued")
+                record = self.launch(instruction, target)
+            return self.view(instruction, record)
         except LaunchRefusedError as refused:
             return replace(
                 self._pending_view(instruction, target, "refused"),
@@ -298,10 +325,7 @@ class HeadlessRuns:
             raise StateError(f"ww cannot run agent {target.agent!r} headless")
         settings = self.config.headless_settings(agent.name)
         workspace = Path(instruction.working_directory or self.root)
-        writable = [self.root / ".ww"]
-        git = _git_directory(workspace)
-        if git is not None and not git.is_relative_to(workspace):
-            writable.append(git)
+        writable = [self.root / ".ww", *_commit_directories(workspace)]
         request = LaunchRequest(
             task_id=instruction.task_id,
             prompt=worker_prompt(target.bootstrap, resuming=resume is not None),
@@ -341,6 +365,7 @@ class HeadlessRuns:
             resumes=resume.id if resume is not None else None,
             timeout_minutes=settings.timeout_minutes,
             idle_timeout_minutes=settings.idle_timeout_minutes,
+            sequence=time.time_ns(),
         )
         self._start(record, settings.env)
         return record
@@ -389,20 +414,34 @@ class HeadlessRuns:
         """Start the step's (or ``branch``'s) agent again, continuing its last
         session when ``resume``.  Refused while a run is still going."""
         target = self._target(instruction, branch)
-        latest = self._latest(instruction, target)
-        if latest is not None and not latest.finished:
-            raise StateError(
-                f"the headless run {latest.id} of {_what(target)} is still going; "
-                "wait for it"
-            )
-        if resume and latest is None:
-            raise StateError(f"{_what(target)} has no headless run to resume")
-        if not self._has_room(target.agent):
-            raise StateError(
-                f"{target.agent} already runs as many headless runs as its "
-                "max_parallel allows; wait for one to end first"
-            )
-        return self.launch(instruction, target, resume=latest if resume else None)
+        with self._launching():
+            latest = self._latest(instruction, target)
+            if latest is not None and not latest.finished:
+                raise StateError(
+                    f"the headless run {latest.id} of {_what(target)} is still "
+                    "going; wait for it"
+                )
+            if resume and latest is None:
+                raise StateError(f"{_what(target)} has no headless run to resume")
+            if not self._has_room(target.agent):
+                raise StateError(
+                    f"{target.agent} already runs as many headless runs as its "
+                    "max_parallel allows; wait for one to end first"
+                )
+            return self.launch(instruction, target, resume=latest if resume else None)
+
+    @contextmanager
+    def _launching(self) -> Iterator[None]:
+        """Hold the project's launch lock: one check-then-launch at a time, so
+        no step is launched twice and no agent past its ``max_parallel``."""
+        path = self.root / ".ww" / "agents" / "launch.lock"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
 
     def release(self, instruction: Instruction, *, branch: str | None = None) -> None:
         """Give the step (or ``branch``) back to a session: ww stops waiting
@@ -437,18 +476,48 @@ class HeadlessRuns:
 
     def stop_all(self, task_id: str) -> tuple[LaunchRecord, ...]:
         """Stop every run of ``task_id`` still going, such as on ``reset``."""
-        stopped = []
-        for path in sorted(
-            (self.store.tasks / task_id / "runs").glob("*/headless/*.json")
-        ):
-            record = _started(path)
-            if record is None or record.finished:
-                continue
-            stop_group(record.supervisor_pid)
-            stop_group(record.agent_pid)
-            record = replace(
-                record, status="stopped", error="the task was reset", ended_at=_now()
+        runs = self.store.tasks / task_id / "runs"
+        stopped: list[LaunchRecord] = []
+        for directory in sorted(runs.glob("*/headless")):
+            stopped += self.stop(
+                task_id, directory.parent.name, reason="the task was reset"
             )
+        return tuple(stopped)
+
+    def stop(
+        self,
+        task_id: str,
+        run_id: str,
+        *,
+        item_id: str | None = None,
+        reason: str,
+    ) -> tuple[LaunchRecord, ...]:
+        """Stop the runs still going of ``run_id`` (of its item ``item_id``).
+
+        A process is signalled only while it holds its run's lock, so one that
+        ended long ago, whose ID the system gave to another program, is never.
+        """
+        stopped = []
+        for record in self.store.runs(task_id, run_id):
+            if record.finished or (item_id is not None and record.item_id != item_id):
+                continue
+            path = self.store.path(record)
+            record = _started(path) or record
+            if record.finished:
+                continue
+            supervisor, agent = self.store.alive(record)
+            # The supervisor first: it ends on the signal without writing, so
+            # it cannot record the agent's end, which this stop causes, as an
+            # exit of the agent's own.
+            if supervisor:
+                stop_group(record.supervisor_pid)
+            if agent:
+                stop_group(record.agent_pid)
+            current = read_record(path) or record
+            if current.finished and current.status != "lost":
+                # It ended by itself before it was stopped: that end stands.
+                continue
+            record = replace(current, status="stopped", error=reason, ended_at=_now())
             write_record(path, record)
             stopped.append(record)
         return tuple(stopped)
@@ -537,6 +606,8 @@ def failure_reason(record: LaunchRecord) -> str:
         )
     if record.status == "stopped":
         return f"it was stopped: {record.error or 'by ww'}"
+    if record.status == "lost":
+        return f"it was lost: {record.error or 'its supervisor ended'}"
     work = "recording the branch's artifact" if record.branch else "completing the step"
     if record.exit_code:
         return f"it exited with code {record.exit_code} without {work}"

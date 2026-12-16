@@ -1,6 +1,6 @@
 {
   "enabled": true,
-  "runtime": "single",
+  "runtime": "auto",
   "update_check": true,
   "executable": "ww-agentic-workflows",
   "task_format": "TASK-{{digit}}",

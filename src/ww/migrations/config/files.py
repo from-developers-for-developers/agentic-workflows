@@ -37,6 +37,7 @@ from typing import Any
 import yaml
 
 from ww.config_writes import FileWrite, Transaction
+from ww.errors import StateError
 
 from .catalog import MigrationSet, ww_migrations
 from .changes import Change, MigrationConflictError
@@ -65,6 +66,9 @@ class FileMigration:
     original: str
     text: str
     findings: tuple[Finding, ...] = ()
+    # The file's own line ending: the migration reads and edits ``\n`` lines,
+    # and writes them back the way the file had them.
+    newline: str = "\n"
 
     @property
     def changed(self) -> bool:
@@ -82,7 +86,17 @@ class FileMigration:
         )
 
     def write(self) -> FileWrite:
-        return FileWrite(self.file.path, self.text)
+        return FileWrite(self.file.path, self.text.replace("\n", self.newline))
+
+
+def _line_ending(text: str) -> str:
+    """The line ending most of ``text``'s lines use.
+
+    A file with ``\r\n`` on only some lines is written back with the one
+    most of them have, rather than every line taking ``\r\n`` from one.
+    """
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf > text.count("\n") - crlf else "\n"
 
 
 def migrate_file(
@@ -101,7 +115,9 @@ def migrate_file(
     option to apply. A file that does not parse is returned unchanged with
     no findings: loading it reports the error.
     """
-    original = file.path.read_text(encoding="utf-8")
+    raw = file.path.read_bytes().decode("utf-8")
+    newline = _line_ending(raw)
+    original = raw.replace("\r\n", "\n")
     sets = tuple(sets) if sets is not None else (ww_migrations(file.kind),)
     match file.kind:
         case "settings":
@@ -114,7 +130,7 @@ def migrate_file(
             )
         case _:
             text, findings = _migrate_yaml(original, file.label, sets, choices or {})
-    return FileMigration(file, original, text, findings)
+    return FileMigration(file, original, text, findings, newline)
 
 
 def migrate_files(
@@ -132,6 +148,14 @@ def migrate_files(
 def write_files(migrations: Iterable[FileMigration]) -> tuple[Path, ...]:
     """Write every changed file together, or none of them; their paths."""
     changed = [migration for migration in migrations if migration.changed]
+    for migration in changed:
+        # Edited since it was read and shown: writing would drop that edit.
+        current = migration.file.path.read_bytes().decode("utf-8")
+        if current.replace("\r\n", "\n") != migration.original:
+            raise StateError(
+                f"{migration.file.label} changed since ww read it; nothing was "
+                "written. Run the migration again"
+            )
     with Transaction() as transaction:
         transaction.apply(migration.write() for migration in changed)
     return tuple(migration.file.path for migration in changed)

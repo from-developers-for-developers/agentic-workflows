@@ -628,7 +628,7 @@ def test_yes_alone_is_refused(
     _develop(root)
 
     assert main(["--root", str(root), "next", "TASK-1", "--yes"]) == 1
-    assert "--yes confirms next --retry, --force or --replan" in (
+    assert "--yes confirms next --retry, --force, --skip or --replan" in (
         capsys.readouterr().err
     )
 

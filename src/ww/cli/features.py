@@ -125,7 +125,9 @@ def _lookup(request: FeaturesRequest, maps: FeatureMaps) -> str:
     for feature, broken, stale in reports:
         lines.append(_line(feature))
         lines += [f"  - no longer resolves: {problem.message}" for problem in broken]
-        if stale is not None and (stale.stale or not stale.committed):
+        if stale is not None and (
+            stale.stale or not stale.committed or not stale.known
+        ):
             lines.append(f"  - {stale.describe()}")
     lines += [
         "",
@@ -217,7 +219,7 @@ def _stale(request: FeaturesRequest, maps: FeatureMaps) -> str:
         for feature in maps.maps
         if (stale := staleness(request.root, feature, request.commit_format))
         is not None
-        and (stale.stale or not stale.committed)
+        and (stale.stale or not stale.committed or not stale.known)
     ]
     if request.json_output:
         return _json(

@@ -14,7 +14,6 @@ workflows:
       Checks the branch's changes, or the files the request names, against the
       project's rules and reports what breaks them, changing nothing.
     readonly: true
-    restartable: true
     steps:
       - name: scope
         description: >-

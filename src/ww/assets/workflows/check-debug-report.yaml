@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# ww-check-debug-report is the sensitivity check of a local debug report.
+# When an `auto` run writes a report on the operator's yes, the
+# workflow-complete page has the manager start this workflow with the report's
+# ID in the requirements; its `review` step goes to a separate worker on the
+# cheapest model with low reasoning, which reads the report and records its
+# verdict with `ww debug flag`: a warning stating what may not be shared, shown
+# in `ww debug list` and at the top of `ww debug show`, or a clean pass. It is
+# readonly and manual: no branch, worktree or commit, and `discover` does not
+# list it. The `single` runtime has no such check.
+workflows:
+  - name: ww-check-debug-report
+    description: >-
+      Checks one local debug report for sensitive or project-identifying
+      content and flags it with a warning when it finds any.
+    readonly: true
+    manual: true
+    runtime: auto
+    steps:
+      - name: review
+        model: cheapest
+        reasoning: low
+        description: >-
+          The requirements name one debug report ID. Print the report with
+          `{{ww.executable}} debug show <id>` and read all of it. It is meant
+          for ww's developers, outside this project, so it may name the
+          project's workflows, steps, handlers, rules and modes only by
+          placeholders (`workflow-a`, `step-1`, `handler-1`, `rule-1`,
+          `mode-1`) and ww's own names (`./ww` commands, `ww-…` workflows,
+          `init`, `assess-ww`, `update-workflow-summary`, ww's error
+          messages). Look for anything else that reveals the project or a
+          person: a real workflow, step, handler, rule, mode, task or project
+          name, a description, requirement or prompt, a file path, code, a
+          commit message, a ticket key, a URL or host name, an email address,
+          a person's name, a secret or token. Then record the verdict, and
+          change nothing else: when you found any, run `{{ww.executable}}
+          debug flag <id> --warning "<what may not be shared>"`, naming each
+          section and the kind of content without quoting it; otherwise run
+          `{{ww.executable}} debug flag <id> --clean`. The artifact states
+          the verdict in one or two sentences, without quoting the content.

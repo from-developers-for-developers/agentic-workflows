@@ -48,7 +48,10 @@ it. The scriptizing workflow declares its own Git lifecycle hooks to isolate
 tool installs and configuration changes from the operator's current branch.
 `ww/git` always branches it from the required default base and follows its
 worktree settings; built-in composition needs no project lane setting.
-`lookup` (`../src/ww/cli/lookup.py`) is the entry point of direct work:
+`lookup` (`../src/ww/cli/lookup.py`) is the entry point of direct work, and
+says where it happens (`direct_work.task_workspace`, from the ww/git records;
+ww/git's `open-task-workspace` command opens a branch and worktree with its
+own workflow handlers):
 `../src/ww/task_references.py` maps what the operator called a task onto the
 task format and the IDs the storage port lists, and the command answers with
 one next step, continuing an open run or naming the `record` command, and
@@ -58,7 +61,12 @@ the direct-work entries kept in each task's `direct-work.json` (a
 `TaskDirectWorkStorage` port of the storage adapters) and finds the commits for
 them from the ww/git records and `git log`; `WorkflowService.record_direct_work`
 backs `record`, and `reconcile_direct_work` runs before a manager's
-`instruction` page. `inherit` is resolved by
+`instruction` page. `../src/ww/session_work.py` registers direct work without
+the agent: the agent hooks (`../src/ww/hooks/runtime.py`) hand it each
+`session-start`, which writes a session record under `.ww/sessions/`, and each
+`stop`, which appends the session's own new commits as a `session` entry
+through the same storage port; the CLI passes these callbacks only where ww is
+enabled and not `on_request`. `inherit` is resolved by
 the YAML frontend itself, once every workflow is parsed: the heir becomes a
 complete copy with its own settings on top, and global hooks filtered to a
 workflow are extended to its heirs, so validation, the compiler, `plan`, and
@@ -369,7 +377,10 @@ command streams and external operations never collide with the earlier
 round's; going ahead it marks the items between skipped. The run's `gotos`
 log, the records' `goto` number and `goto_round`, and the artifact address's
 round suffix are what the pages and the history read; nothing about the
-plan's items changes.
+plan's items changes. Taking a goto ends the open assignment; when the
+manager's `next` took one and the run stands at an agent step,
+`WorkflowService._next` opens a new assignment for it, so the step a goto
+reaches is dispatched with its own token, as on the first round.
 
 ## Configuration migrations
 
@@ -501,7 +512,27 @@ then requires an interactive confirmation that states that effect and
 explicitly warns agents not to approve it without permission;
 a negative or unavailable response leaves the failed state unchanged. This
 preserves the normal retry behavior while allowing an operator to proceed after
-resolving an issue outside ww.
+resolving an issue outside ww. Forcing past a failed rule verifier also
+waives, on the step it verifies, the rules it judged
+(`WorkflowService._waive_verified_rules`, the step's `checks_waived`), so the
+held completion is recorded without them, its artifact naming the waiver,
+instead of being sent to a new verifier of the same rules.
+
+`next --skip` is the operator's other way past an item, in any state rather
+than only a failed one. As with `--force`, the CLI asks
+`WorkflowService.skip_target` what it would pass over, refusing before any
+prompt where it cannot apply, and then needs the operator's confirmation or
+`--yes`. `transitions.skip_span` decides the items: a step with the rest of its
+`step_span` from the cursor (completion hooks, substeps, assessment outcomes),
+anything else alone; `transitions.skip_items` completes each of them with the
+reason as its result, answers an assessment among them `skipped` (and waives a
+`repeat_until` round), drops a goto the skipped step requested, and closes the
+open assignment. `WorkflowService._skip` writes the given artifact through
+`write_completion_artifacts` before that, stops any headless run on the
+skipped items, and renders the next item's page without dispatching it, so
+each skip stays one confirmed decision. Rule verifiers and repairs, item
+collections, a pending assessment and a child workflow that has begun are
+refused in `_skippable`.
 
 Automatic commands preserve the boundary between executable source and
 workflow data. Normal actions are stored as argument vectors; the compiler and
@@ -654,6 +685,22 @@ shape. Filters remove an item from the plan entirely. Because `init` is an
 ordinary artifact-producing step in the compiled plan, a first
 declared step can consume its artifact with `artifact_from: init`.
 
+`before_abandon_workflow` hooks compile into the plan's separate
+`abandon_items`, which the run's cursor never reaches on its own. A `start` on
+a task with an unfinished run is refused unless it carries
+`--abandon-open-run` (`WorkflowService._abandon_open_run`), so abandoning is
+never the side effect of a retried start. Given it,
+`../src/ww/abandonment.py` closes the step the run stood on as `failed`,
+appends the hooks after the run's items with fresh records, points the cursor
+at the first and sets `abandoned_by`, and the service stops the run's
+headless agents (`HeadlessRuns.stop`); `_plan_gate` neither replans nor stops
+a run while `abandoned_by` is set; `drain` then runs them with the ordinary executor, so their
+commands keep the durable, recoverable ledger every automatic item has, and
+closes the run as `abandoned` instead of `completed` when the cursor reaches
+the end. Keeping them out of `items` leaves every rule that reads the plan's
+end as completion untouched. They are restricted to automatic items because
+no agent is present inside `start`.
+
 The compiler carries declared values forward after both steps and hooks,
 validates `{{name}}` interpolation data flow, binds available built-ins, and
 preserves unresolved declared inputs for future execution. A plan is therefore
@@ -704,7 +751,30 @@ leaf, the assignment contains its preparation hooks, main action, and completion
 hooks. Worker-role completion stores each agent result and advances through
 eligible automatic and agent-owned items inside that bound. When the bound ends,
 the durable assignment marker is cleared and control returns to the manager
-before the next lifecycle starts.
+before the next lifecycle starts. Assignments that follow and that ww performs
+entirely by itself, with no agent item, value request, verifier, repair or
+repeating assessment (`unattended` in `../src/ww/assignments.py`), run within
+the same `next`, so a chain of handler-only steps does not cost the manager
+one `next` per step. The chain stops at the first assignment that involves an
+agent, and at any failure, wait, repeat round or handoff; a handler that fails
+there has its repair dispatched by that `next`, as it would have been alone.
+
+The terminal entry point (`../src/ww/cli/terminal_run.py`) checks the compiled
+plan at the service boundary, before `start` creates state or executes init
+hooks. Validating the compiled items covers generated steps, inherited hooks
+and catalog handlers exactly as execution sees them. A static handoff's target
+is checked here too, before the source workflow can have side effects. The
+wrapper supplies init requirements and completes the built-in summary from
+the saved handler results. Normal task creation, dispatch, completion and
+recovery consequently use the same contracts for terminal and agent runs.
+
+`run --verbose` passes a line sink, `Trace`, to `run_terminal`. The wrapper
+reports the checked plans and each page it advances to, and sets it on the
+service's `ActionExecutor.trace`, which reports each automatic item it starts,
+every command segment (argv, directory, names of the variables the action
+adds, exit status, duration and whole output), each extension handler call,
+its own retries, failures and produced values. The executor only emits lines;
+without a sink it does nothing, and the durable records are unchanged.
 
 `../src/ww/assignments.py` derives assignment membership from step paths,
 ancestors, lifecycle phases, coordinator kinds, and the final summary marker.
@@ -783,8 +853,16 @@ ordered among siblings without asking storage adapters to reconstruct workflow
 structure from a slash-separated name. The compiler assigns the values before
 bootstrap filtering, and per-child expansion recalculates them when runtime
 siblings are materialized, so artifact references remain stable representations
-of the effective workflow hierarchy. Hook artifact filenames remain keyed by
-their flat plan position because multiple hooks can share one step boundary.
+of the effective workflow hierarchy. `ArtifactAddress` in
+`../src/ww/storage_adapters/base.py` takes the item's levels from the plan's
+explicit `ancestors`, never by splitting its step path on `/`: a step named by
+a handler reference, such as `ext/ww/git/handlers:git-commit`, and the
+completion hooks that inherit its path are one level, not four. Each level's
+name, and each hook's name, becomes one filesystem-safe segment (`/`, `:` and
+`\` become `-`), while ordinary names keep their layout. When the ordinals and
+levels still disagree, the error names both. Hook artifact filenames remain
+keyed by their flat plan position because multiple hooks can share one step
+boundary.
 The `Step N of M` label of a step artifact comes from the same ordinals
 (`step_label` in `../src/ww/plan/models.py`): the dotted ordinal path as `N`
 and the highest top-level ordinal in the plan as `M`, so the label never
@@ -1709,7 +1787,7 @@ context's `run_id`, `_own_record` reads the run's own latest record and
 falls back to the task's latest (records written before carried no run), and
 `run_branch_name` names any other run's branch and worktree. One open run
 per task and side stays enforced in one place,
-`WorkflowService._abandon_for_restart`, which reads only this side's store,
+`WorkflowService._abandon_open_run`, which reads only this side's store,
 and the task lock in one, `FileTaskStorageAdapter.lock_task`. `branch_sources`
 and `import_branch` take branches from remote-tracking refs without ever
 resetting a local branch; `ConfigSnapshots.pinned` refuses, with peers, a
@@ -1736,8 +1814,8 @@ checkout stopped being shared (`mark_open_runs`, `trust`), and
 reference. It asks the operator rather than recompiling: ww runs the concrete
 plan, which items, gotos and replans change on purpose, so a fresh compile
 cannot tell an edit from progress. `sides.shared_mode` reads `sandbox` from
-`ww.local.json`; `cli.main` warns for it and refuses
-`_SHARED_REFUSED_COMMANDS` with `refuse_actions`.
+`ww.local.json`; `cli.main` warns for it and, with `refuse_actions`, refuses
+the commands `_runs_actions` names: `_SHARED_REFUSED_COMMANDS` and `rules run`.
 `ConfigSnapshots._trusted` checks a reused snapshot against a rescan of its
 commit when peers are configured.
 
@@ -1805,7 +1883,10 @@ Amendments to a task's requirements live behind their own storage port
 task rather than per run, and are removed with the task. The instruction builder
 decides what a page shows of the requirements (`_RequirementsPage`: in full on
 the first page that asks an agent for work, a pointer afterwards, amendments
-always); the Markdown renderer only presents it.
+always); the Markdown renderer only presents it. An amendment records, in
+`not_reflected_in`, the steps whose completion ww had accepted and was holding
+for verification when it arrived: their artifacts are recorded as written, so
+later pages say the amendment is not reflected there.
 
 Child launch settings are independent of the parent session: `start-child` can
 override workflow, runtime, agent, model, and reasoning. The service validates the
@@ -2000,7 +2081,11 @@ a prompt and performer settings on a branch, no parallel group in an `items`
 body or a child stage) are checked in `../src/ww/workflow_validation.py`.
 
 The branches' runtime state is one field on the group's execution record,
-`PlanItemExecution.branch_artifacts` (branch name to artifact reference).
+`PlanItemExecution.branch_artifacts` (branch name to artifact reference). A
+replan that gives the step a fresh record carries over the artifacts of the
+branches defined as before (`replanning._carried_branches`). A rule verifier
+of a parallel step is a plain agent item: `verification_item` clears the
+step's branches, its rule selections and its feature-map writing.
 `../src/ww/parallel_branches.py` owns it: `active_group` refuses any branch
 command unless the cursor's item is a parallel step in progress,
 `write_branch_artifact` writes a branch's artifact into the step's directory
@@ -2148,11 +2233,12 @@ output and write no state. ww keeps no hook record per task: `reset` only
 removes the `interrupted.json` and `stop-reminders.json` an older version
 may have left, so they cannot keep the task directory alive.
 
-`ww.open_work` is reduced to what the operator surface `discover` needs: it
+`ww.open_work` is reduced to what the Tasks tab of `visualize` needs: it
 reads every task's record and returns, as `UnreadableTask`, the ones that
 raised `StateError` (both storage adapters wrap a bad record that way), so a
-broken task is named instead of hidden; only commands addressing such a task
-still fail. It is not used by the hooks, and no command lists unfinished tasks:
+broken task is named instead of hidden; `discover` no longer lists them, and
+commands addressing such a task still fail with an `UnreadableTaskError`,
+which the CLI follows with what to do about it. It is not used by the hooks, and no command lists unfinished tasks:
 the operator names the task, and `lookup`'s "continue" outcome and
 `instruction` find the open run.
 
@@ -2499,81 +2585,117 @@ review; it is never a side effect of workflow completion or deduction. Review
 judgement may retain stale candidates using their IDs. Rule installation still
 requires approval of concrete proposals through validated existing rule commands.
 
-## Run reports: debug info and workflow feedback
+## Run reports: debug reports and workflow feedback
 
-`run_reports` holds the two optional collections `ww.json` switches on
-(`debug.collect`, `feedback.collect`) and the reporting of debug records
-(`debug.report`, `ww debug report`). Each kind is a `ReportKind`: its
-directory under the runtime path, its two `ProvidedVariable`s, the prompt
-that asks for them and, for the debug kind, the ww-generated item that asks
-(`ReportKind.item`, `assess-ww`). The plan compiler reads the kinds from the
-project settings when it compiles the end of the workflow, so a run asks for
-exactly what was switched on when it started, and the saved plan keeps asking
-for it whatever the setting says later. The feedback kind rides on the
-built-in `update-workflow-summary` handler (`summary_variables`,
-`summary_prompt`). The debug kind is its own internal
-`before_complete_workflow` item (`debug_item`), compiled right before the
-summary with `role: manager`, so under `auto` the manager, the session that
-met ww's pages and refusals across the run, answers it itself and the summary
-follows in the same assignment; `active_assignment` ends a worker's span at an
-agent hook the manager performs, as it does at a `role: manager` step. Under
-`single` the one session performs it like any item. Its prompt asks the
-concrete questions one line each and repeats the no-project-data rule; the
-service's `render` adds a notice listing the events ww already observed for
-the run (`RunReportStore.events_notice`, from the pending file), so the agent
-adds to them rather than repeating them.
+Two optional collections `ww.json` switches on, `debug.collect` and
+`feedback.collect`, are asked at the end of each run. The plan compiler reads
+them from the project settings when it compiles the end of the workflow, so a
+run asks for exactly what was switched on when it started, and the saved plan
+keeps asking for it whatever the setting says later.
 
-The service validates the arrays before anything is saved (`complete` on the
-summary item or the debug item, `asks_for_reports`, parses each JSON array
-and refuses a malformed one), writes the records from the run's
-`workflow_values` right after the completing commit, and adds the one-time
-collection notice to the first page of every start (`notices`, beside the
-rules notice). A record that cannot be written is dropped rather than failing
-a run that is already committed, and a completed run that is committed again
-does not rewrite its record (`record` keeps the first write). The workflow
-in a record is `workflow_shape(plan)`: a structural digest of the compiled
-plan (names, steps, phases, sources, kinds, owners, roles, registered
-handlers, items and children markers, rule and check counts, and the
-counts of items, steps and hooks), never the `ww.yaml` text.
+`run_reports` holds the workflow feedback and what both share. The feedback
+kind is a `ReportKind` (directory, two `ProvidedVariable` arrays, prompt) that
+rides on the built-in `update-workflow-summary` handler (`summary_variables`,
+`summary_prompt`), with `abandon_feedback_item` for a run being abandoned.
+`RunReportStore` keeps one JSON file per run under `.ww/feedback/` (format
+`run report`), written atomically under the project's lock manager; a
+completed run that is committed again does not rewrite its record. The module
+also owns the shared helpers: `workflow_shape(plan)`, a structural digest of
+the compiled plan (names, steps, phases, sources, kinds, owners, roles,
+registered handlers, items and children markers, rule and check counts, and
+the counts of items, steps and hooks), never the `ww.yaml` text; `OWN_ITEMS`,
+the item names ww adds itself; `task_digest` and `record_id`; and `redact`,
+which turns the task and run IDs into `<task>` and `<run>`, then emails into
+`<email>`, quoted and backticked values into `<value>` (a backticked ww
+command keeps its words and is redacted inside, and a quoted debug-report
+placeholder such as `step-1` stays, `PLACEHOLDER`), path-like tokens into
+`<path>` and Jira-like keys into `<ticket>`.
 
-A record holds ww-related data only. It stores no task ID: `record_id` is the
-task's `task_digest` (twelve hex digits of its SHA-256) and the run, and
-`latest_for` finds a task's records by that prefix. Every string that reaches
-a record, the agent's arrays, ww's events and the operator's notes, passes
-`redact` at write time (`record`, `notes_record`, `add_event`): the task and
-run IDs become `<task>` and `<run>`, then emails `<email>`, quoted and
-backticked values `<value>` (a backticked ww command keeps its words and is
-redacted inside), path-like tokens `<path>` and Jira-like keys `<ticket>`.
-`render_record` and the GitHub issue body therefore carry the redacted
-content only. The pending events file is local working state and keeps the
-raw words until the record takes them.
+`debug_reports` holds the debug reports. `debug_item` is an internal
+`before_complete_workflow` item, `assess-ww`, compiled right before the
+summary with `role: manager` (and among `abandon_report_items` for a run being
+abandoned), so under `auto` the manager, the session that met ww's pages and
+refusals across the run, performs it itself and the summary follows in the
+same assignment; `active_assignment` ends a worker's span at an agent hook the
+manager performs, as it does at a `role: manager` step. Under `single` the one
+session performs it like any item. It is not compiled into the
+`ww-check-debug-report` workflow (`CHECK_WORKFLOW`). Its prompt has the agent
+look for anything about ww worth reporting, ask the operator in a sentence or
+two and wait, and supply one value, `debug_report`: `none`, or a JSON object
+(`title`, `errors`, `commands`, `actual`, `expected`, `details`) that
+`parse_report_value` checks at `complete` (`asks_for_reports`), so a malformed
+one comes back to the agent. The prompt puts `NO_PROJECT_DATA_RULE` last and in
+bold. The service's `render` adds a notice from `DebugReportStore.notice`: the
+run's `Placeholders`, each project name beside its placeholder, and the events
+ww observed, from the pending file.
 
-`RunReportStore` keeps one JSON file per run under `.ww/debug/` or
-`.ww/feedback/`, written atomically under the project's lock manager, with a
-`reported` field ww fills when a debug record was published. The debug kind
-(`ReportKind.events`) also keeps events: `note` appends one JSON line to a
-pending file per task or request (`.ww/debug/pending/<slug>.jsonl`), keeping
-`ww`-sourced events only while `debug.collect` is on and dropping, with
-`once`, a repeat of an event already pending; `record` takes the pending
-events of the task and of the run's `bootstrap_request_id` into the record's
-`events` array and removes the pending files and any standalone notes record;
-`add_event` appends to an existing record; `notes_record` writes the pending
-events as a standalone `<digest>--notes` record. The service observes through
-one helper (`_observe`, never failing the command): `fail` on a task or a
-request, `next --force` with the resolved target and reason, `dispute`, the
-`plan_changed` gate, and `commit`, which notes every transition whose
-`operator_reason` is set, once per stop. `debug_note` resolves the operator's
-`ww debug note` target to a record, the task's latest record, or the pending
-file plus a standalone record. The CLI's `debug` and `workflow-feedback`
-commands read these stores. ww never asks to send a record during work:
-`discover` neither counts nor offers them, and the skills and agent
-instructions say nothing about reporting. `ww debug report` is refused unless
-`debug.report` is on; publishing goes through `report_records`, which takes
-the confirmation, browser and `gh` callables as parameters, so the CLI wires
-the terminal prompts (`confirm_operator`, `--yes`) and `webbrowser.open`
-while tests pass stubs. `gh` is used when it is installed and `gh auth
-status` succeeds; otherwise the prefilled new-issue URL is opened and the
-operator submits it. ww never holds a credential of its own.
+`Placeholders.of_plan` maps the plan's names in a fixed order: workflows to
+`workflow-a`, `workflow-b`; step path segments and step items to `step-N`;
+hook items and registered handlers to `handler-N`; rule IDs to `rule-N`;
+modes to `mode-N`; a verifier keeps its step's placeholder and its
+`-verify-N` suffix; ww's own names (`ww-…`, `ww/…`, `OWN_ITEMS`) stay.
+`DebugReportStore.record_run`, called by the service right after the
+completing or abandoning commit, takes and removes the pending events of the
+task and of the run's `bootstrap_request_id`; for `none` that is all, so a
+declined report leaves nothing. Otherwise it renders the report: every string
+the agent wrote and every event passes `Placeholders.apply` (each known name,
+whole-word, replaced by its placeholder) and then `redact`; the structure is
+`hidden_shape(workflow_shape(plan))`. The file is `.ww/debug/<report_id>.md`,
+the task's digest and the run's number, so the workflow name stays out of
+it; its first line is an HTML comment with the metadata (`schema`, ID, date,
+title, `check`, `warning`), which `DebugReport.markdown` leaves out and
+replaces with the warning when the report is flagged. A report that exists is
+not rewritten, since a completed run is committed more than once under
+`auto`. `reports` and `get` convert an older JSON debug record first
+(`_converted`: placeholders from its own shape, `check: not-run`) and remove
+it. `note` appends an event to the pending file
+(`.ww/debug/pending/<slug>.jsonl`), keeping `ww`-sourced events only while
+`debug.collect` is on and dropping, with `once`, a repeat of an event already
+pending; `add_note` appends an operator note to a report. The service
+observes through one helper (`_observe`, never failing the command): `fail`
+on a task or a request, `next --force` with the resolved target and reason,
+`dispute`, the `plan_changed` gate, and `commit`, which notes every
+transition whose `operator_reason` is set, once per stop. `debug_note`
+resolves the operator's `ww debug note` target to a report, the task's latest
+report, or the pending file; a note alone writes no report.
+
+The sensitivity check is the built-in `ww-check-debug-report` workflow
+(`check-debug-report.yaml`, `readonly`, `manual`, `runtime: auto`), whose
+`review` step requests `model: cheapest` and `reasoning: low`. A report
+written by an `auto` run starts with `check: pending`, one written under
+`single` with `not-run`. The instruction builder asks the service's
+`debug_report_check` for a completed page; for a pending report of this run
+it returns the report's ID and `check_command`, and the Markdown adapter has
+the manager start the check with it. The check's worker records its verdict
+with `ww debug flag <id> --warning "<text>"` or `--clean`
+(`DebugReportStore.flag`). The CLI's `debug` command lists, shows (`--path`,
+`--json`), notes and flags; `workflow-feedback` lists and shows feedback
+records. ww sends nothing anywhere: there is no GitHub integration, and
+`discover` neither counts nor offers reports. The removed `debug.report`
+switch is dropped on load by the `debug-report` settings migration.
+
+### Suggested reviews
+
+`reviews` decides when the completed-workflow page suggests a review of the
+gathered data: debug reports, workflow feedback records and feedback
+candidates, each a `ReviewKind` naming the skill that reviews it.
+`ReviewStore` keeps `.ww/reviews.json` (format `review state`) under the
+project's lock manager: per kind the entry IDs that existed at its last
+review (`mark_reviewed`) and the completed-run number its declined
+suggestion is snoozed until (`decline`), plus the count of completed runs.
+It owns no entries: the service hands it one callable per kind that lists the
+current IDs from `DebugReportStore.reports`, `RunReportStore.records` or
+`FeedbackStore.listing`, so an
+entry is unreviewed when its ID is not in the reviewed set, and one pruned or
+replaced since drops out. The service's `commit` counts a completed run
+through `complete_run`, keyed by task and run and remembered for the last
+hundred runs, so a run committed again as completed counts once. The
+instruction builder asks `suggestions` for the completed page; a kind is due
+at `THRESHOLD` (5) unreviewed entries once the completed-run count is past
+its snooze, `SNOOZE_RUNS` (5) runs after the decline. Both are constants, not
+settings. The Markdown adapter renders the due kinds after the
+`ww-deduce-feedback` suggestion with one `ww review decline <kind>` command
+each; the skills call `ww review done <kind>` when they finish.
 
 ## Token usage
 
@@ -2685,7 +2807,10 @@ headless agent, an ordinary worker that runs `./ww complete` itself, and
 `ResultRecording.WW` for an agent that cannot run ww's commands. A
 `LaunchRequest` carries the worker bootstrap as the prompt, the workspace,
 the model and reasoning, the directories outside the workspace the agent must
-be able to write (`writable`: ww's state and the repository's Git directory),
+be able to write (`writable`: ww's state and, in a worktree, the existing
+`objects`, `refs` and `logs` of the repository's Git directory and the
+worktree's own, from `_commit_directories`; never `hooks` or `config`, which
+Git runs or reads outside any sandbox),
 and the agent's `HeadlessSettings`, whose every value has a neutral default.
 
 `headless.py` holds what every program shares. A `HeadlessLauncher`
@@ -2750,9 +2875,27 @@ settings' `env` and `WW_HEADLESS_LAUNCH`. The supervisor starts the agent in
 another session with no input and the workspace as its directory, copies its
 output to the log, feeds each JSON line to the launcher's `stream_facts` for
 the session ID and usage, stops the agent's process group past
-`timeout_minutes` or `idle_timeout_minutes`, and records the exit. Nothing
-else writes a record while its run goes on, except `stop_all`, which `reset`
-calls after killing the supervisor and the agent.
+`timeout_minutes` or `idle_timeout_minutes` (also once the agent has closed
+its output), and records how the run ended, whatever ends it. A session ID
+must match a fixed pattern before it is recorded, since `relaunch` puts it on
+a command line, and both logs are created readable by their owner only.
+
+A record says a run is going; only its locks say whether anything still
+runs. The supervisor holds `<id>.supervisor.lock` (`flock`) for its whole
+life and hands the agent `<id>.agent.lock` through `pass_fds`, closing its
+own copy, so the agent and anything it starts hold it; the system frees both
+however a process ends. `LaunchStore.reconcile`, applied on every read,
+records a run whose locks are both free as `lost` (after `STARTUP_SECONDS`
+for a just-written record; a lock-less record of an earlier ww is trusted
+while its supervisor's pid lives). `HeadlessRuns.stop` signals a process
+only while it holds its lock, so a reused process ID is never signalled; it
+stops the supervisor first, which then cannot record the agent's end as an
+exit of its own, and keeps an end the run recorded by itself just before.
+`stop_all` (`reset`), `_reassign`, `--force` past a step and abandoning a run
+call it. Each check-then-launch (`dispatch` with `launch=True`, `relaunch`)
+holds `.ww/agents/launch.lock`, so no step is launched twice and no agent
+past its `max_parallel`; records are ordered by `sequence`, the launch's
+nanosecond time.
 
 A run's `Target` is what it works on: a step (its bootstrap with the
 assignment token), or one branch of a parallel step in progress (the branch's

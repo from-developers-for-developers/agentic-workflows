@@ -117,6 +117,11 @@ def test_no_directory_means_no_maps(tmp_path: Path) -> None:
         ("/etc/hosts", "must be a path inside the project"),
         ("../outside.py", "must be a path inside the project"),
         ("#Registry", "names no path"),
+        ("src/**.py", "uses ** inside a name"),
+        ("{..,src}/outside.py", "must be a path inside the project"),
+        ("src/{app,{x}}/*.py", "has an unbalanced or nested { } group"),
+        ("src/{app", "has an unbalanced or nested { } group"),
+        ("{a,b,c}{a,b,c}{a,b,c}{a,b,c}", "expands to more than 64 patterns"),
     ],
 )
 def test_a_pointer_resolves_or_says_why_not(

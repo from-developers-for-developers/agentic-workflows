@@ -63,9 +63,10 @@ An installation carries the same-version copies of all three: read them with
   adapter.
 - Atomic persistence, task-level concurrency control, interruption recovery,
   execution logs, and lock cleanup.
-- Optional local run reports, off by default: ww's own assessment of each run
-  (`debug.collect`), published to ww's GitHub issues only on the operator's
-  confirmation, and feedback on the workflow's composition (`feedback.collect`).
+- Optional local run reports, off by default: a debug report about ww itself
+  (`debug.collect`), written only on the operator's yes, in placeholders, for
+  them to hand on themselves, and feedback on the workflow's composition
+  (`feedback.collect`).
 
 ## Designing a workflow
 
@@ -452,9 +453,7 @@ session, `--description` takes the task in one short line, and the optional
 ww's own workflows are not listed there: it points at `ww workflows`, the
 catalog of every workflow. It lists no task itself: the operator names the
 task to continue, and `ww tasks` lists them (see [List tasks](#list-tasks)).
-Only a task whose state ww cannot read is named, under "Unreadable tasks"
-(`unreadable_tasks` in the JSON), so the operator sees state ww cannot work
-with. The Rules suggestion is not part of the Markdown; `rules_notice` in the JSON and the
+The Rules suggestion is not part of the Markdown; `rules_notice` in the JSON and the
 first page of `start` carry it, see
 [How a rule becomes a check](#how-a-rule-becomes-a-check). The JSON keeps every
 field, including the built-in catalogs, the roles and the guidance texts, which
@@ -469,18 +468,15 @@ configured definition, such as a built-in that no configuration file defines;
 one that a file does define reports that file.
 
 A task whose state ww cannot read, such as one a newer ww wrote at a schema
-this build does not read yet, does not break `discover`. It is listed
-under "Unreadable tasks" with the error, and `unreadable_tasks` in the JSON
-carries each `task_id` and `reason`. Other tasks and new work are unaffected;
-commands addressing that task keep failing with the same error, and whether to
-repair, reset, or delete its directory is the operator's decision.
+this build does not read yet, does not break `discover`, and `discover` does
+not mention it: other tasks and new work are unaffected, and `ww tasks` names
+it. A command addressing that task fails with the error and what to do about
+it:
 
-```markdown
-## Unreadable tasks
-
-- `TASK-20` — invalid task state .ww/tasks/TASK-20/state.json: task state written by ww 1.2.0 (schema 2); this ww reads up to schema 1: upgrade ww
-
-Other tasks and new work are unaffected. Commands addressing these tasks fail with the error shown; ask the operator, whose choice it is to repair, reset, or delete each task directory.
+```console
+$ ./ww status TASK-20
+ww error: invalid task state .ww/tasks/TASK-20/state.json: task state written by ww 1.2.0 (schema 2); this ww reads up to schema 1: upgrade ww
+ww cannot read this task; other tasks and new work are unaffected. Ask the operator, whose choice it is to repair, reset, or delete the task's directory; do not edit its state yourself.
 ```
 
 Set `"runtime": "auto"` in `ww.json` to make `auto` the runtime
@@ -1214,7 +1210,7 @@ for one of them.
 | `ww-learn-project` | `ww-learn-project` | Learns the repository: what it is for, and how its work is organised. It reads an existing `project.md` first, so a rerun refreshes it. It starts from [`ww inspect`](#inspect-the-project)'s profile and reads only what the profile cannot see, such as what `AGENTS.md` allows and what the pull request template demands. First the setup facts, each with its evidence or "not found": the default and integration branches and the branch patterns in use, merge or rebase, required pull requests, the test, lint, type check, format and build commands as exact argument lists, how and where those commands run (on the host or through a container exec, virtual environment or task runner, given as an exact argument list, and whether each worktree has its own environment), the tracker's key format as a `task_format` candidate, the commit convention as a `commit_format` candidate, CI gates and releases, the workflows and conventions already in use, and what agents may already do. Then agent tooling, infrastructure and stack, other conventions, and recurring pitfalls, starting from the profile's fix commits and adding review comments where `gh`, `glab` or a tracker is signed in, each as a candidate rule with its evidence and, where a command could verify it, a check. `project.md` keeps the trimmed profile as its "Profile" section, above "Setup facts". Changes no project file but `project.md`. |
 | `ww-suggest` | `ww-suggest` | Gathers the setup facts from `project.md`, running `ww inspect` when it has no profile, and reads the [specification](specification.md), this guide and the [examples](examples.md) for what a setup can be made of. In the guided path it asks a few process questions: what is painful, what outcome would help, where the operator wants to be involved and what may run automatically, skipping what the project already answers. Then it designs a minimal setup with the operator in one set of questions, proposes it in full, with the step features each kind of work calls for (an `items` step for cases, interactive steps and the operator page for what the operator performs, a document or item fields for a template such as a test case, an ordinary step with a clear completion condition), shows it with `setup apply --dry-run`'s list of changes, walks through a realistic task, and places it on confirmation; see below. It follows one method per proposed workflow: trigger, result and operator involvement; the smallest structure; concise YAML with a walkthrough and a failure path; validation with the compiled plan inspected; then apply. Commands come from repository evidence, never guessed. |
 | `ww-refresh` | `ww-learn-project` | Runs the project learning again; see below. |
-| `ww-wizard` | — | Shapes the setup with the operator: asks which of four branches (create a workflow, change an existing workflow, create or improve rules, choose an approach) unless the request says, adapts the depth of its questions, reads the `ww docs` sections, challenges needless complexity with a simpler alternative, drafts, validates with `--dry-run --inspect`, and places the change with `setup apply` or, for an existing workflow, `setup update` at the level `discover` reports. Rule work goes to the rules skills. |
+| `ww-wizard` | — | Shapes the setup with the operator: asks which of four branches (create a workflow, change an existing workflow, create or improve rules, choose an approach) unless the request says, adapts the depth of its questions, reads the `ww docs` sections, challenges needless complexity with a simpler alternative, drafts, validates with `--dry-run --inspect`, and places the change with `setup apply` or, for an existing workflow, `setup update` at the level `discover` reports; after a workflow change it suggests [`export-skills`](#exporting-workflows-as-skills), run on the operator's confirmation. Rule work goes to the rules skills. |
 | `ww-solve` | `ww-solve` | Listens to a problem, proposes the smallest change that addresses it, using the step features that fit the kind of work, and applies it for the operator or the team on confirmation. |
 | `ww-rules-from-artifacts` | `ww-rules-from-artifacts` | Reads the artifacts of chosen steps across recent tasks and proposes rules from the lessons that recur, added with `rules add` on confirmation. |
 | `ww-scriptize` | `ww-scriptize-rules` | Turns every rule with no check yet into checks for the whole project: collects the `unscriptized` rules and groups them into the fewest checks, agrees them with the operator in one conversation, builds and proves them (each check reads the step's changed files from `WW_STEP_CHANGED_FILES` and examines only those, never a diff against a base branch or the whole repository; the proof is a deliberate violation, failing with the variable naming that file and passing with it naming a clean one, then a sample of real files, with real violations reported and a baseline offered), previews each `rules convert` and `rules decline` with `--dry-run` in a second conversation, and records the approved ones in a step of its own after it. It automatically creates a branch from `extensions.ww/git.base_branches.default`, which must be configured, and follows ww/git worktree settings, so its tool installs and configuration land on a branch of their own. The store it records into, `ww-rule-automation.json`, is in the main checkout: commit it there with, or right after, merging the run's branch; until then `is-git-clean` refuses the next task. |
@@ -1378,20 +1374,48 @@ branch that mention the task ID. `ww status FOOBAR-12345` lists every entry
 with its short SHAs. See the
 [specification](specification.md#direct-work) for the storage.
 
-The agent decides how a request is carried out in this order:
+The agent decides how a request is carried out by the first rule that fits;
+only the rule for new work that matches a workflow asks you anything:
 
-1. The request names a ticket or clearly matches a configured workflow's
-   description, and is more than a small change: the agent proposes that
-   workflow and offers the alternative in the same choice, "run `<workflow>`"
-   or "just do it, register afterwards".
-2. Otherwise it works directly, asking nothing, and runs `record` when done.
-3. It judges each prompt on its own. A series of small requests stays a
-   series of direct-work entries; they are never promoted into a workflow
-   because they add up.
-4. It asks only when the choice is genuinely ambiguous, and never again on a
-   task once the operator chose direct work.
-5. If `record` fails or is forgotten, ww reconciles on the next manager page
-   (`instruction --role manager`), so the agent does not retry endlessly.
+1. Read-only work needs no task.
+2. The operator named a workflow, or said to just do it: the agent does that.
+3. A request on a task with an open run continues that run.
+4. Once this session has done direct work, every later change in it is
+   direct work too.
+5. A follow-up on a task whose workflow run has finished (a fix, adjustment or
+   addition to what it produced, asked for in the same conversation or naming
+   that task) is direct work on that task, whose ID the commit messages name.
+6. A small change is direct work, even when it names a ticket or matches a
+   workflow.
+7. A new request that names a ticket or clearly matches a configured
+   workflow's description: the agent asks once, in one short question,
+   whether to run that workflow or just do it.
+8. Anything else is direct work.
+
+The agent asks only when the request is genuinely ambiguous between these
+rules, and never turns direct work into a workflow because small requests add
+up. If `record` fails or is forgotten, ww reconciles on the next manager page
+(`instruction --role manager`), so the agent does not retry endlessly.
+
+When the direct work looks finished (you say so, move on to commit or push, or
+change topic), the agent offers what could usefully follow it, such as a
+check, a review, tests or a pull request, in one question, checks before
+publishing. It picks from the workflows `discover` lists, the handlers
+`ww discover --handlers` lists and its own skills, judging by their
+descriptions what fits the change, and offers nothing when nothing does. It runs that command at most once
+per session and does not offer again until there is new direct work.
+
+```console
+$ ./ww discover --handlers
+- `run-tests` (agent) — Run the whole suite and fix every failing test.
+- `create-pull-request` (command) — gh pr create --fill
+```
+
+Each handler takes one line: its kind (`agent`, `command`, `extension` or
+`group`) and the first sentence of its description, or its command when it has
+none, cut at 100 characters. A handler with neither is left out, as are
+handoffs and child runs. `ww discover --handlers <name>` shows one handler in
+full. A handler you choose is carried out as direct work on the same task.
 
 `discover` states these rules under "Direct work", and the agent instructions
 repeat them. Direct work is only for a change to files: questions,
@@ -1399,6 +1423,42 @@ explanations, reviews, investigations, status checks and other read-only work
 never go through ww at all. The agent answers them without the ww skill and
 without a task, and a conversation that begins as a question turns to ww only
 once it reaches a change.
+
+**Registered by the session.** With ww's hooks installed (`ww hook install
+--agent <agent>`), the agent need not register direct work at all: it chats,
+edits and commits, and ww keeps the record. `session-start` notes where the
+session began, its repository and commit, and `stop`, after every turn,
+registers the commits the session made since as `session` entries,
+summarised by their subjects. The session line tells the agent so: "ww
+registers this session's commits as direct work by itself."
+
+A commit counts as the session's only when it is on the session's branch
+since the last check (first parent, so a merge brings in none of the merged
+branch's commits), the local git user committed it and wrote it since the
+last check (an amend, a rebase or a cherry-pick keeps the author date of the
+work it rewrites, so nothing is registered twice, and a pull brings in other
+people's commits, which stay out), ww does not know it already, and no
+workflow run was working in the same repository when it was made. A run left
+open counts for twelve hours after its last change. In doubt nothing is
+registered, and `record` or reconciliation still can.
+
+A commit whose message names the ID of a task ww holds goes to that task, and
+the session follows it there; the others go to the session's task: the one
+the agent's own `record` put a session commit on, or else one ww assigns on
+the first commit, claimed under the task's lock as `start` claims one. So
+`FOO-7: Fix the follow-up` lands on `FOO-7` with no `record` at all.
+
+Where registration cannot work, the session line says nothing about it and
+the agent registers with `record` as before: without a session ID, outside a
+git checkout, without a git `user.email`, where task IDs are explicit, and
+where ww is disabled or used only on request. Uncommitted work is not
+registered. Two sessions working in the same checkout cannot be told apart
+by git and may register each other's commits; give each its own worktree.
+Session records nothing has touched for a month are removed. Commits made
+in a task's worktree are registered on that task too: `stop` notices every
+task branch that moved since the last check and registers its new commits,
+those made since the session began, by the same branch-range search
+`record` uses.
 
 **Reconciliation.** When the manager of a task asks for its page
 (`instruction --role manager`), ww first looks for commits it had not seen,
@@ -1430,6 +1490,32 @@ step:
 | Several tasks | Ask the operator which one, through the agent's own choice menu, the same mechanism as an interactive step's [choices](#interactive-steps). |
 | No task | The reference names a new task, `FOOBAR-99` for `99`: work directly, then record on it. `record` creates it; nothing is asked. |
 | No reference | ww assigns an ID from `task_format` and prints the `record` command; under `"task_format": "explicit"` the agent uses the ticket key in place of `<task-id>`. |
+
+**Where to work.** Where ww/git keeps task branches (`separate_branch` or
+`worktrees`), direct work respects them as workflows do, and `lookup` says
+where the task's work happens:
+
+- the checkout is already on the task's recorded branch: work here;
+- the task has a worktree (a workflow's, or one opened before): work there;
+- neither: the agent asks you, in one short question, whether to open a
+  branch and worktree for it. On yes it runs the command `lookup` prints,
+  which runs ww/git's `start-task-branch` and `create-worktree` exactly as a
+  workflow's first steps do (the same branch format, base branch, worktree
+  directory and name), and works where it says; on no, it works in the
+  current checkout.
+
+```console
+$ ./ww extension ww/git open-task-workspace TASK-62
+created feature/task-62 from dev
+worktree for feature/task-62 at …/ww-worktrees/TASK-62 — do this task's work there
+Work on TASK-62 in …/ww-worktrees/TASK-62, on branch feature/task-62.
+```
+
+An optional second argument names the workflow whose branch format and base
+branch apply, such as `hotfix`. `lookup` also shows the commit format ww/git
+uses, `TASK-62: <message>`. The rest of the task's work stays there, and with
+ww's hooks installed its commits are registered from the task's branch
+wherever the worktree is.
 
 A project that still lists `catchall` under `workflows` in `ww.json`, from
 before it was replaced by direct work, is not broken: the entry is ignored and
@@ -1875,8 +1961,8 @@ which you move past with `ww next <task> --force --reason "..."`.
 In agbox's shared mode a sandbox writes this checkout, `.ww` included, so
 anything ww runs here may come from it. Saying so in `ww.local.json` makes
 every command warn, and can refuse the commands that run handlers, hooks or
-checks (`start`, `next`, `complete`, `check`, `fail`, `start-child`,
-`launch`, `adopt`):
+checks (`start`, `run`, `next`, `complete`, `check`, `fail`, `start-child`,
+`launch`, `adopt`, `rules run`):
 
 ```json
 {"sandbox": {"mode": "shared", "refuse_actions": true}}
@@ -2709,7 +2795,7 @@ facts in `handoff_block`. The `single` runtime has no block.
 
 ### Confirmations
 
-`next --retry`, `next --force`, a `next --replan` that reruns finished steps,
+`next --retry`, `next --force`, `next --skip`, a `next --replan` that reruns finished steps,
 `rules prune`, `rules revoke`, `rules convert` and `rules decline` ask the
 operator to confirm, because they can repeat an external effect, skip work,
 record a command that will run from then on, or change the shared
@@ -3423,7 +3509,7 @@ workflows:
   of the project. A `scope` step therefore carries no rules of its own, and
   a rule its selection left out stays out.
 
-ww ships one such workflow, `ww-check-rules` (`restartable`): a `scope`
+ww ships one such workflow, `ww-check-rules`: a `scope`
 step works out from the request which rules and which files, if not the
 branch, to check, and a `check` step with `rules: ["*"]` reads the code
 while ww runs the checks and the verifiers judge the rest. Start it as any
@@ -3434,6 +3520,41 @@ ww start TASK-7 --workflow ww-check-rules --agent claudecode \
   --requirements "Check src/billing against the architecture rules." \
   --description "Check src/billing against the rules"
 ```
+
+### Running rules without a workflow
+
+`ww rules run [<group>...]` applies rule groups to the code at once, with no
+task and nothing recorded: every group when none is named. It checks what
+`ww-check-rules` would: the branch's changes since it forked from its base
+(the `ww/git` `base_branches` default), committed and uncommitted together,
+in the checkout or worktree it is run from, or with `--files <glob>`
+(repeatable) the existing files matching it, each whole. The rules are
+planned and resolved as that workflow's `check` step does, even where the
+project switched it off: each rule's own check runs, and so does a check
+`ww-scriptize` converted its wording into, once for all the rules it
+covers. Scoped rules apply only to the files they select.
+
+```console
+$ ./ww rules run privacy
+# Rules: `privacy`
+
+Applied to the branch's changes since it forked from `dev`, committed and uncommitted.
+...
+- `privacy/no-personal-data` — failed
+...
+## Result
+
+1 check failed. Nothing was changed: report the violations to the operator, who decides how to fix them.
+```
+
+A rule with no check, or whose check cannot run here (an unavailable one,
+such as a missing tool), is listed under "Rules for you to judge" with its
+text and the files it applies to: the agent that ran the command judges it
+and reports each violation as `file:line — what`. That is the agent's own
+reading, not an independent verifier's; for that, run `ww-check-rules`.
+Nothing is changed or fixed: the operator decides what to do with the
+findings. The command exits 1 when a check failed, and `--json` gives the
+files, every check's outcome and the rules to judge.
 
 ### How a rule becomes a check
 
@@ -3781,7 +3902,9 @@ the agent's own hooks, installed with `ww hook`, are
 [agent hooks](#agent-hooks). Workflow hooks share the same handler syntax. Global hooks can filter with `workflows`
 and, for step lifecycle phases, `steps`; workflow hooks can filter step lifecycle
 phases with `steps`; step hooks cannot use either filter. The workflow boundary
-positions are `before_start_workflow` and `before_complete_workflow`. They run
+positions are `before_start_workflow`, `before_complete_workflow` and
+`before_abandon_workflow`, the last run only when a later start abandons the
+run (see [Execute a workflow](#execute-a-workflow)). They run
 once in global → workflow order, cannot use `steps`, and cannot be declared at
 step scope. Step lifecycle positions are `before_start`,
 `before_complete`, and `after_complete`, and run in global → workflow → step
@@ -5131,6 +5254,77 @@ A project cannot provide a second `ww/git`; duplicate extension IDs are an
 error. A handler is one unit of work: a retry re-runs the whole thing, so write
 handlers that tolerate that.
 
+## Run an automated workflow from the terminal
+
+`./ww run <workflow>` executes a workflow that ww can perform from start to
+finish. For example, this workflow checks a release and packages it.
+
+```yaml
+workflows:
+  - name: release
+    steps:
+      - check: ~
+        argv: [make, check]
+      - package: ~
+        argv: [make, package]
+```
+
+```console
+./ww run release
+```
+
+Before executing the first hook or creating the task, ww checks every item in
+the resolved plan. That includes inherited hooks, members of handler groups,
+failure policies, and the target of a static workflow handoff. A prompt, an
+assessment, a judged rule, a repair that needs an agent, or a handler that
+requests a value makes the workflow ineligible. Values produced by commands
+are fine. A dynamic handoff target cannot be checked in advance. A refusal
+names the offending item and directs you to `ww start`.
+
+ww allocates the task ID and records the agent as `custom:terminal-invoked`.
+The workflow name becomes the task description and the default requirements for
+this example are `Run workflow release.` To record a particular purpose, pass
+`--description` and `--requirements`. Use `--project` to select a configured
+project and repeat `--mode` to select modes.
+
+On success, ww writes the summary artifact, prints the task ID, and exits
+with status zero. `ww status <task>` and `ww artifacts <task>` show the
+ordinary run records. A failed handler leaves its task open and returns
+a nonzero exit status with the failure and recovery commands. Fix the cause
+and run the printed retry command to continue that task. The printed force
+command skips the failed handler when you explicitly choose to do so.
+Use `--json` to read the completion or stopped instruction programmatically.
+
+Add `--verbose` (`-v`) to watch what ww does while the workflow runs. Each
+line goes to standard error as it happens, prefixed `ww: `, so `--json` output
+on standard output stays parseable. It covers:
+
+- the plan ww checked, item by item, and any handoff target it checked
+- each item it runs, with its kind and attempt
+- each command, with its directory and the names of the variables the action
+  adds; values are left out because they may be secret
+- each command's exit status, duration and whole output, every line marked
+  `stdout|` or `stderr|`
+- each extension handler call with its arguments
+- each retry ww makes by itself, each failure, and the values an item
+  produced
+- each state the task reaches, and the recording of the workflow summary
+
+```console
+$ ./ww run release --verbose
+ww: starting release as custom:terminal-invoked
+ww: checking that every item of release is automated
+ww: plan release: 4 item(s), all automated
+...
+ww: run release/check (step, check): cli, attempt 1
+ww:   command 1 (attempt 1): make check
+ww:     in /path/to/project
+ww:     exit status 0 after 3.12s
+ww:     stdout| all checks passed
+ww:   completed release/check (step, check)
+...
+```
+
 ## Execute a workflow
 
 ```console
@@ -5149,14 +5343,41 @@ ww-agentic-workflows metadata --project
 ```
 
 A task has at most one open run. Starting a workflow on a task whose last
-run is unfinished, failed included, is refused until that run finishes or
-the task is reset, unless the workflow is declared `restartable`: then the
-new start abandons the unfinished run of the same workflow and opens a new
-one, and the abandoned run stays readable in the task's history with its
-items, artifacts, and interactions. This is the natural setting for a
-workflow that is run round after round, such as manual testing over shared
-items. An unfinished run of a different workflow is never abandoned this
-way.
+run is unfinished, failed included, is refused and names that run, so a
+repeated or retried start never throws one away. When you ask to replace it,
+the agent starts again with `--abandon-open-run`: the old run is abandoned,
+whatever its workflow, and stays readable in the task's history with its
+items, artifacts and interactions, and the new run opens.
+
+Before it closes the old run, ww does two things:
+
+- **Uncommitted changes stop the start.** If the old run's workspace has
+  uncommitted changes, the start is refused and lists them. The agent asks
+  you whether to commit them on the current branch, set them aside, discard
+  them or keep them for the new run, does what you choose, and starts again
+  (`--keep-uncommitted` when you keep them).
+- **The run's `before_abandon_workflow` hooks run**, such as returning to the
+  base branch or removing the task's worktree:
+
+  ```yaml
+  hooks:
+    before_abandon_workflow:
+      - ext/ww/git/handlers:return-to-base-branch: ~
+  ```
+
+  They must be automatic (commands or extension handlers), since no agent is
+  there to answer them. If one fails, the old run stays open on it and the
+  start is refused; once you decide, `next <task> --retry` runs it again or
+  `next <task> --force --reason "..."` skips it, and the start can be made
+  again.
+
+When ww collects debug info or workflow feedback, the old run also asks for
+it before it closes, as a finished run would: the start shows that page
+instead of starting, and once it is answered the start is made again (see
+[Collecting debug info and workflow feedback](#collecting-debug-info-and-workflow-feedback)).
+
+The new run reuses the task's branch when its workflow names the same one,
+so it can pick up where the old run stopped.
 
 In the `single` runtime one session does every step, so a completion opens
 the next agent step itself and prints that step's page: the `next` it would
@@ -5176,6 +5397,26 @@ forceful transition.
 ```console
 ww-agentic-workflows next TASK-123 --force --reason "Resolved manually" --role manager
 # confirmation: Proceed with force? [y/N]
+```
+
+`next --skip --reason "<reason>"` passes over the current item whatever its
+state, after the same kind of confirmation (`Skip it? [y/N]`, or `--yes` once
+the operator agreed). A step goes together with the rest of its own work:
+its completion hooks, its substeps and its assessment, so no outcome is asked
+and no goto is taken; a hook, such as a step's `before_start`, goes alone.
+`--artifact "<result>"` records a result for the skipped item, which later
+steps read as if its worker had written it. This is how a run that broke or
+froze is replaced without redoing finished work: start a new run with
+`start --abandon-open-run`, then skip each step the earlier run finished, one
+`next --skip` at a time, passing that step's artifact from the earlier run.
+A skip ends the step's open assignment, so a worker still holding its token
+can no longer act, and prints the page for the next item without beginning
+it; a plain `next` then goes on.
+
+```console
+ww-agentic-workflows next TASK-123 --skip --reason "Designed in the abandoned run" \
+  --artifact "$(cat .ww/tasks/TASK-123/runs/01-task/steps/02-design.md)" --role manager
+# confirmation: Skip it? [y/N]
 ```
 
 Runtime and execution metadata are retained in task instructions. Under
@@ -5388,7 +5629,9 @@ through the ordinary input request, which shows what it was given last time,
 so a wrong value is corrected and a right one repeated. `next --force` checks the task state before
 it asks for confirmation, and its prompt states what the force will do; a task
 that is neither failed nor interrupted is refused
-without a prompt.
+without a prompt. `next --retry` checks first in the same way: a task with no
+failed item and no interrupted automatic handler is refused with "task has no
+interrupted automatic handler" before any confirmation is asked.
 
 `status TASK-123` is a quick current-state check: it reports only the task ID,
 workflow, current step and step state, runtime, and agent/model/reasoning.
@@ -5631,6 +5874,38 @@ in your agents' permissions is shown the first time only (and again under
 `ww.yaml` defines no workflow. The documentation links and
 the closing next step, the `ww-setup` skill, are always shown.
 
+## Exporting workflows as skills
+
+`ww export-skills` writes one skill per workflow, named `ww-start-<workflow>`
+(`ww-start-feature`, `ww-start-hotfix`), so an agent can start a workflow
+with `/ww-start-feature` like any skill. It exports the workflows `discover`
+lists, leaving out ww's own and `manual` ones, into the same agent directories
+`init` installed ww's skills into: those remembered in
+`.ww/init-choices.json`, and any holding the `ww` skill. Without any, it asks
+to run `init` first.
+
+Each skill only says how to start its workflow: the `ww start` command with
+the workflow, the directory's agent (`--agent claudecode` in `.claude`, a
+`<agent>` to fill in under the shared `.agents`), `--runtime auto` when the
+workflow requests specific workers, and placeholders for the requirements and
+description; ww's pages say everything after that. A name becomes lowercase
+letters, digits and hyphens.
+
+```text
+$ ./ww export-skills
+Wrote .claude/skills/ww-start-feature/SKILL.md
+Unchanged .claude/skills/ww-start-hotfix/SKILL.md
+Removed .claude/skills/ww-start-old/SKILL.md (its workflow is gone)
+```
+
+The skills are generated and not meant to be edited: each says so, and
+carries a marker comment. Run the command again after changing workflows: it
+rewrites a generated skill that changed, leaves an identical one alone, and
+removes a generated skill whose workflow is gone. A file at a skill's place
+without the marker, such as one written by hand, is kept and reported, never
+overwritten. The `ww-wizard` skill suggests the export after it creates,
+renames or removes a workflow, and runs it once the operator confirms.
+
 ## Agents
 
 The agent a task is started for (`--agent`) decides how ww talks to it: where
@@ -5788,7 +6063,7 @@ Each agent's headless settings live under `agents.<name>.headless` in
 | Setting | Meaning |
 | --- | --- |
 | `binary` | The program's path, or a name looked up on `PATH`. Default: `claude`, `codex`, `cursor-agent`. |
-| `permissions` | What the agent may do unasked: `read-only`, `edit` (default) or `full`. Claude Code: `read-only` allows reading, searching and `./ww`; `edit` accepts file edits and allows `./ww`; `full` bypasses its permission checks. Codex: `edit` is its workspace-write sandbox with ww's state directory writable; `full` is no sandbox. Cursor: `edit` is its default; `full` adds `--force`. Codex and Cursor offer no `read-only`: their worker could not record its result. |
+| `permissions` | What the agent may do unasked: `read-only`, `edit` (default) or `full`. Claude Code: `read-only` allows reading, searching and `./ww`; `edit` accepts file edits and allows `./ww`; `full` bypasses its permission checks. Codex: `edit` is its workspace-write sandbox with ww's state directory writable and, in a worktree, what a commit writes in the repository's Git directory (objects, refs, reflogs and the worktree's own directory), never its hooks or config; `full` is no sandbox. Cursor: `edit` is its default; `full` adds `--force`. Codex and Cursor offer no `read-only`: their worker could not record its result. |
 | `timeout_minutes`, `idle_timeout_minutes` | How long a run may last, and how long it may print nothing. |
 | `max_parallel` | How many runs of this agent may go at once, across the project's tasks. Further runs wait as queued; `ww wait` starts them as room frees up. |
 | `fallback_model` | The model to fall back to when the chosen one is overloaded. Claude Code only. |
@@ -6200,22 +6475,21 @@ independent of that suggestion setting.
 
 ## Collecting debug info and workflow feedback
 
-Two optional modes in `ww.json`, both off by default, make the built-in
-workflow summary ask the agent for an assessment at the end of every run and
-keep it on the operator's machine as one record per run:
+Two optional modes in `ww.json`, both off by default, have the end of every
+run, completed or abandoned, look back at it; what they keep stays on the
+operator's machine:
 
 ```json
 {
-  "debug": {"collect": true, "report": true},
+  "debug": {"collect": true},
   "feedback": {"collect": true}
 }
 ```
 
-- `debug.collect` collects **debug info about ww itself**: how the tool, its
-  pages, commands and handlers behaved during the run. The record holds two
-  arrays, `errors` (errors, bugs and blockers ww caused, first) and
-  `inconveniences` (an assessment of ww's usability), and is kept under
-  `.ww/debug/`.
+- `debug.collect` offers a **debug report about ww itself**, written only when
+  the operator says yes: one Markdown file under `.ww/debug/` describing an
+  error, bug, blocker or inconvenience ww caused, for the operator to hand to
+  ww's developers themselves.
 - `feedback.collect` collects **feedback about the workflow**: how well the
   workflow that ran was composed and how effective it was. Its two arrays are
   `problems` (application or code bugs met while the workflow ran) and
@@ -6224,107 +6498,165 @@ keep it on the operator's machine as one record per run:
   is kept under `.ww/feedback/`, apart from the feedback-learning store
   `.ww/feedback.json`.
 
-Each answer is a value to supply at `complete`, a JSON array of objects with
-`summary`, `detail` and `step` (a bare string counts as a summary; `[]` when
-there is nothing to say); a malformed array is refused at `complete`, so it
-comes back to the agent instead of into a record. The workflow feedback is
-asked on the summary step's page, beside `summary`. The debug questions have
-a ww-generated item of their own, `assess-ww`, compiled right before the
-summary with `role: manager`: under `auto` the manager answers them in its
-own session, since it is the manager that met ww's pages, commands and
-refusals across the run, and the summary follows in the same assignment;
-under `single` the one session answers them like every other item. The
-page asks, one line each, which ww commands errored or were refused, which
-pages misled or lacked a needed command, which steps were retried or forced
-past, whether ww's state was edited by hand, and which rounds were wasted on
-ww; it lists the events ww already observed for the run so the agent adds
-what they miss rather than repeating them, and it repeats the rule that only
-ww's behaviour is described: no project name, path, ticket key, code, commit
-message or user name.
-
-Once the run completes, ww writes the record: the workflow's name, the time,
-the run ID, the agent, runtime and modes, the ww version with the plan and
-task-state schema versions, the workflow's *shape* and the two arrays. A
-record holds ww-related data only. It stores no task ID: its ID is a short
-SHA-256 digest of the task ID and the run, such as `05d1ca4b1083--01-task`
-(`debug list` names them). The shape is a structural digest of the compiled
-plan, never the text of `ww.yaml`: the workflow name, each item's name, step,
-phase, source, kind, owner and role, registered handler, items and
-children markers and rule and check counts, plus the counts of items, steps
-and hooks; descriptions, prompts, artifacts, requirements, rule texts, commit
-messages and transcripts never enter a record. Every string that reaches a
-record, the agent's answers, ww's own events and the operator's notes, passes
-one redaction: the task and run IDs become `<task>` and `<run>`, file paths
-(a token with a slash or a known extension) `<path>`, single-, double- and
-backtick-quoted values `<value>`, email addresses `<email>` and Jira-like keys
-such as `PROJ-123` `<ticket>`. ww's own message structure stays, including a
-backticked ww command, which is redacted inside instead.
-
 The agent is told about the collection exactly once: the first page of a run
-asks it to say that ww collects debug info or feedback at the end of the run,
-that it stays on this machine, and where. The collection itself is silent
-until the end of the run. Nothing is ever sent by itself.
+asks it to say that it will be asked at the end of the run, that a debug
+report is written only on a yes, that it stays on this machine, and where.
+The collection itself is silent until the end of the run. ww sends nothing
+anywhere: there is no GitHub integration and no command that publishes a
+report. An older `ww.json` that still sets `debug.report` keeps loading: the
+`debug-report` configuration migration drops the switch (see `ww docs
+upgrade#settings-key-debug-report`), and `ww migrate --apply` removes it from
+the file.
 
-A debug record also carries an `events` array, apart from the agent's two
-arrays, with what ww itself observed while `debug.collect` was on: a `fail`
-(on a task or on an identity request, with the error), a `next --force` with
-what it forced and the operator's reason, a `dispute`, and every stop for the
+### Asking for a debug report
+
+With `debug.collect` on, a ww-generated item, `assess-ww`, is compiled right
+before the workflow summary with `role: manager`: under `auto` the manager
+performs it in its own session, since it is the manager that met ww's pages,
+commands and refusals across the run; under `single` the one session performs
+it like every other item. Its page asks the agent to look back over the whole
+run for anything about ww itself worth reporting: an error, a bug, a blocker,
+an inconvenience, or one of the events ww observed (below). It supplies one
+value, `debug_report`:
+
+- `none` when there is nothing worth reporting, without asking anyone;
+- otherwise the agent asks the operator whether to write a report, saying in
+  one or two sentences what it would cover, and waits for the answer (with
+  the host's choice tool when there is one). Only a yes writes a report; after
+  a no, a dismissal or no answer it supplies `none`, and nothing is written.
+- On a yes, `debug_report` is a JSON object: `title` (one line naming the
+  problem), `errors` (the exact ww error messages seen), `commands` (the ww
+  commands and operations that led to it, in order), `actual` and `expected`
+  (what happened and what should have), and optionally `details` (anything
+  else that helps reproduce it). A malformed value is refused at `complete`,
+  so it comes back to the agent instead of into a report.
+
+**A report never reveals the project.** The page, and the `ww-debug-report`
+skill, put this rule first: no real workflow, step, handler, rule, mode or
+task name, no description, requirement, prompt, path, code, commit message,
+ticket key or person. Every such name is replaced by a neutral placeholder,
+used consistently within the report: workflows become `workflow-a`,
+`workflow-b`; steps `step-1`, `step-2`; hooks and handlers `handler-1`;
+rules `rule-1`; modes `mode-1`; ww's own names (`./ww` commands, `ww-…`
+workflows, `init`, `assess-ww`, `update-workflow-summary`) stay. The page,
+which is local, lists each of the run's names beside its placeholder, so the
+agent describes the bug in those terms alone. ww then makes sure anyway: it
+replaces every name it knows in the agent's text with its placeholder, and
+redacts what is left: the task and run IDs become `<task>` and `<run>`, file
+paths (a token with a slash or a known extension) `<path>`, single-, double-
+and backtick-quoted values `<value>` (a quoted placeholder stays), email
+addresses `<email>` and Jira-like keys such as `PROJ-123` `<ticket>`. That
+redaction is a safety net, not a licence.
+
+A run that a new start abandons is asked the same, before it closes (see
+[Execute a workflow](#execute-a-workflow)): after its `before_abandon_workflow`
+hooks, `assess-ww` when debug info is collected and
+`assess-abandoned-workflow`, which asks for the workflow feedback the summary
+would have, when feedback is collected, both `role: manager`. The start shows
+the first of them instead of starting, with a notice that the run is being
+abandoned; once they are answered the run is abandoned, its report and record
+are written as a finished run's are, and the same `start` is made again. With
+collection off, nothing is asked.
+
+### What a report holds
+
+A report is one Markdown file, `.ww/debug/<id>.md`. Its ID is a short SHA-256
+digest of the task ID and the run's number, such as `05d1ca4b1083--01`, so
+neither the task nor the workflow is in its name. It holds:
+
+- the title, and a table of facts: the ww version, runtime, agent, how the
+  run ended (`completed` or `abandoned`), its modes (as placeholders) and the
+  plan and task-state schema versions;
+- **Errors seen**: the exact messages, in a code block;
+- **ww commands and operations, in order**;
+- **Actual result** and **Expected result**;
+- **Workflow structure**: the compiled plan's shape in placeholders, never the
+  text of `ww.yaml`: the counts of items, steps and hooks, then each item's
+  placeholder, step, phase, kind, owner and role, handler, items and children
+  markers, whether it is interactive, and its rule and check counts;
+- **Events ww observed**, below; **Other details**, when given; and
+  **Operator notes**, once the operator adds one.
+
+The file's first line is an HTML comment with its metadata (ID, date, title
+and the sensitivity check's state); `debug show` leaves it out.
+
+A debug record an earlier ww wrote as JSON (`.ww/debug/<id>.json`) keeps
+working: the first `debug list` or `debug show` converts it to a report of
+the same ID, its names made placeholders by its own shape, and removes the
+JSON file.
+
+### Events ww observes
+
+While `debug.collect` is on, ww keeps what it observes itself: a `fail` (on a
+task or on an identity request, with the error), a `next --force` with what
+it forced and the operator's reason, a `dispute`, and every stop for the
 operator (the `operator_reason` and the error, once per stop, not on every
 reading of the page). Each event has `at`, `source` (`ww`, or `operator` for
-a note) and `summary`, plus `detail`. Events wait under
-`.ww/debug/pending/` until the run completes, when the record takes them
-over; the events of an identity request go to the record of the task the
-request bound.
+a note) and `summary`, plus `detail`. Events wait under `.ww/debug/pending/`
+until the run ends; the `assess-ww` page lists them so the agent counts them,
+and a report takes them, in placeholders and redacted. When the operator
+wants no report, they are dropped. The events of an identity request go to
+the task the request bound.
+
+### The sensitivity check
+
+Under the `auto` runtime, a written report waits for its sensitivity check.
+The workflow-complete page names the report and has the manager start ww's
+built-in `ww-check-debug-report` workflow, whose `review` step goes to a
+separate worker on the cheapest model (`model: cheapest`) with low reasoning:
+
+```console
+./ww start --workflow ww-check-debug-report --agent claudecode --runtime auto \
+  --requirements "Check the debug report 05d1ca4b1083--01 for sensitive or project-identifying content." \
+  --description "Check debug report 05d1ca4b1083--01" --role manager
+```
+
+The worker reads the report and looks for anything that reveals the project
+or a person: a real name instead of a placeholder, a description, path, code,
+commit message, ticket key, URL, email, name or secret. It records its
+verdict with `ww debug flag`: a warning stating what may not be shared,
+naming the section and the kind of content without quoting it, or a clean
+pass. A flagged report shows its warning in `debug list` and at the top of
+`debug show`. The workflow is `readonly` and `manual`: it creates no branch,
+worktree or commit, `discover` does not list it, and its own runs are never
+asked for a debug report. The `single` runtime has no such check: its reports
+are listed as having none.
+
+### The commands
 
 ```console
 ./ww debug list
-./ww debug show 05d1ca4b1083--01-task
+./ww debug show 05d1ca4b1083--01
+./ww debug show 05d1ca4b1083--01 --path
 ./ww debug note TASK-42 --summary "The fix page named the wrong step" --detail "..."
+./ww debug flag 05d1ca4b1083--01 --warning "Other details names a host."
+./ww debug flag 05d1ca4b1083--01 --clean
 ./ww workflow-feedback list
 ./ww workflow-feedback show 05d1ca4b1083--01-task --json
 ```
 
-`list` names every record with its counts and whether it was reported;
-`show` prints one as Markdown, exactly what a report would send; `--json`
-gives the records themselves. `note` keeps the operator's own observation of
-ww's behaviour: given a record ID, or a task whose run completed, the note is
-added to that record's events; given a task still running or an identity
-request, it waits with the pending events for the run's record and is also
-written as a standalone record (`<digest>--notes`, empty agent arrays), which
-the run's own record replaces once it completes, so a note on a run that
-never completes is still kept. The note is written whether or not
-`debug.collect` is on, and redacted like everything else in a record.
+`debug list` names every report with its ID, date, one-line title and its
+sensitivity check (pending, passed, none, or the warning). `debug show`
+prints one as plain Markdown on standard output, with any warning on top,
+ready to copy and hand to ww's developers manually: a GitHub issue, a chat,
+anything; `--path` prints the file's path instead, and `--json` gives its
+metadata and Markdown. `debug note` keeps the operator's own observation of
+ww's behaviour: given a report ID, or a task one of whose runs wrote a
+report, it is appended to that report's operator notes; given a task still
+running or an identity request, it waits with the pending events, so the end
+of the run lists it and a report the operator agrees to includes it. A note
+alone never writes a report. The note is kept whether or not
+`debug.collect` is on, and redacted like everything else in a report.
+`debug flag` records a sensitivity check's verdict; the check's worker runs
+it. `workflow-feedback list` and `show` do the same for the feedback records.
 
-### Reporting debug records
-
-A debug record can be published as a GitHub issue of ww's public repository,
-one issue per record, by ww itself, never by the agent on its own:
-
-```console
-./ww debug report
-./ww debug report 05d1ca4b1083--01-task --yes
-```
-
-The command needs `debug.report` on in `ww.json`; it is refused otherwise.
-Without a record ID, every unreported record is offered in turn. Each report
-is printed in full first, then confirmed on its own at the terminal; `--yes`
-stands for a confirmation the operator already gave, as the `ww-debug-report`
-skill obtains it, and an agent's shell without a terminal is refused without
-it. GitHub accepts no anonymous issue, and ww stores and reads no credentials:
-with the `gh` CLI installed and logged in, ww creates the issue through it and
-keeps the issue's URL on the record; otherwise ww opens the browser on the
-repository's new-issue page with the title and body prefilled, the operator
-reviews and submits it logged in, and the record is marked reported once they
-confirm they did (the prefilled page drops the workflow shape when the URL
-would be too long for GitHub). A declined report stays unreported. The
-command exits non-zero when nothing was sent. The issue body is the record as
-`debug show` prints it: the redacted content and nothing else.
-
-ww never asks to send debug data during work: `discover` does not list
-unreported records, no page offers a report, and the ww skill and agent
-instructions tell the agent nothing about reporting. Sending is the
-operator's own `ww debug report`, or the `ww-debug-report` skill when the
-operator invokes it.
+ww never offers to send anything during work: `discover` does not list
+reports, and no page offers to send one. Once enough reports have piled up,
+the workflow-complete page suggests reviewing them with the
+`ww-debug-report` skill (see [suggested
+reviews](#suggested-reviews-of-gathered-feedback)), which the agent only
+relays to the operator. The skill lists and shows the reports, checks them
+with the operator against the placeholder rule, and marks them reviewed.
 
 ### Reviewing workflow feedback
 
@@ -6336,3 +6668,42 @@ problems, and proposes concrete `ww.yaml` changes with their evidence. It
 applies only what the operator approves, through the usual ways of changing a
 workflow (`ww-solve`, `ww-automate`, `ww-wizard`, or direct work), and hands
 the application problems over as a separate list for the project's backlog.
+
+### Suggested reviews of gathered feedback
+
+ww gathers three kinds of data that a skill reviews with the operator: debug
+reports (`ww-debug-report`), workflow feedback records
+(`ww-workflow-feedback`) and learned feedback candidates
+(`ww-feedback-rules`). So that a review is suggested once enough has piled
+up, neither never nor after every run, ww counts per kind the entries
+gathered since the kind's last review. When a workflow run completes and a
+kind has 5 or more unreviewed entries, the workflow-complete page adds a
+short optional suggestion naming the count and the skill:
+
+```text
+Gathered feedback has piled up since its last review. Optionally, suggest
+these reviews to the operator in your final report; run none of them on your
+own:
+
+- 6 unreviewed debug reports: the `ww-debug-report` skill reviews them.
+```
+
+The agent relays it and runs nothing on its own. Each skill marks its kind
+reviewed when it finishes, which starts the count again from zero; an entry
+counts as reviewed when it existed at that review. When the operator
+declines a suggested review, the agent records it with the command the page
+shows, and that kind's suggestion stays quiet for the next 5 completed runs;
+the count is not reset, so it returns after them if nothing was reviewed:
+
+```console
+./ww review                          # each kind's count, last review and snooze
+./ww review done workflow-feedback   # the skill marks its kind reviewed
+./ww review decline debug            # the operator declined the suggestion
+```
+
+The kinds are `debug`, `workflow-feedback` and `feedback-candidates`; `--json`
+prints the same state. The threshold and the snooze are fixed: there is no
+`ww.json` setting for them. The state lives in `.ww/reviews.json`, which also
+counts completed runs, each once. `discover` does not mention reviews, and the
+`ww-deduce-feedback` suggestion for `learnable` artifacts is separate and
+unchanged.

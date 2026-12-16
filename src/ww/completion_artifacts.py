@@ -247,6 +247,7 @@ def write_completion_artifacts(
                 run_id=state.run_id,
                 step_ordinals=plan_item.step_ordinals,
                 goto_round=record.goto_round,
+                ancestors=plan_item.ancestors,
             ),
             content,
         )

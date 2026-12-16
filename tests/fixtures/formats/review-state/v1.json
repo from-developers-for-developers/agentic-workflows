@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "completed_runs": 3,
+  "runs": [
+    "TASK-1/01-task",
+    "TASK-2/01-express",
+    "TASK-3/01-bugfix"
+  ],
+  "kinds": {
+    "debug": {
+      "reviewed": [
+        "0123456789ab--01-task"
+      ],
+      "reviewed_at": "2026-11-01T09:00:00Z",
+      "snoozed_until_run": null
+    },
+    "workflow-feedback": {
+      "reviewed": [],
+      "snoozed_until_run": 7,
+      "declined_at": "2026-11-02T09:00:00Z"
+    }
+  },
+  "written_by": "1.0.0b18"
+}

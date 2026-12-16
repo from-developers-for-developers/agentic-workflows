@@ -8,11 +8,19 @@ import json
 import secrets
 import time
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ww.abandonment import (
+    AbandonmentAwaitsAgentError,
+    begin_abandonment,
+    finish_abandonment,
+    run_workspace,
+    uncommitted_files,
+)
 from ww.action_execution import (
     ActionExecutor,
 )
@@ -40,6 +48,7 @@ from ww.assignments import (
     assignment_at,
     completion_window,
     completion_window_items,
+    unattended,
 )
 from ww.bootstrap import BootstrapCoordinator
 from ww.builtin_workflows import missing_lane, require_lane
@@ -61,6 +70,16 @@ from ww.contracts import (
     run_is_open,
 )
 from ww.control import child_workflow, workflow_transition
+from ww.debug_reports import (
+    CHECK_PENDING,
+    CHECK_WORKFLOW,
+    REPORT_VARIABLE,
+    DebugReportStore,
+    asks_for_reports,
+    check_command,
+    report_id,
+    validate_report_value,
+)
 from ww.defaults import (
     AGENT_INSTRUCTIONS,
     DEFAULT_PROJECT_CONFIG_JSON,
@@ -104,7 +123,7 @@ from ww.feature_map_steps import (
     run_base_branch,
     writes_maps,
 )
-from ww.features import MapsReport
+from ww.features import MapsDue, MapsReport
 from ww.feedback import FeedbackStore
 from ww.gotos import (
     drop_goto,
@@ -159,6 +178,7 @@ from ww.replanning import PlanChange, plan_change, planned_extensions
 from ww.replanning import keep_plan as keep_plan_
 from ww.replanning import replan as replan_
 from ww.results import (
+    DIRECT_WORK_ONLY,
     CleanupResult,
     ConfigRefresh,
     InitializationResult,
@@ -166,6 +186,10 @@ from ww.results import (
     ResetResult,
     TaskStatus,
 )
+from ww.reviews import DEBUG as REVIEW_DEBUG
+from ww.reviews import FEEDBACK_CANDIDATES as REVIEW_FEEDBACK_CANDIDATES
+from ww.reviews import WORKFLOW_FEEDBACK as REVIEW_WORKFLOW_FEEDBACK
+from ww.reviews import ReviewStore
 from ww.rule_checks import (
     CheckScope,
     RuleChecker,
@@ -179,10 +203,12 @@ from ww.rule_stats import RuleStatsStore, evaluations
 from ww.rule_store import RuleStore
 from ww.rule_verification import (
     close_round,
+    effective_hints,
     hold_completion,
     index_of,
     judged_now,
     judged_report,
+    judged_rules,
     open_verification_round,
     parse_rule_results,
     record_not_applicable,
@@ -205,10 +231,9 @@ from ww.rule_views import (
 )
 from ww.run_coordination import RunCoordinator
 from ww.run_reports import (
-    DEBUG,
-    KINDS,
+    DEBUG_ITEM,
+    FEEDBACK,
     RunReportStore,
-    asks_for_reports,
     start_notice,
     validate_report_values,
     workflow_shape,
@@ -256,6 +281,8 @@ from ww.transitions import (
     select_assessment_outcome,
     settle_stale_automatic_item,
     skip_failed_item,
+    skip_items,
+    skip_span,
     stop_for_values,
     supply_requested_input,
     waive_checks,
@@ -288,7 +315,6 @@ from ww.workflow_config import (
     ConfigurationLoader,
     DocumentDefinition,
     WorkflowConfiguration,
-    WorkflowDefinition,
 )
 from ww.workflow_validation import validate_configuration
 from ww.workspace import relative_workspace, resolve_workspace
@@ -426,6 +452,10 @@ def _headless_pending(page: Instruction) -> bool:
     )
 
 
+# The uncommitted files a refused start names; the rest are counted.
+_SHOWN_FILES = 20
+
+
 class WorkflowService:
     """Advance exactly the immutable plan snapshot persisted for each task."""
 
@@ -437,7 +467,10 @@ class WorkflowService:
         configuration_loader: ConfigurationLoader | None = None,
         project_metadata: ProjectMetadataStorage | None = None,
         feedback_store: FeedbackStore | None = None,
+        review_store: type[ReviewStore] = ReviewStore,
+        validate_start_plan: Callable[[WorkflowPlan], None] | None = None,
     ) -> None:
+        self.validate_start_plan = validate_start_plan
         self.storage = storage
         self.tasks = task_persistence or storage.task_persistence
         self.project_metadata_store = project_metadata or storage.project_metadata
@@ -455,9 +488,22 @@ class WorkflowService:
         )
         self.interactions = InteractionLog(self.storage)
         self.feedback = feedback_store or FeedbackStore(self.storage)
-        self.run_reports = {
-            name: RunReportStore(self.storage, kind) for name, kind in KINDS.items()
-        }
+        self.workflow_feedback = RunReportStore(self.storage, FEEDBACK)
+        self.debug_reports = DebugReportStore(self.storage)
+        self.reviews = review_store(
+            self.storage,
+            {
+                REVIEW_DEBUG.name: lambda: (
+                    report.id for report in self.debug_reports.reports()
+                ),
+                REVIEW_WORKFLOW_FEEDBACK.name: lambda: (
+                    str(record["id"]) for record in self.workflow_feedback.records()
+                ),
+                REVIEW_FEEDBACK_CANDIDATES.name: lambda: (
+                    str(point["id"]) for point in _points(self.feedback.listing())
+                ),
+            },
+        )
         # Read only: the store a task's checks come from is its configuration's.
         self.rule_store = RuleStore(self.storage.config_root)
         self.rule_disputes = DisputeLog(self.storage.root)
@@ -471,6 +517,8 @@ class WorkflowService:
                     self.storage.project_config_path
                 ).pages.worker_requirements
             ),
+            review_suggestions=lambda: self.reviews.suggestions(ww_command()),
+            debug_report_check=self.debug_report_check,
             root=self.storage.root,
             config=self.storage.config,
             documents=self.documents,
@@ -532,6 +580,8 @@ class WorkflowService:
         fresh_items: bool = False,
         description: str | None = None,
         codename: str | None = None,
+        keep_uncommitted: bool = False,
+        abandon_open_run: bool = False,
     ) -> Instruction:
         self._require_manager("start", caller_role)
         # ``"on_request"`` allows it: an agent starts a task only when asked.
@@ -618,29 +668,75 @@ class WorkflowService:
             )
             return self._with_rules_notice(instruction, workflow_name)
         validate_task_id(task_id)
-        with self.tasks.lock_task(task_id):
-            instruction = replace(
-                self._tag_caller(
-                    self._start(
-                        task_id,
-                        workflow_name,
-                        mode_names,
-                        agent,
-                        model=model,
-                        reasoning=reasoning,
-                        workflow_runtime=workflow_runtime,
-                        init_artifact=init_artifact,
-                        branch_naming_strategy=branch_naming_strategy,
-                        project=project,
-                        fresh_items=fresh_items,
-                        description=description,
-                        codename=codename,
-                    ),
-                    caller_role,
-                ),
-                manager_intro=True,
-            )
+        try:
+            with self.tasks.lock_task(task_id):
+                instruction = self._locked_start(
+                    task_id,
+                    workflow_name,
+                    mode_names,
+                    agent,
+                    model,
+                    reasoning,
+                    workflow_runtime,
+                    init_artifact,
+                    caller_role=caller_role,
+                    branch_naming_strategy=branch_naming_strategy,
+                    project=project,
+                    fresh_items=fresh_items,
+                    description=description,
+                    codename=codename,
+                    keep_uncommitted=keep_uncommitted,
+                    abandon_open_run=abandon_open_run,
+                )
+        except AbandonmentAwaitsAgentError as waiting:
+            page = self.next(task_id, model, reasoning, caller_role=caller_role)
+            return replace(page, notices=(waiting.notice, *page.notices))
         return self._with_rules_notice(instruction, workflow_name)
+
+    def _locked_start(
+        self,
+        task_id: str,
+        workflow_name: str,
+        mode_names: tuple[str, ...],
+        agent: str,
+        model: str,
+        reasoning: str,
+        workflow_runtime: str,
+        init_artifact: str,
+        *,
+        caller_role: CallerRole | None,
+        branch_naming_strategy: str | None,
+        project: str | None,
+        fresh_items: bool,
+        description: str | None,
+        codename: str | None,
+        keep_uncommitted: bool,
+        abandon_open_run: bool,
+    ) -> Instruction:
+        """Start a run on ``task_id``, whose lock the caller holds."""
+        return replace(
+            self._tag_caller(
+                self._start(
+                    task_id,
+                    workflow_name,
+                    mode_names,
+                    agent,
+                    model=model,
+                    reasoning=reasoning,
+                    workflow_runtime=workflow_runtime,
+                    init_artifact=init_artifact,
+                    branch_naming_strategy=branch_naming_strategy,
+                    project=project,
+                    fresh_items=fresh_items,
+                    description=description,
+                    codename=codename,
+                    keep_uncommitted=keep_uncommitted,
+                    abandon_open_run=abandon_open_run,
+                ),
+                caller_role,
+            ),
+            manager_intro=True,
+        )
 
     def _with_rules_notice(
         self, instruction: Instruction, workflow_name: str
@@ -665,9 +761,12 @@ class WorkflowService:
         )
 
     def _with_collection_notice(self, instruction: Instruction) -> Instruction:
-        """Say once, on the first page, what the run collects and where it stays."""
+        """Say once, on the first page, what the run collects and where it stays.
+
+        The sensitivity check of a debug report asks for none of it.
+        """
         notice = start_notice(load_project_config(self.storage.project_config_path))
-        if notice is None:
+        if notice is None or instruction.workflow == CHECK_WORKFLOW:
             return instruction
         return replace(instruction, notices=(*instruction.notices, notice))
 
@@ -760,6 +859,8 @@ class WorkflowService:
         fresh_items: bool = False,
         description: str | None = None,
         codename: str | None = None,
+        keep_uncommitted: bool = False,
+        abandon_open_run: bool = False,
     ) -> Instruction:
         require_id_not_a_codename(self.tasks, task_id)
         configuration = self._load_configuration()
@@ -786,6 +887,8 @@ class WorkflowService:
             ),
             self.extensions.config,
         )
+        if self.validate_start_plan is not None:
+            self.validate_start_plan(plan)
         snapshot = PlanSnapshot(
             schema_version=PLAN_SCHEMA_VERSION,
             compiler_version=PLAN_COMPILER_VERSION,
@@ -798,7 +901,9 @@ class WorkflowService:
             raise ConfigurationError(
                 f"workflow {workflow_name!r} has no executable plan items"
             )
-        self._abandon_for_restart(task_id, workflow)
+        self._abandon_open_run(
+            task_id, workflow_name, keep_uncommitted, abandon_open_run
+        )
         run_id = self.tasks.next_execution_run_id(task_id, workflow_name)
         workflow_values = dict(bootstrap_values or (("task_id", task_id),))
         if branch_naming_strategy is not None:
@@ -828,16 +933,21 @@ class WorkflowService:
         )
         if fresh_items:
             self.tasks.write_shared_items(task_id, ())
-        self.commit(
-            state,
-            snapshot,
-            items=self._seed_shared_items(task_id, plan),
-            bootstrap_request_id=bootstrap_request_id,
-        )
-        if codename is not None:
-            set_codename(
-                self.tasks, task_id, codename, self.extensions.task_format(project)
+        # The codename is checked again and written under its lock, with the
+        # run: never a committed run whose start then fails on its codename.
+        with self.tasks.lock_codenames() if codename is not None else nullcontext():
+            if codename is not None:
+                codename = check_codename(
+                    self.tasks, task_id, codename, self.extensions.task_format(project)
+                )
+            self.commit(
+                state,
+                snapshot,
+                items=self._seed_shared_items(task_id, plan),
+                bootstrap_request_id=bootstrap_request_id,
             )
+            if codename is not None:
+                self.tasks.write_codename(task_id, codename)
         state, snapshot = self._complete_initialization(state, snapshot)
         return self.render(state, snapshot)
 
@@ -871,12 +981,19 @@ class WorkflowService:
                 + "; update its records, then retry this completion"
             )
 
-    def _abandon_for_restart(self, task_id: str, workflow: WorkflowDefinition) -> None:
-        """Close an unfinished run of a restartable workflow before a new start.
+    def _abandon_open_run(
+        self,
+        task_id: str,
+        workflow_name: str,
+        keep_uncommitted: bool,
+        abandon_open_run: bool,
+    ) -> None:
+        """Abandon the task's unfinished run before a new start (:mod:`ww.abandonment`).
 
-        The run stays in the task's history with everything it recorded; it
-        is only no longer the open run.  An unfinished run of another
-        workflow is never abandoned this way.
+        The run's ``before_abandon_workflow`` hooks run first. A hook that
+        fails leaves the run open, waiting for the operator, and refuses the
+        start; so do uncommitted changes in the run's workspace, unless the
+        operator chose to keep them for the new run.
         """
         runs, _handoff, _revision = self.tasks.read_task_record(task_id)
         active = next(
@@ -884,22 +1001,71 @@ class WorkflowService:
         )
         if active is None:
             return
-        if not workflow.restartable or active.workflow != workflow.name:
+        state, snapshot = self.runs.resolve(task_id, runs, active.run_id)
+        if state.abandoned_by is None and not abandon_open_run:
+            # Abandoning is never a side effect: a retried or repeated start
+            # would otherwise throw away the run it has just opened.
             raise StateError(
-                f"task {task_id!r} already has an unfinished run {active.run_id!r} "
-                f"of workflow {active.workflow!r}; continue it with "
-                f"{instruction_command(task_id, role='manager')}. Only the "
-                "operator decides to reset the task instead, or to declare the "
-                "workflow restartable so a new start abandons its earlier run"
+                f"task {task_id!r} already has an unfinished run "
+                f"{state.run_id!r} of workflow {state.workflow!r}; continue it "
+                f"with {instruction_command(task_id, role='manager')}. Only when "
+                f"the operator asked to replace it with {workflow_name!r}, start "
+                "again with --abandon-open-run: its before_abandon_workflow "
+                "hooks run and it is closed as abandoned"
             )
-        self.commit(
-            replace(
-                active.state,
-                status="abandoned",
-                last_error=f"abandoned by a new start of {workflow.name!r}",
-                updated_at=_now(),
-            ),
-            active.snapshot,
+        if state.abandoned_by is None:
+            if not keep_uncommitted:
+                self._refuse_uncommitted(state, workflow_name)
+            run_id = state.run_id
+            state, snapshot = begin_abandonment(state, snapshot, workflow_name, _now)
+            self.commit(state, snapshot)
+            self.headless.stop(
+                task_id, run_id, reason=f"the run was abandoned for {workflow_name!r}"
+            )
+            state, snapshot = self.drain(state, snapshot)
+        if state.status == "abandoned":
+            return
+        items = snapshot.plan.items
+        if (
+            state.status in {"pending", "in_progress"}
+            and state.cursor < len(items)
+            and items[state.cursor].owner == "agent"
+        ):
+            # Named after this start: the one that began abandoning the run
+            # may have been another workflow's.
+            raise AbandonmentAwaitsAgentError(
+                task_id, state.run_id, state.workflow, workflow_name
+            )
+        if state.status != "abandoned":
+            raise StateError(
+                f"task {task_id!r} cannot start {workflow_name!r} yet: run "
+                f"{state.run_id!r} of {state.workflow!r} stopped in its "
+                "before_abandon_workflow hook"
+                + (f": {state.last_error}" if state.last_error else "")
+                + ". Report this to the operator; when they decide, run "
+                f"{ww_command()} next {task_id} --retry to run the hook again, "
+                f'or {ww_command()} next {task_id} --force --reason "<why>" '
+                "to skip it, then start again"
+            )
+
+    def _refuse_uncommitted(self, state: ExecutionState, workflow_name: str) -> None:
+        """Stop a start while the abandoned run's workspace has uncommitted changes."""
+        workspace = run_workspace(self.storage.root, state)
+        changed = uncommitted_files(workspace) if workspace is not None else None
+        if not changed:
+            return
+        shown = ", ".join(f"`{path}`" for path in changed[:_SHOWN_FILES]) + (
+            f" and {len(changed) - _SHOWN_FILES} more"
+            if len(changed) > _SHOWN_FILES
+            else ""
+        )
+        raise StateError(
+            f"starting {workflow_name!r} abandons run {state.run_id!r} of "
+            f"{state.workflow!r} on task {state.task_id!r}, and its workspace "
+            f"{workspace} has uncommitted changes: {shown}. Ask the operator what "
+            "to do with them: commit them on the current branch, set them "
+            "aside, discard them, or keep them for the new run. Do what they "
+            "choose, then start again; to keep them, add --keep-uncommitted"
         )
 
     def _seed_shared_items(
@@ -961,6 +1127,11 @@ class WorkflowService:
         if state.status == "completed":
             if load_project_config(self.storage.project_config_path).feedback_learning:
                 self.feedback.complete_task(state.task_id)
+            self.reviews.complete_run(state.task_id, state.run_id)
+            self._write_run_reports(state, snapshot)
+        elif state.status == "abandoned":
+            # An abandoned run's reports, asked before it closed, as a
+            # finished run's are.
             self._write_run_reports(state, snapshot)
         else:
             self._observe_stop(state, snapshot)
@@ -996,7 +1167,7 @@ class WorkflowService:
         cannot be kept never fails the command that observed it.
         """
         try:
-            self.run_reports[DEBUG.name].note(
+            self.debug_reports.note(
                 owner, source="ww", summary=summary, detail=detail, once=once
             )
         except (OSError, StateError):
@@ -1005,78 +1176,61 @@ class WorkflowService:
     def debug_note(
         self, target: str, *, summary: str, detail: str | None = None
     ) -> dict[str, object]:
-        """Keep the operator's note on a debug record, a task or a request.
+        """Keep the operator's note on a debug report, a task or a request.
 
-        A record ID takes the note directly, as does the latest record of a
-        task that completed a run. Otherwise the note waits with the target's
-        pending events for the run's record, and a standalone record keeps it
-        meanwhile, so a note on a request or on a run that never completes is
-        not lost. Returns the note's destination for the CLI.
+        A report ID takes the note directly, as does the latest report of a
+        task. Otherwise the note waits with the target's pending events, which
+        the page asking for the run's report lists, and goes into that report
+        if the operator agrees to write one. Returns the note's destination.
         """
-        store = self.run_reports[DEBUG.name]
-        if (store.directory / f"{target}.json").is_file():
-            store.add_event(target, source="operator", summary=summary, detail=detail)
-            return {"target": target, "record": target, "pending": False}
+        store = self.debug_reports
+        if (
+            store.path(target).is_file()
+            or (store.directory / f"{target}.json").is_file()
+        ):
+            store.add_note(target, summary=summary, detail=detail)
+            return {"target": target, "report": target, "pending": False}
         target = bare_request_id(target)
-        request = (
-            self.storage.read_bootstrap(target)
-            if is_bootstrap_request(target)
-            else None
-        )
-        if request is None:
+        if not is_bootstrap_request(target):
             validate_task_id(target)
             latest = store.latest_for(target)
             if latest is not None:
-                store.add_event(
-                    latest["id"],
-                    source="operator",
-                    summary=summary,
-                    detail=detail,
-                    task_id=target,
+                store.add_note(
+                    latest.id, summary=summary, detail=detail, task_id=target
                 )
-                return {"target": target, "record": latest["id"], "pending": False}
+                return {"target": target, "report": latest.id, "pending": False}
         store.note(target, source="operator", summary=summary, detail=detail)
-        if request is not None:
-            record = store.notes_record(
-                target,
-                workflow=str(request.get("workflow") or "") or None,
-                agent=str(request.get("agent") or "") or None,
-                runtime=str(request.get("workflow_runtime") or "") or None,
-                modes=(),
-            )
-        else:
-            try:
-                state, _ = self.load(target)
-            except StateError:
-                state = None
-            record = store.notes_record(
-                target,
-                workflow=state.workflow if state else None,
-                agent=state.agent if state else None,
-                runtime=state.workflow_runtime if state else None,
-                modes=state.modes if state else (),
-            )
-        return {"target": target, "record": record["id"], "pending": True}
+        return {"target": target, "report": None, "pending": True}
 
     def _write_run_reports(self, state: ExecutionState, snapshot: PlanSnapshot) -> None:
-        """Keep the summary's assessments as this run's local records.
+        """Keep the run's debug report and workflow feedback, when supplied.
 
-        The plan asked for them when the run started, so a record is written
-        whenever its values were supplied, whatever the setting says now. The
-        run is committed already: a record that cannot be written is lost
+        The plan asked for them when the run started, so they are written
+        whenever their values were supplied, whatever the setting says now.
+        The run is committed already: a report that cannot be written is lost
         rather than failing the completion.
         """
         values = dict(state.workflow_values)
-        if not any(
-            array.variable in values for kind in KINDS.values() for array in kind.arrays
-        ):
+        report = values.get(REPORT_VARIABLE)
+        has_feedback = any(array.variable in values for array in FEEDBACK.arrays)
+        if report is None and not has_feedback:
             return
-        shape = workflow_shape(snapshot.plan)
         runs, _ = self.tasks.read_task_aggregate(state.task_id)
         run = next((run for run in runs if run.run_id == state.run_id), None)
-        for store in self.run_reports.values():
-            try:
-                store.record(
+        if report is not None:
+            with suppress(OSError, StateError):
+                self.debug_reports.record_run(
+                    task_id=state.task_id,
+                    run_id=state.run_id,
+                    plan=snapshot.plan,
+                    runtime=state.workflow_runtime,
+                    outcome=state.status,
+                    value=report,
+                    request_id=run.bootstrap_request_id if run else None,
+                )
+        if has_feedback:
+            with suppress(OSError, StateError):
+                self.workflow_feedback.record(
                     task_id=state.task_id,
                     run_id=state.run_id,
                     workflow=snapshot.plan.workflow,
@@ -1084,11 +1238,29 @@ class WorkflowService:
                     runtime=state.workflow_runtime,
                     modes=snapshot.plan.modes,
                     values=values,
-                    workflow_shape=shape,
-                    request_id=run.bootstrap_request_id if run else None,
+                    workflow_shape=workflow_shape(snapshot.plan),
                 )
-            except (OSError, StateError):
-                continue
+
+    def debug_report_check(self, state: ExecutionState) -> tuple[str, str] | None:
+        """The report this completed run wrote that awaits its sensitivity
+        check, with the command that starts it; ``None`` when there is none.
+
+        Only an ``auto`` run's report waits for the check, and the check's
+        own runs write none.
+        """
+        identifier = report_id(state.task_id, state.run_id)
+        if (
+            state.workflow_runtime != "auto"
+            or not self.debug_reports.path(identifier).is_file()
+        ):
+            return None
+        try:
+            report = self.debug_reports.get(identifier)
+        except StateError:
+            return None
+        if report.check != CHECK_PENDING:
+            return None
+        return identifier, check_command(identifier, state.agent)
 
     def _commit_items(
         self,
@@ -1190,6 +1362,8 @@ class WorkflowService:
         reassign: bool = False,
         replan: bool = False,
         keep_plan: bool = False,
+        skip: bool = False,
+        artifact: str | None = None,
     ) -> Instruction:
         """Advance the task, starting the step's agent when it runs headless.
 
@@ -1209,6 +1383,8 @@ class WorkflowService:
             reassign=reassign,
             replan=replan,
             keep_plan=keep_plan,
+            skip=skip,
+            artifact=artifact,
         )
         return self.headless.dispatch(instruction, launch=True)
 
@@ -1227,11 +1403,15 @@ class WorkflowService:
         reassign: bool = False,
         replan: bool = False,
         keep_plan: bool = False,
+        skip: bool = False,
+        artifact: str | None = None,
     ) -> Instruction:
         """Advance the task.
 
         ``reassign`` gives the open assignment a new token, so its previous
         worker can no longer act, and returns the page to dispatch it again.
+        ``skip`` passes over the current item without running it (see
+        :meth:`_skip`); ``artifact`` is the one recorded for it.
         When the workflow's definition changed since the run's plan was saved,
         ``next`` stops at a ``plan_changed`` page first; ``replan`` takes the
         new definition from the first changed item on, ``keep_plan`` carries
@@ -1245,10 +1425,30 @@ class WorkflowService:
             raise StateError(
                 "choose one of next --replan or --keep-plan, without other decisions"
             )
+        if artifact is not None and not skip:
+            raise StateError("--artifact on next requires --skip")
+        if skip:
+            if force or retry or outcome or reassign or replan or keep_plan:
+                raise StateError("next --skip takes no other decision")
+            if force_reason is None or not force_reason.strip():
+                raise StateError("next --skip requires --reason")
+            return self._tag_caller(
+                self._skip(task_id, force_reason, artifact), caller_role
+            )
         if reassign:
             if force or retry or outcome:
                 raise StateError("next --reassign takes no other decision")
-            return self._tag_caller(self._reassign(task_id), caller_role)
+            self._validate_execution_metadata(model, reasoning)
+            self._validate_selected_agent(selected_agent)
+            return self._tag_caller(
+                self._reassign(
+                    task_id,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                ),
+                caller_role,
+            )
         if force and (force_reason is None or not force_reason.strip()):
             raise StateError("next --force requires --reason")
         if force_reason is not None and not force:
@@ -1527,6 +1727,7 @@ class WorkflowService:
                     raise StateError(
                         "interrupted task has no current item to force past"
                     )
+                self._stop_skipped(state, snapshot)
                 state = skip_failed_item(state, snapshot.plan, _now, force_reason)
                 self.commit(state, snapshot)
             else:
@@ -1590,6 +1791,8 @@ class WorkflowService:
             elif force:
                 if state.cursor >= len(snapshot.plan.items):
                     raise StateError("failed task has no current item to force past")
+                self._stop_skipped(state, snapshot)
+                state = self._waive_verified_rules(state, snapshot, force_reason)
                 state = skip_failed_item(state, snapshot.plan, _now, force_reason)
                 self.commit(state, snapshot)
             else:
@@ -1623,6 +1826,16 @@ class WorkflowService:
                 # single runtime, its own items as the manager. Asking again
                 # for it is harmless, so show it instead of refusing.
                 return self.render(state, snapshot)
+            if caller_role == "manager":
+                orphaned = self._dispatch_orphaned(
+                    state,
+                    snapshot,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                )
+                if orphaned is not None:
+                    return orphaned
             raise StateError(
                 f"{item.name!r} is in progress with a worker: `instruction "
                 f"{task_id}` shows its page, `complete` finishes it, `next "
@@ -1636,11 +1849,30 @@ class WorkflowService:
                 reasoning=reasoning,
                 selected_agent=selected_agent,
             )
+        gotos_taken = len(state.gotos)
         state, snapshot = self.drain(
             state,
             snapshot,
             state.assignment_item_id if caller_role == "manager" else None,
         )
+        if (
+            caller_role == "manager"
+            and len(state.gotos) > gotos_taken
+            and state.assignment_item_id is None
+            and state.status == "pending"
+            and state.cursor < len(snapshot.plan.items)
+            and snapshot.plan.items[state.cursor].owner == "agent"
+        ):
+            # A goto ended the assignment this ``next`` opened; the agent
+            # step it reached is dispatched with one of its own, as on the
+            # first round, never as a worker's step without a token.
+            state = self._begin_assignment(
+                state,
+                snapshot,
+                model=model,
+                reasoning=reasoning,
+                selected_agent=selected_agent,
+            )
         if (
             caller_role == "manager"
             and state.assignment_item_id is None
@@ -1658,8 +1890,23 @@ class WorkflowService:
             or state.assignment_item_id is not None
         ):
             state, snapshot = self._activate_or_handoff(state, snapshot)
+            repairing = needs_repair(state)
+            state, snapshot = self._run_unattended(
+                state,
+                snapshot,
+                starting_instance,
+                model=model,
+                reasoning=reasoning,
+                selected_agent=selected_agent,
+            )
+            if needs_repair(state) and not repairing:
+                # A handler of the chain failed: dispatch its repair, as the
+                # ``next`` that ran it alone would have.
+                return self._dispatch_repair(
+                    state, snapshot, model, reasoning, selected_agent
+                )
             return self.render(state, snapshot)
-        if state.status in {"completed", "awaiting_input", "failed"}:
+        if state.status in {"completed", "awaiting_input", "failed", "abandoned"}:
             return self.render(state, snapshot)
         if (
             state.active_item_id
@@ -1703,6 +1950,137 @@ class WorkflowService:
             return tuple(dispute.check for dispute in record.disputes)
         return tuple(fix_limits(plan.items[state.cursor], record))
 
+    def skip_target(self, task_id: str, *, artifact: bool = False) -> str:
+        """Describe what ``next --skip`` would do, or raise when it cannot skip.
+
+        The CLI asks this before the operator confirms, so the operator
+        approves the items ww will actually pass over.
+        """
+        validate_task_id(task_id)
+        state, snapshot = self.load(task_id)
+        span = self._skippable(state, snapshot, artifact=artifact)
+        items = snapshot.plan.items
+        first = items[span.start]
+        names = ", ".join(f"`{items[index].name}`" for index in span[1:])
+        rest = f" with the rest of its own work ({names})" if names else ""
+        recorded = (
+            "recording the given artifact as its result"
+            if artifact
+            else "recording no artifact for it"
+        )
+        return f"skip `{first.name}`{rest} without running it, {recorded}"
+
+    def _skippable(
+        self, state: ExecutionState, snapshot: PlanSnapshot, *, artifact: bool
+    ) -> range:
+        """The positions ``next --skip`` passes over, or why it cannot."""
+        plan = snapshot.plan
+        if state.status in {"completed", "abandoned"}:
+            raise StateError(f"run {state.run_id!r} is {state.status}: nothing to skip")
+        if state.cursor >= len(plan.items):
+            raise StateError("the run has no current item to skip")
+        if state.status == "failed" and state.failure_kind in {
+            "assessment_limit",
+            "goto_limit",
+        }:
+            raise StateError(
+                "the run stopped at a repeat limit, not at an item: `next` "
+                "takes the repeat again, `next --force` goes on without it"
+            )
+        if pending_assessment(state, plan) is not None:
+            raise StateError(
+                "an assessment waits for its outcome: choose one with `next "
+                "--outcome`; --skip then skips the item that follows"
+            )
+        item = plan.items[state.cursor]
+        if (
+            item.verifies is not None
+            or item.repair_of is not None
+            or item.verification_hook is not None
+        ):
+            raise StateError(
+                f"`{item.name}` is ww's rule verification of a step and is not "
+                "skipped on its own: once it fails, `next --force` goes past "
+                "it and waives the rules it judges"
+            )
+        if item.item_operation == "collect" or item.child_operation == "collect":
+            raise StateError(
+                f"`{item.name}` collects the items later steps are built from "
+                "and cannot be skipped"
+            )
+        if (
+            child_workflow(item) is not None
+            and state.item_executions[state.cursor].status != "pending"
+        ):
+            raise StateError(
+                f"`{item.name}` runs a child workflow that has already begun "
+                "and cannot be skipped"
+            )
+        if artifact and not item.artifact:
+            raise StateError(f"`{item.name}` keeps no artifact: skip it without one")
+        return skip_span(plan, state.cursor)
+
+    def _skip(self, task_id: str, reason: str, artifact: str | None) -> Instruction:
+        """Pass over the current item and its own work without running any of it.
+
+        The operator confirmed it before this runs. Nothing of the skipped
+        work runs: no hooks, rule checks, assessment or goto. ``artifact``,
+        when given, is recorded as the current item's result, so later steps
+        read it as if a worker had written it; a carried-over result from an
+        earlier run is the typical one. The page returned is the one for what
+        comes next, which nothing has begun.
+        """
+        validate_task_id(task_id)
+        with self.tasks.lock_task(task_id):
+            state, snapshot = self.load(task_id)
+            span = self._skippable(state, snapshot, artifact=artifact is not None)
+            items = snapshot.plan.items
+            item = items[state.cursor]
+            artifact_reference = write_completion_artifacts(
+                self.tasks, task_id, state, snapshot, item, artifact
+            )
+            for index in span:
+                self.headless.stop(
+                    task_id,
+                    state.run_id,
+                    item_id=items[index].id,
+                    reason="the operator skipped the step",
+                )
+            state = skip_items(
+                state, snapshot.plan, reason.strip(), artifact_reference, _now
+            )
+            self.commit(state, snapshot)
+            self._observe(
+                task_id,
+                "Operator skipped: "
+                + ", ".join(f"`{items[index].name}`" for index in span),
+                reason,
+            )
+            return self.render(state, snapshot)
+
+    def check_retry(self, task_id: str) -> None:
+        """Raise when ``next --retry`` has nothing to retry.
+
+        The CLI asks this before its duplicate-effect confirmation, so an
+        operator is never asked to approve a retry that ww would then refuse.
+        """
+        task_id = bare_request_id(task_id)
+        if is_bootstrap_request(task_id):
+            request = self.storage.read_bootstrap(task_id)
+            status = None if request is None else request.get("status")
+            if status == "completed":
+                raise StateError("bootstrap request is already completed")
+            if request is not None and status not in {"failed", "binding"}:
+                raise StateError(
+                    "the identity request has not failed; nothing to retry"
+                )
+            return
+        validate_task_id(task_id)
+        state, snapshot = self.load(task_id)
+        if state.failure_kind == "assessment_limit":
+            return
+        RecoveryCoordinator.check_retry(state, snapshot)
+
     def force_target(self, task_id: str) -> str:
         """Describe what ``next --force`` would do, or raise when nothing can be forced.
 
@@ -1736,6 +2114,15 @@ class WorkflowService:
             if state.cursor >= len(items):
                 raise StateError(
                     f"{state.status} task has no current item to force past"
+                )
+            verifies = items[state.cursor].verifies
+            if verifies is not None and state.status == "failed":
+                step = items[index_of(snapshot.plan, verifies.item_id)]
+                return (
+                    f"skip the failed verifier `{items[state.cursor].name}` and "
+                    f"waive the rules it judges for `{step.name}`: its held "
+                    "completion is recorded without them, and the artifact "
+                    "records the waiver"
                 )
             return (
                 f"skip the {state.status} item `{items[state.cursor].name}` "
@@ -2175,9 +2562,10 @@ class WorkflowService:
         required, _ = completion_window(completion_plan, state.cursor, window_stop)
         validate_requested_values(supplied, required)
         if asks_for_reports(item):
-            # The run reports' arrays are checked before anything is saved, so
-            # a malformed one comes back to the agent, not into a record.
+            # The run reports' values are checked before anything is saved, so
+            # a malformed one comes back to the agent, not into a report.
             validate_report_values(supplied)
+            validate_report_value(supplied)
         self._validate_supplied_inputs(
             state,
             completion_window_items(completion_plan, state.cursor, window_stop),
@@ -2201,7 +2589,7 @@ class WorkflowService:
             self._require_item_fields(state, snapshot.plan, item)
         active_record = state.item_executions[state.cursor]
         self._refuse_readonly_changes(state, snapshot.plan, item)
-        self._settle_feature_maps(state, snapshot.plan, item, artifact)
+        maps_due = self._settle_feature_maps(state, snapshot.plan, item, artifact)
         if item.parallel_branches:
             require_branches(item, active_record)
         if item.interactive and not active_record.interaction_ended:
@@ -2400,6 +2788,9 @@ class WorkflowService:
             if seeded:
                 items = (*current_items, *seeded)
         self.commit(state, snapshot, items=items)
+        if maps_due is not None:
+            # Only once the completion is recorded: a refused one adds nothing.
+            record_run_tasks(maps_due, state)
         for document in promised_documents:
             self.documents.record_update(
                 document,
@@ -2906,7 +3297,7 @@ class WorkflowService:
                 task_id=task_id,
                 workflow="none",
                 step=None,
-                step_state="direct work only",
+                step_state=DIRECT_WORK_ONLY,
                 runtime=self.extensions.config.runtime,
                 agent=None,
                 model="-",
@@ -3099,13 +3490,24 @@ class WorkflowService:
             )
         with self.tasks.lock_task(task_id):
             self._authorize_worker(task_id, caller_role, assignment)
-            state, _ = self.load(task_id)
+            state, snapshot = self.load(task_id)
             if state.status == "completed":
                 raise StateError(
                     f"task {task_id!r} is already completed; its requirements "
                     "cannot be amended"
                 )
-            amendment = Amendment(_now(), caller_role or "operator", amendment_text)
+            # A step whose completion ww accepted and holds records its
+            # artifact as it was written, without this amendment.
+            held = tuple(
+                item.name
+                for item, record in zip(
+                    snapshot.plan.items, state.item_executions, strict=True
+                )
+                if record.held_completion is not None
+            )
+            amendment = Amendment(
+                _now(), caller_role or "operator", amendment_text, held
+            )
             self.tasks.append_amendment(task_id, amendment)
         return amendment
 
@@ -4122,6 +4524,19 @@ class WorkflowService:
             ),
         )
 
+    def _take_due_goto(
+        self, state: ExecutionState, snapshot: PlanSnapshot
+    ) -> ExecutionState:
+        """Take the run's due goto, or stop for the operator at its limit."""
+        plan = snapshot.plan
+        limit = self.extensions.config.limits.gotos
+        if limit_reached(state, limit):
+            state = project_steps(stop_at_limit(state, limit, _now), plan, _now)
+        else:
+            state = project_steps(take_goto(state, plan, _now), plan, _now)
+        self.commit(state, snapshot)
+        return state
+
     def drain(
         self,
         state: ExecutionState,
@@ -4130,6 +4545,12 @@ class WorkflowService:
         stop_at: int | None = None,
     ) -> tuple[ExecutionState, PlanSnapshot]:
         plan = snapshot.plan
+        if state.status == "failed":
+            # A failed item waits for the operator's retry or force, which
+            # set the run pending first. A second drain in the same command,
+            # such as the one ``_activate_or_handoff`` runs after ``next``'s
+            # own, must never run the failed command again.
+            return state, snapshot
         while True:
             decision = verification_decision_due(state, plan)
             if decision is not None:
@@ -4145,13 +4566,9 @@ class WorkflowService:
                 # session through the manager; never run it in the branch worker.
                 return state, snapshot
             if goto_due(state, plan):
-                limit = self.extensions.config.limits.gotos
-                if limit_reached(state, limit):
-                    state = project_steps(stop_at_limit(state, limit, _now), plan, _now)
-                    self.commit(state, snapshot)
+                state = self._take_due_goto(state, snapshot)
+                if state.status == "failed":
                     return state, snapshot
-                state = project_steps(take_goto(state, plan, _now), plan, _now)
-                self.commit(state, snapshot)
                 # The goto ends the assignment: the manager dispatches the
                 # step it reached as a new one.
                 assignment_item_id = None
@@ -4290,6 +4707,8 @@ class WorkflowService:
                     self.commit(state, snapshot)
                 return state, snapshot
         state = complete_run(state, plan, _now)
+        if state.abandoned_by is not None:
+            state = finish_abandonment(state, _now)
         self.commit(state, snapshot)
         return state, snapshot
 
@@ -4365,6 +4784,8 @@ class WorkflowService:
             ),
             self.extensions.config,
         )
+        if self.validate_start_plan is not None:
+            self.validate_start_plan(target_plan)
         new_snapshot = PlanSnapshot(
             schema_version=PLAN_SCHEMA_VERSION,
             compiler_version=PLAN_COMPILER_VERSION,
@@ -4555,6 +4976,50 @@ class WorkflowService:
         )
         self.commit(state, snapshot)
         return state
+
+    def _run_unattended(
+        self,
+        state: ExecutionState,
+        snapshot: PlanSnapshot,
+        starting_instance: str | None,
+        *,
+        model: str,
+        reasoning: str,
+        selected_agent: str | None,
+    ) -> tuple[ExecutionState, PlanSnapshot]:
+        """Run the following assignments ww performs by itself, as ``next`` would.
+
+        A chain of handler-only steps then needs one ``next``, not one per
+        step. It stops at the first assignment that involves an agent, or
+        when a run stops, fails, waits, repeats or hands off.
+        """
+        while (
+            state.status in {"pending", "in_progress"}
+            and state.execution_instance_id == starting_instance
+            and state.assignment_item_id is None
+            and state.active_item_id is None
+            and not needs_repair(state)
+            and repeat_due(state, snapshot.plan) is None
+            and pending_assessment(state, snapshot.plan) is None
+            and state.cursor < len(snapshot.plan.items)
+        ):
+            assignment = assignment_at(
+                snapshot.plan, state.cursor, runtime=state.workflow_runtime
+            )
+            if assignment is None or not unattended(snapshot.plan, assignment):
+                break
+            cursor = state.cursor
+            state = self._begin_assignment(
+                state,
+                snapshot,
+                model=model,
+                reasoning=reasoning,
+                selected_agent=selected_agent,
+            )
+            state, snapshot = self._activate_or_handoff(state, snapshot)
+            if state.cursor <= cursor:
+                break
+        return state, snapshot
 
     def _activate_or_handoff(
         self,
@@ -5189,9 +5654,10 @@ class WorkflowService:
         plan: WorkflowPlan,
         item: PlanItem,
         artifact: str | None,
-    ) -> None:
+    ) -> MapsDue | None:
         """Refuse a writing step's completion until the maps are up to date
-        with the run's changes, then add the task to the touched maps' lists.
+        with the run's changes; the maps whose lists take the task once the
+        completion is recorded.
 
         A refusal is an error of the command, like a missing artifact: nothing
         is recorded and no fix attempt is counted.
@@ -5205,11 +5671,11 @@ class WorkflowService:
             self.tasks.read_execution_artifact,
         )
         if due is None:
-            return
+            return None
         refused = refusal(due, artifact)
         if refused is not None:
             raise StateError(refused)
-        record_run_tasks(due, state)
+        return due
 
     def _refuse_readonly_changes(
         self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem
@@ -5277,12 +5743,19 @@ class WorkflowService:
     def _with_debug_events(
         self, instruction: Instruction, state: ExecutionState, snapshot: PlanSnapshot
     ) -> Instruction:
-        """List ww's own events on the page that asks for the debug assessment."""
+        """List the placeholders and ww's own events on the page that asks
+        whether to write a debug report."""
         items = snapshot.plan.items
-        if state.cursor >= len(items) or items[state.cursor].name != DEBUG.item:
+        if (
+            state.cursor >= len(items)
+            or items[state.cursor].name != DEBUG_ITEM
+            # A worker's handoff page stops there too; the notice is the
+            # manager's, on the page that asks.
+            or instruction.control == "handoff_manager"
+        ):
             return instruction
         try:
-            notice = self.run_reports[DEBUG.name].events_notice(state.task_id)
+            notice = self.debug_reports.notice(state.task_id, snapshot.plan)
         except (OSError, StateError):
             return instruction
         return replace(instruction, notices=(*instruction.notices, notice))
@@ -5301,12 +5774,117 @@ class WorkflowService:
         if caller_role is not None and caller_role not in CALLER_ROLES:
             raise StateError("caller role must be 'manager' or 'worker'")
 
-    def _reassign(self, task_id: str) -> Instruction:
-        """Close the open assignment's token and issue a new one."""
+    @staticmethod
+    def _waive_verified_rules(
+        state: ExecutionState, snapshot: PlanSnapshot, reason: str | None
+    ) -> ExecutionState:
+        """Waive, for the step it verifies, the rules a forced-past verifier judged.
+
+        Its step's completion is held for them; skipping the verifier alone
+        would send that completion to a new verifier of the same rules. Waived,
+        the completion is recorded without them, and its artifact names the
+        waiver with ``reason``, as a waived check's does.
+        """
+        plan = snapshot.plan
+        verifier = plan.items[state.cursor]
+        target = verifier.verifies
+        if target is None:
+            return state
+        index = index_of(plan, target.item_id)
+        step = plan.items[index]
+        waived = [
+            rule.id
+            for rule in judged_rules(step)
+            if effective_hints(rule, step) == target.hints
+        ]
+        records = list(state.item_executions)
+        waivers = dict(records[index].checks_waived)
+        waivers.update(
+            dict.fromkeys(waived, reason or "the operator forced the verifier past")
+        )
+        records[index] = replace(records[index], checks_waived=tuple(waivers.items()))
+        return replace(state, item_executions=tuple(records))
+
+    def _stop_skipped(self, state: ExecutionState, snapshot: PlanSnapshot) -> None:
+        """Stop the headless runs of the item ``--force`` skips."""
+        if state.cursor < len(snapshot.plan.items):
+            self.headless.stop(
+                state.task_id,
+                state.run_id,
+                item_id=snapshot.plan.items[state.cursor].id,
+                reason="the operator forced the step past",
+            )
+
+    def _dispatch_orphaned(
+        self,
+        state: ExecutionState,
+        snapshot: PlanSnapshot,
+        *,
+        model: str,
+        reasoning: str,
+        selected_agent: str | None,
+    ) -> Instruction | None:
+        """Dispatch a worker's step left in progress with no open assignment.
+
+        In ``auto`` a worker acts only on the open assignment's token, so
+        such a step can never be completed: a run an earlier ww left so, or
+        any other path that closed the assignment without the step. The
+        manager's ``next`` and ``--reassign`` open a fresh assignment on it,
+        rather than each sending the operator to the other. ``None`` when the
+        step is not orphaned.
+        """
+        if (
+            state.workflow_runtime != "auto"
+            or state.assignment_item_id is not None
+            or state.active_item_id is None
+            or state.cursor >= len(snapshot.plan.items)
+        ):
+            return None
+        item = snapshot.plan.items[state.cursor]
+        if (
+            item.owner != "agent"
+            or item.role == "manager"
+            or child_workflow(item) is not None
+            or state.item_executions[state.cursor].status != "in_progress"
+        ):
+            return None
+        state = self._begin_assignment(
+            state,
+            snapshot,
+            model=model,
+            reasoning=reasoning,
+            selected_agent=selected_agent,
+        )
+        if state.assignment_item_id is None:
+            return None
+        return self.render(state, snapshot)
+
+    def _reassign(
+        self,
+        task_id: str,
+        *,
+        model: str = "auto",
+        reasoning: str = "auto",
+        selected_agent: str | None = None,
+    ) -> Instruction:
+        """Close the open assignment's token and issue a new one.
+
+        A worker's step left in progress with no assignment open gets a fresh
+        one instead.
+        """
         validate_task_id(task_id)
         with self.tasks.lock_task(task_id):
             state, snapshot = self.load(task_id)
             if state.assignment_item_id is None:
+                orphaned = self._dispatch_orphaned(
+                    state,
+                    snapshot,
+                    model=model,
+                    reasoning=reasoning,
+                    selected_agent=selected_agent,
+                )
+                if orphaned is not None:
+                    return orphaned
                 raise StateError(
                     f"task {task_id!r} has no open assignment to reassign; "
                     "run next to dispatch one"
@@ -5329,6 +5907,7 @@ class WorkflowService:
                     for record in records
                 )
 
+            item_id = state.assignment_item_id
             state = replace(
                 state,
                 item_executions=retagged(state.item_executions),
@@ -5337,6 +5916,11 @@ class WorkflowService:
                 assignment_log=log,
             )
             self.commit(state, snapshot)
+            # A headless agent on the old token would keep editing the
+            # workspace beside the one the new token launches.
+            self.headless.stop(
+                task_id, state.run_id, item_id=item_id, reason="the step was reassigned"
+            )
             return self.render(state, snapshot)
 
     def _authorize_worker(
@@ -5793,6 +6377,14 @@ class WorkflowService:
         validate_task_id(task_id)
         with self.tasks.lock_task(task_id):
             state, snapshot = self.load(task_id)
+            if state.abandoned_by is not None:
+                # A run being abandoned only runs the hooks it compiled when it
+                # started; a changed workflow is the next run's business.
+                if replan:
+                    raise StateError(
+                        f"run {state.run_id!r} is being abandoned; it is not replanned"
+                    )
+                return None
             digest, template, change = self._compare_plan(state, snapshot)
             if digest is not None and template is not None:
                 if change is None or keep_plan:
@@ -6048,3 +6640,10 @@ def _index_for_id(plan: WorkflowPlan, item_id: str) -> int:
         if item.id == item_id:
             return index
     raise StateError(f"plan item {item_id!r} is not in the task snapshot")
+
+
+def _points(listing: Mapping[str, object]) -> list[Mapping[str, object]]:
+    """The candidate points of a feedback listing."""
+    points = listing["points"]
+    assert isinstance(points, list)
+    return points

@@ -11,7 +11,7 @@ application and code problems met during the run, and the improvements the
 run suggested (steps to add, drop, merge or reorder; prompts to clarify; work
 to automate or script). The records live under `.ww/feedback/` and are never
 sent anywhere; this skill is the operator's way of acting on them. ww's own
-defects are not here: they are debug records, reported with
+defects are not here: they are local debug reports, reviewed with
 `ww-debug-report`.
 
 1. Run `./ww workflow-feedback --json` and read every record; `./ww
@@ -36,3 +36,6 @@ defects are not here: they are debug records, reported with
    `.ww/feedback/`; they are ww's.
 5. Hand the application problems to the operator as a separate list, for the
    project's backlog, without starting work on them unasked.
+6. Run `./ww review done workflow-feedback` once the review is finished,
+   whatever the operator approved: it marks the records reviewed, so ww
+   suggests the next review only once new ones have piled up.

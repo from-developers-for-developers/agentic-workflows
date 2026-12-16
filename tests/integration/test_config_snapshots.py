@@ -443,3 +443,25 @@ def test_a_snapshot_maps_back_to_its_checkout(tmp_path: Path) -> None:
     assert checkout_directory(unknown) == unknown
     assert snapshot_of(snapshot / "rules/x.md") == snapshot
     assert snapshot_of(tmp_path / "rules/x.md") is None
+
+
+def test_long_prose_in_the_configuration_does_not_stop_the_scan(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A value too long to be a file name is prose: the scan skips it rather
+    than fail on it, so it still warns and keeps its record."""
+    _project(tmp_path, {"config_ref": False})
+    prose = "Describe the change in full. " * 40
+    (tmp_path / "ww.yaml").write_text(
+        CONFIG.replace("Do the work.", prose.strip()), encoding="utf-8"
+    )
+    (tmp_path / "rules/style/gone.md").write_text(
+        '---\ncheck:\n  argv: [python3, "{{ww.root}}/tools/gone.py"]\n---\nCheck.\n',
+        encoding="utf-8",
+    )
+    (tmp_path / ".ww").mkdir()
+    snapshots = ConfigSnapshots(tmp_path)
+
+    assert [r.file for r in snapshots.missing(snapshots.current())] == ["tools/gone.py"]
+    record = (tmp_path / ".ww/reached-files.json").read_text(encoding="utf-8")
+    assert "Describe the change" not in record

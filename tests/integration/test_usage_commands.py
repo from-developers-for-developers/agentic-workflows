@@ -215,4 +215,4 @@ def test_a_cursor_stop_hook_records_the_turn(
 
     usage = json.loads(_run(project, capsys, "usage", "TASK-1", "--json"))
     assert usage["total"]["total"] == 340
-    assert _log(project)[-1]["hook_decision"] == "turn usage recorded"
+    assert _log(project)[-1]["hook_decision"].startswith("turn usage recorded")

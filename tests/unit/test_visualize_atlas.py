@@ -188,7 +188,6 @@ def test_custom_outcomes_stop_jump_ahead_and_hand_off(atlas: dict[str, Any]) -> 
     }
     assert spec["saves"] == ["documents.spec"]
     assert (route["kind"], route["handoff_to"]) == ("handoff", "{{next_workflow}}")
-    assert triage["restartable"] is True
 
 
 def test_automatic_steps_show_their_commands_and_group_members(

@@ -73,3 +73,58 @@ After:
     positive:
       handler: fix-findings
 ```
+
+<a id="workflow-key-restartable"></a>
+
+## Workflow key `restartable`
+
+Migration `workflow-restartable`: deprecated in ww 1.0.0b22; no removal is scheduled. Found in workflow files (`ww.yaml`, the files it imports, `ww.local.yaml` and the user's `ww.yaml`).
+
+Why: Any workflow's unfinished run is now abandoned by start --abandon-open-run.
+
+A start on a task whose run is unfinished is refused; `start --abandon-open-run` abandons that run, whatever its workflow, after the run's `before_abandon_workflow` hooks have run, and stops first when its workspace has uncommitted changes. The choice is made per start, so the key is removed. To clean up after an abandoned run, declare a `before_abandon_workflow` hook.
+
+Automatic: `ww migrate --apply` makes the change:
+
+- delete `workflows[*].restartable`
+
+Before:
+
+```yaml
+workflows:
+  - name: ww-migrate
+    restartable: true
+```
+
+After:
+
+```yaml
+workflows:
+  - name: ww-migrate
+```
+
+<a id="settings-key-debug-report"></a>
+
+## Settings key `debug.report`
+
+Migration `debug-report`: deprecated in ww 1.0.0b32; no removal is scheduled. Found in settings files (`ww.json`, `ww.local.json`, the user's `ww.json` and each configured project's own).
+
+Why: Ww no longer sends debug reports anywhere, so debug.report enables nothing.
+
+Debug reports stay on the operator's machine under `.ww/debug/`, one Markdown file each, written only when the operator agrees at the end of a run. `ww debug show <id>` prints one to hand to ww's developers by any channel the operator chooses; there is no `ww debug report` command and no GitHub integration, so the switch is removed. `debug.collect` is unchanged.
+
+Automatic: `ww migrate --apply` makes the change:
+
+- delete `debug.report`
+
+Before:
+
+```json
+{"debug": {"collect": true, "report": true}}
+```
+
+After:
+
+```json
+{"debug": {"collect": true}}
+```

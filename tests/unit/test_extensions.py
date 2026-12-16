@@ -732,6 +732,7 @@ def test_the_bundled_git_extension_declares_its_contributions() -> None:
         "branches",
         "commits",
         "import-branch",
+        "open-task-workspace",
         "settings",
     ]
     assert [variable.name for variable in git.variables] == ["ww.task.workspace_dir"]

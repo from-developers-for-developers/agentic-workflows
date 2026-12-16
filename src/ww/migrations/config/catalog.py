@@ -19,7 +19,7 @@ from dataclasses import dataclass
 
 from ww import __version__
 
-from .changes import rename_key
+from .changes import delete_key, rename_key
 from .migration import ConfigMigration, FileKind
 
 # ``assess.question`` became ``assess.assess`` (1.0.0b12): in an assessment
@@ -56,7 +56,61 @@ ASSESS_QUESTION = ConfigMigration(
     ),
 )
 
-CONFIG_MIGRATIONS: tuple[ConfigMigration, ...] = (ASSESS_QUESTION,)
+# ``restartable`` went away (1.0.0b22): ``start --abandon-open-run`` abandons
+# any workflow's unfinished run, after its before_abandon_workflow hooks, so
+# the key has nothing left to choose.
+WORKFLOW_RESTARTABLE = ConfigMigration(
+    id="workflow-restartable",
+    deprecated_in="1.0.0b22",
+    why="any workflow's unfinished run is now abandoned by start --abandon-open-run",
+    anchor="workflow-key-restartable",
+    files=("workflows",),
+    changes=(delete_key("workflows[*].restartable"),),
+    title="Workflow key `restartable`",
+    notes=(
+        "A start on a task whose run is unfinished is refused; `start "
+        "--abandon-open-run` abandons that run, whatever its workflow, after "
+        "the run's `before_abandon_workflow` hooks have run, and stops first "
+        "when its workspace has uncommitted changes. The choice is made per "
+        "start, so the key is removed. To clean up after an abandoned run, "
+        "declare a `before_abandon_workflow` hook."
+    ),
+    example=(
+        "workflows:\n  - name: ww-migrate\n    restartable: true\n",
+        "workflows:\n  - name: ww-migrate\n",
+    ),
+)
+
+# ``debug.report`` went away (1.0.0b32): ww no longer publishes debug
+# reports to GitHub. A report stays local and ``ww debug show`` prints it for
+# the operator to hand on, so the switch has nothing left to enable.
+DEBUG_REPORT = ConfigMigration(
+    id="debug-report",
+    deprecated_in="1.0.0b32",
+    why="ww no longer sends debug reports anywhere, so debug.report enables nothing",
+    anchor="settings-key-debug-report",
+    files=("settings",),
+    changes=(delete_key("debug.report"),),
+    title="Settings key `debug.report`",
+    notes=(
+        "Debug reports stay on the operator's machine under `.ww/debug/`, one "
+        "Markdown file each, written only when the operator agrees at the end "
+        "of a run. `ww debug show <id>` prints one to hand to ww's developers "
+        "by any channel the operator chooses; there is no `ww debug report` "
+        "command and no GitHub integration, so the switch is removed. "
+        "`debug.collect` is unchanged."
+    ),
+    example=(
+        '{"debug": {"collect": true, "report": true}}\n',
+        '{"debug": {"collect": true}}\n',
+    ),
+)
+
+CONFIG_MIGRATIONS: tuple[ConfigMigration, ...] = (
+    ASSESS_QUESTION,
+    WORKFLOW_RESTARTABLE,
+    DEBUG_REPORT,
+)
 
 
 @dataclass(frozen=True)

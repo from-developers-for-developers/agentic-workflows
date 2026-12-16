@@ -103,6 +103,7 @@ def write_branch_artifact(
             run_id=state.run_id,
             step_ordinals=ordinals,
             goto_round=record.goto_round,
+            ancestors=(*item.ancestors, item.step),
         ),
         render_step_artifact(
             task_id=state.task_id,

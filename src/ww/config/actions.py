@@ -45,6 +45,7 @@ HOOK_PHASES: tuple[HookPhase, ...] = (
     "before_complete",
     "after_complete",
     "before_complete_workflow",
+    "before_abandon_workflow",
 )
 
 
@@ -320,6 +321,7 @@ def _parse_hook(
     if scope in {"global", "workflow"} and phase not in {
         "before_start_workflow",
         "before_complete_workflow",
+        "before_abandon_workflow",
     }:
         allowed.add("steps")
     if scope == "global":

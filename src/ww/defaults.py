@@ -109,8 +109,8 @@ AGENT_INSTRUCTIONS = (
 # its own), ``ww-scriptize``, which starts ``ww-scriptize-rules``, and
 # ``ww-wizard``, which shapes workflows and rules with the operator through
 # ``setup apply``/``setup update`` and the rules skills.
-# ``ww-debug-report`` publishes collected debug records to ww's GitHub issues
-# after the operator confirms each one, and ``ww-workflow-feedback`` reviews
+# ``ww-debug-report`` lists, shows and reviews the local debug reports with
+# the operator, who hands them on themselves, and ``ww-workflow-feedback`` reviews
 # collected workflow feedback with the operator.
 WW_SKILL_NAME = "ww"
 SKILLS = {

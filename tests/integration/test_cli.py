@@ -1095,6 +1095,37 @@ def test_force_next_requires_explicit_operator_confirmation(
     assert "later-work" in capsys.readouterr().out
 
 
+def test_next_retry_without_an_interrupted_handler_asks_for_no_confirmation(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "ww.yaml").write_text(
+        """workflows:
+  - name: task
+    steps:
+      - name: work
+        description: Complete the work.
+""",
+        encoding="utf-8",
+    )
+    common = ["--root", str(tmp_path)]
+    start = ["start", "TASK-NORETRY", "-w", "task", "-a", "codex"]
+    assert (
+        main([*common, *start, "--requirements", "requirements", "--description", "d"])
+        == 0
+    )
+    assert main([*common, "next", "TASK-NORETRY"]) == 0
+    capsys.readouterr()
+    monkeypatch.setattr("sys.stdin.isatty", lambda: False)
+
+    # Nothing is interrupted or failed: the retry is refused for that reason
+    # alone, without a confirmation that could never lead anywhere.
+    assert main([*common, "next", "TASK-NORETRY", "--retry"]) == 1
+    refused = capsys.readouterr().err
+    assert "task has no interrupted automatic handler" in refused
+    assert "confirmation" not in refused
+    assert "may already have taken effect" not in refused
+
+
 def test_an_agent_confirms_a_force_with_yes_and_the_audit_says_so(
     tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
