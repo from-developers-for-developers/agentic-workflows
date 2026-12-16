@@ -53,6 +53,7 @@ from ww.extensions import ExtensionRegistry
 from ww.project_config import UsageSettings
 from ww.storage import Storage
 from ww.task_codenames import codenames
+from ww.task_ids import is_task_id
 from ww.task_references import resolve_task_reference
 
 from .store import (
@@ -496,6 +497,7 @@ class Collector:
             for invocation in self.invocations()
             if invocation.command == "start"
             and invocation.task
+            and is_task_id(invocation.task)
             and since <= invocation.at <= until
         ]
         own = [invocation for invocation in starts if invocation.session == session]

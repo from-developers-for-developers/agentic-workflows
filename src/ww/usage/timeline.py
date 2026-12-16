@@ -17,6 +17,7 @@ from ww.errors import WwError
 from ww.execution_models.records import StepProgress
 from ww.storage_adapters.base import TaskStorageAdapter
 from ww.task_envelope import read_task_envelope
+from ww.task_ids import is_task_id
 
 # How long after its run finished a task still takes a session's tokens:
 # the agent's closing reply to the operator belongs to the task.
@@ -59,6 +60,9 @@ class TaskTimes:
         return self._read(task_id) is not None
 
     def _read(self, task_id: str) -> tuple[_Run, ...] | None:
+        if not is_task_id(task_id):
+            # Read from the execution log, which an agent may have written.
+            return None
         if task_id not in self._runs:
             try:
                 runs, _, _ = self.tasks.read_task_record(task_id)

@@ -50,6 +50,8 @@ _RECENT_LIMIT = 200
 _LOG_FORMAT = "%H%x1f%s%x1f%cI"
 _LOG_FIELDS = 3
 SHORT_SHA = 7
+# Put before ``log`` or ``show``: showing a signature runs ``gpg.program``.
+NO_SIGNATURES = ("-c", "log.showSignature=false")
 
 
 @dataclass(frozen=True)
@@ -268,7 +270,7 @@ def task_workspace(
                 "current", branch, str(root), commit_format=commit_format
             )
         worktree = record.get("worktree") if record else None
-        if isinstance(worktree, str) and Path(worktree).is_dir():
+        if isinstance(worktree, str) and project_checkout(root, worktree):
             return TaskWorkspace(
                 "worktree", branch, worktree, commit_format=commit_format
             )
@@ -333,7 +335,10 @@ def _mentioning(root: Path, base: str | None, task_id: str) -> tuple[DirectCommi
 
 
 def _body(root: Path, sha: str) -> str:
-    return _git(root, "show", "-s", "--format=%B", "--end-of-options", sha) or ""
+    return (
+        _git(root, *NO_SIGNATURES, "show", "-s", "--format=%B", "--end-of-options", sha)
+        or ""
+    )
 
 
 def _log(
@@ -344,6 +349,7 @@ def _log(
     bound = [] if limit is None else [f"--max-count={limit}"]
     output = _git(
         cwd,
+        *NO_SIGNATURES,
         "log",
         "--reverse",
         *bound,
@@ -379,11 +385,33 @@ def _git(cwd: Path, *arguments: str) -> str | None:
 
 
 def _repository(root: Path, branch: dict[str, Any]) -> Path:
-    """Where to ask git: the task's recorded worktree while it exists."""
+    """Where to ask git: the task's recorded worktree, if the repository lists it."""
     worktree = branch.get("worktree")
-    if isinstance(worktree, str) and Path(worktree).is_dir():
+    if isinstance(worktree, str) and project_checkout(root, worktree):
         return Path(worktree)
     return root
+
+
+def project_checkout(root: Path, directory: str) -> bool:
+    """Whether ``directory`` is ``root`` or a worktree its repository lists.
+
+    A path read from ww's store may name any repository, one planted there
+    by an agent among them, whose own configuration runs a program as soon
+    as git works in it (``gpg.program``, ``core.fsmonitor``). So ww runs git
+    only where the project's repository says it has a checkout.
+    """
+    location = Path(directory)
+    if not location.is_absolute() or not location.is_dir():
+        return False
+    resolved = location.resolve()
+    if resolved == root.resolve():
+        return True
+    listed = _git(root, "worktree", "list", "--porcelain") or ""
+    return any(
+        Path(line.removeprefix("worktree ")).resolve() == resolved
+        for line in listed.splitlines()
+        if line.startswith("worktree ")
+    )
 
 
 def _default_base(config: ProjectConfig) -> str | None:
