@@ -37,6 +37,7 @@ import posixpath
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
 from collections.abc import Callable, Iterable
@@ -46,6 +47,7 @@ from pathlib import Path
 
 from ww.config_files import SETTINGS_FILE, SNAPSHOT_DIRECTORY, WORKFLOWS_FILE
 from ww.errors import ConfigurationError, StateError
+from ww.git_refs import branch_ref, strict_branch_error
 from ww.project_config import load_project_config
 from ww.reached_files import (
     SNAPSHOT_RECORD,
@@ -55,6 +57,7 @@ from ww.reached_files import (
     snapshot_missing,
     snapshot_record,
 )
+from ww.sides import configured_peers
 
 GIT_EXTENSION = "ww/git"
 
@@ -134,9 +137,26 @@ class ConfigSnapshots:
         return default if isinstance(default, str) and default else None
 
     def resolve(self, ref: str) -> str | None:
-        """The commit ``ref`` names, or ``None`` when it names none."""
+        """The commit ``ref`` names, or ``None`` when it names none.
+
+        A bare branch name means the local branch first (see
+        :mod:`ww.git_refs`); with peers configured, only that branch.
+        """
+        qualified = self._qualified(ref)
+        if qualified is None:
+            return None
+        return self._commit(qualified)
+
+    def _commit(self, ref: str) -> str | None:
         result = self._git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
         return result.strip() if result is not None and result.strip() else None
+
+    def _qualified(self, ref: str) -> str | None:
+        return branch_ref(
+            ref,
+            lambda full: self._git("show-ref", "--verify", "--quiet", full) is not None,
+            strict=bool(configured_peers(self.root)),
+        )
 
     def current(self) -> ConfigSource:
         """The configuration the ref's current commit holds.
@@ -144,11 +164,15 @@ class ConfigSnapshots:
         A configured ``config_ref`` that names no commit is an error; the
         default base branch that names none, or a commit without
         ``ww.yaml``, as before a project is set up there, reads the checkout.
+        With peers configured, a bare name that names a tag or another ref
+        but no local branch is an error too.
         """
         ref = self.ref()
         if ref is None:
             return self.checkout()
         commit = self.resolve(ref)
+        if commit is None and self._commit(ref) is not None:
+            raise strict_branch_error(ref, "config_ref")
         if commit is None:
             if load_project_config(self.root / SETTINGS_FILE).config_ref:
                 raise ConfigurationError(
@@ -162,11 +186,25 @@ class ConfigSnapshots:
         return ConfigSource(self.materialize(commit), ref, commit)
 
     def pinned(self, commit: str, ref: str | None) -> ConfigSource:
-        """The configuration a run recorded, written again when it is gone."""
+        """The configuration a run recorded, written again when it is gone.
+
+        With peers configured, the commit must be in this repository: a
+        snapshot folder alone, which anything able to write the store could
+        have left, is never read in its place.
+        """
         if self._repository_prefix() is None:
             raise StateError(
                 f"the task reads the configuration of commit {commit}, but "
                 f"{self.root} is no longer a Git repository"
+            )
+        if (
+            configured_peers(self.root)
+            and self._git("cat-file", "-e", f"{commit}^{{commit}}") is None
+        ):
+            raise StateError(
+                f"commit {commit[:12]}, whose configuration the task reads, isn't "
+                "in this repository; fetch it (for example `git fetch <remote>`), "
+                "then retry"
             )
         return ConfigSource(self.materialize(commit), ref, commit)
 
@@ -176,7 +214,10 @@ class ConfigSnapshots:
 
     def ahead(self, commit: str, ref: str) -> int | None:
         """How many commits ``ref`` has beyond ``commit``, when both resolve."""
-        result = self._git("rev-list", "--count", f"{commit}..{ref}")
+        qualified = self._qualified(ref)
+        if qualified is None:
+            return None
+        result = self._git("rev-list", "--count", f"{commit}..{qualified}")
         try:
             return int(result.strip()) if result is not None else None
         except ValueError:
@@ -192,7 +233,7 @@ class ConfigSnapshots:
         it is written again and swapped in.
         """
         target = self.directory / commit
-        if (target / SNAPSHOT_RECORD).is_file():
+        if (target / SNAPSHOT_RECORD).is_file() and self._trusted(target, commit):
             return target
         tree = self._tree(commit)
         self.directory.mkdir(parents=True, exist_ok=True)
@@ -205,6 +246,36 @@ class ConfigSnapshots:
             if staging.exists():
                 _remove(staging)
         return target
+
+    def _trusted(self, target: Path, commit: str) -> bool:
+        """Whether an existing snapshot may be read as it is.
+
+        Without peers, as always. With peers, anything able to write this
+        store may have planted or changed the folder, so it must hold exactly
+        what its commit gives: every file the scan copies, equal to its blob,
+        and the same record, and nothing else. A mismatch is rebuilt, with a
+        warning. Each snapshot is checked once per process.
+        """
+        if not configured_peers(self.root) or target in _VERIFIED:
+            return True
+        tree = self._tree(commit)
+        expected: dict[str, bytes] = {}
+
+        def keep(path: str, content: bytes) -> None:
+            expected.setdefault(path, content)
+
+        result = scan(
+            _Tree(tree.blobs, lambda blob: self._blob(blob, commit)), on_file=keep
+        )
+        expected[SNAPSHOT_RECORD] = snapshot_record(result.missing).encode("utf-8")
+        if _snapshot_files(target) == expected:
+            _VERIFIED.add(target)
+            return True
+        sys.stderr.write(
+            f"ww warning: the configuration snapshot of {commit[:12]} did not "
+            "match its commit; it was written again from Git\n"
+        )
+        return False
 
     def missing(self, source: ConfigSource) -> tuple[Reach, ...]:
         """The files ``source``'s commands reach that it lacks.
@@ -347,6 +418,27 @@ class ConfigSnapshots:
         except OSError:
             return None
         return result.stdout if result.returncode == 0 else None
+
+
+# The snapshots checked against their commit in this process (with peers).
+_VERIFIED: set[Path] = set()
+
+
+def _snapshot_files(directory: Path) -> dict[str, bytes] | None:
+    """Every file under ``directory`` by relative path; ``None`` on a link or
+    anything but files and directories."""
+    found: dict[str, bytes] = {}
+    for current, folders, files in os.walk(directory):
+        for name in (*folders, *files):
+            path = Path(current, name)
+            if path.is_symlink():
+                return None
+        for name in files:
+            path = Path(current, name)
+            if not path.is_file():
+                return None
+            found[path.relative_to(directory).as_posix()] = path.read_bytes()
+    return found
 
 
 def _make_read_only(directory: Path) -> None:

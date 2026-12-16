@@ -211,6 +211,142 @@ ref's commit has no `ww.yaml`, the repo level is read from the checkout. An
 explicit `config_ref` that names no commit is an error. Files that a step's
 text only mentions are not copied.
 
+A bare branch name in `config_ref` or a ww/git base branch resolves to
+`refs/heads/<name>` when that branch exists, otherwise as Git resolves it; a
+name starting with `refs/` is used as written. With peers configured, a bare
+name resolves to `refs/heads/<name>` only, and a bare `config_ref` that names
+no local branch but another ref, such as a tag, is an error. ww/git starts a
+task branch from, and merges, the ref so resolved.
+
+### Sides and peers
+
+A side is one place ww runs for a project: `host`, or the id in `WW_SIDE` (up
+to 64 letters, digits, dots, dashes, underscores or colons, starting with a
+letter or digit, no slash). Each side writes only its own store. A store
+records the side that created it in `.ww/side.json` (`{"side",
+"recorded_at"}`), written once with an exclusive create by the first command
+that writes the store; a later command from another side warns on stderr.
+A side's slug lowercases its id and turns every character other than a
+letter, digit, dot, dash or underscore into a dash.
+
+`peers` in `ww.local.json` is a list of `{"side": <id>, "state": <absolute
+path>}`. Sides and slugs are unique, no peer is this side, and no peer's
+store is, holds or lies inside this side's `.ww`. `ww peer add <side>
+<path>` (an existing directory), `ww peer list [--json]` and `ww peer remove
+<side>` edit and show the list, keeping the file's other keys. With peers
+configured:
+
+- a task argument (`task_id`, `lookup`'s reference, `features changed`'s
+  task) whose part before the first `/` is a peer's id or slug is refused
+  before anything reads task state: ``<reference> runs in <side>, read-only
+  here; `ww adopt` to take it over``;
+- printed commands start with the installed ww: the project's configured
+  binary found on `PATH` or named by path, else the running program, else
+  `ww-agentic-workflows` on `PATH`, each by absolute path and never one
+  inside the project; found nowhere, the bare standard name.
+
+A peer's tasks are read from `tasks/` in its store, each through
+`ww.task_envelope.envelope_from` over `PeerStore` (index `state.json`, run
+documents, `codename.json`); a directory under a task other than `runs`
+holding `state.json` or `direct-work.json` is a child task, at most 6 levels
+deep. `ww tasks` appends them as rows whose `task_id` is `<side>/<task>`,
+whose `codename` is `<side>/<codename>`, and whose JSON carries `side`; with
+`task_format: explicit`, a row whose task ID matches a task here follows
+that task's block. `ww tasks --json` adds `peers: [{side, slug,
+unreadable}]` when peers are configured. `ww status <side>/<task> [--run
+RUN] [--json]` prints the task read-only: `side`, `task_id`, `reference`,
+`codename`, `status`, `unreadable`, `read_only: true` and `runs` (`run`,
+`reference`, `workflow`, `status`, `created_at`, `updated_at`,
+`written_by`, `description`, `artifacts`, the Markdown files under the
+run's `steps`, at most 500, and `headless`, the run's launch records as
+written, never probed). `status` is the only command a peer reference does
+not refuse. `ww visualize` adds peer tasks to `/api/tasks` (with
+`unreadable_peers`), serves `/api/task` and `/api/artifact` for them, and
+marks them `reduced.kind: "peer"`.
+
+With peers configured, `ConfigSnapshots.pinned` first checks that the run's
+pinned commit is in the repository (`git cat-file -e <sha>^{commit}`) and
+otherwise fails with "commit <sha> ... isn't in this repository; fetch it",
+never reading an existing `.ww/config/<sha>/` in its place.
+
+ww/git's `branch_sources` (a list of remote names, no `/`, default none)
+supplies a missing task branch: `start-task-branch` checks the name with
+`git check-ref-format --branch`, creates it with `git branch --no-track --
+<branch> refs/remotes/<source>/<branch>` from the first source that has it,
+records `source` beside it, and reports `created <branch> from
+<source>/<branch>`. An existing local branch is never replaced by a remote
+one. Branch records carry `run_id`; a lookup takes the run's own latest
+record, else the task's latest. A run's branch and worktree name is the
+task's own for the task's only open run on this side, `<branch>-<side
+slug>` for another side's run, and adds `-<run id>` for a further open run
+on this side (`run_branch_name`); ww/git's `import_branch(context, source,
+branch)` imports a remote branch under that side name when the task's name
+is taken here, and refuses when that name is taken too.
+
+A peer entry's optional `cards` is an absolute folder apart from this side's
+`.ww` (`ww peer add ... --cards DIR`). `ww peer send <task> <side>` writes
+`<cards>/<task, "/" as "--">.json` atomically: `{format: "ww-task-card",
+version: 1, task_id, codename, description, requirements, base_branch,
+config_commit, sent_by, sent_at}`. `ww start --card FILE` reads a card
+(`O_NOFOLLOW`, a regular file of at most 8 MiB, format and version checked)
+and takes from it the task ID (a given ID must match), and the description,
+requirements and codename unless given; `--requirements` and
+`--description` are required only without `--card`. The task's metadata
+records `card_from`.
+
+`ww adopt <side>/<task>/<run> --commit <sha> --agent A [--branch B] [--from
+REMOTE] [--workflow W] [--yes]` is the second command a peer reference
+passes. It refuses unless the configuration is read from a commit, the run
+exists, this side has no open run of the task, the workflow exists here, and
+ww/git's `import-branch check` finds the branch (given, else the sandbox's
+latest ww/git record of that task and run) under `refs/remotes/<remote>/` at
+exactly `<sha>`, with the task's configured branch absent here or at `<sha>`.
+After `confirm_operator` (or `--yes`), `import-branch create` makes that
+branch at `<sha>` (`git branch --no-track`), `start` runs with the sandbox
+run's description suffixed `(adopted from <side>)` and requirements prefixed
+`Adopted from <side>/<task>/<run>. The requirements below were written by
+<side>:` (the run's `*-init.md` artifact), the run's step artifacts are
+copied to `.ww/tasks/<task>/documents/adopted/<side slug>/<run>/`, and the
+task metadata gains `adopted_from` and `adopted_commit`. The output lists the
+steps the sandbox wrote artifacts for and how to move past them.
+
+With peers configured, hook commands are `<installed ww> hook <event>
+--agent <agent>` (`HookProtocol.hook_command`, recognised by `owns` like
+`.../ww hook`), and ww/git's `create-worktree` copies no launcher.
+
+Side records written now also hold `schema` (the task state schema this ww
+writes); existing records are never rewritten. Peer rows in `ww tasks --json`
+carry `schema_version` and `written_by` from the task's index, and the text
+notes and `ww status <side>/<task>` (also as JSON keys) name a schema other
+than this ww's.
+
+With peers configured, `ConfigSnapshots.materialize` reuses an existing
+`.ww/config/<sha>/` only when its files, read without following links, are
+exactly the scan of `<sha>`'s tree (each equal to its blob) plus a record
+equal to `snapshot_record` of that scan; otherwise it rebuilds the snapshot
+and prints `ww warning: the configuration snapshot of <sha> did not match its
+commit; it was written again from Git`. A snapshot is checked once per
+process.
+
+`sandbox` in `ww.local.json` (only there) is `"shared"` or `{"mode":
+"shared", "refuse_actions": bool}`. Every command then warns on stderr; with
+`refuse_actions`, `start`, `run`, `next`, `complete`, `check`, `fail`,
+`start-child`, `launch`, `adopt` and `rules run` exit 1. `ww peer isolate` removes `sandbox` and appends
+every open run of this store to `.ww/untrusted-runs.json` (`{"runs":
+[{task_id, run_id, marked_at}]}`); a command naming such a task is refused
+unless it is `status`, `instruction`, `requirements`, `handoff`,
+`artifacts`, `items`, `item`, `documents`, `metadata`, `codename`, `lookup`,
+`reset` or `peer`. `ww peer trust <task> [--yes]` clears the task's marks
+after the operator confirms.
+
+Peer stores are read only through `ww.peer_store.PeerStore`, which opens
+the store's real path and every component under it with `O_NOFOLLOW`
+relative to the directory it holds, reads regular files only (checked with
+`lstat` before and `fstat` after opening, same inode), refuses files over 8
+MiB, directories over 10,000 entries, more than 50,000 files per reader, and
+any directory on its way holding two names that differ only in letter case,
+and reports each refusal or parse failure as `Unreadable(reason)`.
+
 ## Setup fragments
 
 `ww setup apply <file> --for me|team` places configuration a setup skill
@@ -391,6 +527,9 @@ base branch, or is `false` to read the checkout (see
 [Configuration read from a commit](#configuration-read-from-a-commit)).
 `task_format` controls generated task IDs, `rules` configures check guidance, `projects` lists
 available project directories, and `extensions` holds extension settings.
+`peers` lists other sides' state stores ww may read but never write (see
+[Sides and peers](#sides-and-peers)); only `ww.local.json` may set it, and
+the user or repo file that sets it is refused.
 `agents` declares agents ww has no adapter for, and holds under
 `agents.<name>.headless` how ww runs a built-in agent headless (see
 [Running agents headless](features.md#running-agents-headless)); a built-in

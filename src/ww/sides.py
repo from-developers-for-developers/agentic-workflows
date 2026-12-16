@@ -1,0 +1,330 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Sides: the host and the sandboxes whose ww state a checkout may read.
+
+A side is one place ww runs for a project: the operator's machine, the host,
+or a sandbox such as an agbox container working in its own clone. Each side
+keeps its own state store, the ``.ww`` it sees, and only that side writes
+it. Nothing a sandbox writes may decide what ww runs on the host, so the
+host never shares a writable store with a sandbox; it may only read a
+sandbox's store, a *peer*, through :mod:`ww.peer_store`.
+
+A side is named by its id: ``host`` by default, or the value of
+``WW_SIDE``, which a sandbox sets (``agbox:<project>``). Each store records
+the id of the side that created it, once, in ``.ww/side.json``.
+
+The peers a checkout may read are listed in ``peers`` in ``ww.local.json``
+and nowhere else: that file lies in the operator's checkout, which a
+sandbox in its own clone cannot reach, while ``ww.json`` and the user file
+reach a checkout through commits and other projects. With no peers, ww
+behaves as it always did.
+
+```json
+{"peers": [{"side": "agbox:shop", "state": "/home/me/.agbox/shop/ww",
+            "cards": "/home/me/.agbox/shop/cards"}]}
+```
+
+``cards``, optional, is the folder ``ww peer send`` writes task cards to
+for that side, which agbox mounts read-only into the sandbox.
+
+A task or run another side holds is named ``<side>/<task>``; every command
+here that acts on a task refuses such a reference.
+
+``sandbox`` in ``ww.local.json`` says this checkout is still shared with a
+sandbox that writes its files, ``.ww`` included (agbox's shared mode):
+``"shared"``, or ``{"mode": "shared", "refuse_actions": true}``. Every
+command then warns, and with ``refuse_actions`` the commands that run
+handlers, hooks or checks are refused.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from ww.config_files import (
+    LOCAL_SETTINGS_FILE,
+    configuration_file_exists,
+    read_configuration_file,
+)
+from ww.errors import ConfigurationError
+
+SIDE_VARIABLE = "WW_SIDE"
+SANDBOX_KEY = "sandbox"
+HOST_SIDE = "host"
+# The file inside a store naming the side that created it.
+SIDE_RECORD = "side.json"
+PEERS_KEY = "peers"
+# A side id: letters, digits, dots, dashes, underscores and colons, such as
+# "host" or "agbox:shop". No slash: references join side and task with one.
+_SIDE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
+# What a slug keeps; everything else becomes a dash.
+_SLUG_UNSAFE = re.compile(r"[^a-z0-9._-]+")
+
+
+@dataclass(frozen=True)
+class Peer:
+    """Another side's state store that ww may read, never write.
+
+    ``store_path`` is read only through :class:`ww.peer_store.PeerStore`.
+    """
+
+    side: str
+    store_path: Path
+    # Where ``ww peer send`` writes task cards for this side, if anywhere.
+    cards: Path | None = None
+
+    @property
+    def slug(self) -> str:
+        return side_slug(self.side)
+
+
+def validate_side(value: object, context: str) -> str:
+    """``value`` as a side id, or a :class:`ConfigurationError` naming ``context``."""
+    if not isinstance(value, str) or not _SIDE.fullmatch(value.strip()):
+        raise ConfigurationError(
+            f"{context} must be a side id: up to 64 letters, digits, dots, "
+            "dashes, underscores or colons, starting with a letter or digit, "
+            'such as "host" or "agbox:shop"'
+        )
+    return value.strip()
+
+
+def side_slug(side: str) -> str:
+    """``side`` in a form safe for Git ref names and every filesystem.
+
+    Lower case, since a case-insensitive filesystem cannot tell two cases
+    apart; every other character than a letter, digit, dot, dash or
+    underscore becomes a dash, and no dot or dash leads, trails or repeats
+    in a way Git refuses (``agbox:Shop`` becomes ``agbox-shop``).
+    """
+    slug = _SLUG_UNSAFE.sub("-", side.lower())
+    slug = re.sub(r"\.{2,}", ".", slug)
+    slug = re.sub(r"-{2,}", "-", slug).strip(".-")
+    if slug.endswith(".lock"):
+        slug = slug.removesuffix(".lock") + "-lock"
+    return slug or "side"
+
+
+def current_side() -> str:
+    """The side this process runs on: ``WW_SIDE``, else the host."""
+    configured = os.environ.get(SIDE_VARIABLE)
+    if configured is None or not configured.strip():
+        return HOST_SIDE
+    return validate_side(configured, SIDE_VARIABLE)
+
+
+def parse_peers(data: Any, path: str) -> tuple[Peer, ...]:
+    """The ``peers`` list of a settings file, validated."""
+    if data is None:
+        return ()
+    if not isinstance(data, list):
+        raise ConfigurationError(f"{path}.{PEERS_KEY} must be a list")
+    peers: list[Peer] = []
+    for index, item in enumerate(data):
+        context = f"{path}.{PEERS_KEY}[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigurationError(f"{context} must be an object")
+        unknown = set(item) - {"side", "state", "cards"}
+        if unknown:
+            raise ConfigurationError(
+                f"{context} has unknown key(s): {', '.join(sorted(unknown))}"
+            )
+        side = validate_side(item.get("side"), f"{context}.side")
+        location = item.get("state")
+        if not isinstance(location, str) or not location.strip():
+            raise ConfigurationError(f"{context}.state must be a path")
+        store = Path(location.strip()).expanduser()
+        if not store.is_absolute():
+            raise ConfigurationError(f"{context}.state must be an absolute path")
+        cards_value = item.get("cards")
+        cards = None
+        if cards_value is not None:
+            if not isinstance(cards_value, str) or not cards_value.strip():
+                raise ConfigurationError(f"{context}.cards must be a path")
+            cards = Path(cards_value.strip()).expanduser()
+            if not cards.is_absolute():
+                raise ConfigurationError(f"{context}.cards must be an absolute path")
+        for earlier in peers:
+            if earlier.side == side or earlier.slug == side_slug(side):
+                raise ConfigurationError(
+                    f"{path}.{PEERS_KEY} lists side {side!r} twice "
+                    f"(its slug {side_slug(side)!r} must be unique too)"
+                )
+        peers.append(Peer(side, store, cards))
+    return tuple(peers)
+
+
+@dataclass(frozen=True)
+class SharedMode:
+    """``sandbox`` in ``ww.local.json``: this checkout is shared with a sandbox."""
+
+    refuse_actions: bool = False
+
+
+def parse_sandbox(data: Any, path: str) -> SharedMode | None:
+    """The ``sandbox`` setting of a settings file, validated."""
+    if data is None:
+        return None
+    if data == "shared":
+        return SharedMode()
+    if isinstance(data, dict) and data.get("mode") == "shared":
+        unknown = set(data) - {"mode", "refuse_actions"}
+        refuse = data.get("refuse_actions", False)
+        if not unknown and isinstance(refuse, bool):
+            return SharedMode(refuse)
+    raise ConfigurationError(
+        f'{path}.{SANDBOX_KEY} must be "shared" or {{"mode": "shared", '
+        '"refuse_actions": true|false}'
+    )
+
+
+def _local_settings(root: Path) -> dict[str, Any]:
+    path = root / LOCAL_SETTINGS_FILE
+    if not configuration_file_exists(path):
+        return {}
+    try:
+        raw = json.loads(read_configuration_file(path))
+    except (OSError, json.JSONDecodeError) as error:
+        raise ConfigurationError(f"invalid {path}: {error}") from error
+    if not isinstance(raw, dict):
+        raise ConfigurationError(f"{path} must contain a JSON object")
+    return raw
+
+
+def shared_mode(root: Path) -> SharedMode | None:
+    """Whether the checkout at ``root`` is shared with a sandbox, from
+    ``ww.local.json`` alone."""
+    return parse_sandbox(_local_settings(root).get(SANDBOX_KEY), LOCAL_SETTINGS_FILE)
+
+
+def shared_warning(mode: SharedMode) -> str:
+    """What every command says while the checkout is shared with a sandbox."""
+    text = (
+        f"this checkout is shared with a sandbox ({LOCAL_SETTINGS_FILE}: "
+        f"{SANDBOX_KEY}): its files, .ww included, can be written by the "
+        "sandbox, and ww runs what they say"
+    )
+    if mode.refuse_actions:
+        text += "; commands that run handlers, hooks or checks are refused"
+    return text
+
+
+def configured_peers(root: Path) -> tuple[Peer, ...]:
+    """The peers the checkout at ``root`` may read, from ``ww.local.json`` alone.
+
+    A peer must be another side than this one, and its store must not be
+    this checkout's own ``.ww``, lie inside it or hold it, so nothing that
+    maintains this store ever touches a peer's.
+    """
+    raw = _local_settings(root)
+    peers = parse_peers(raw.get(PEERS_KEY), LOCAL_SETTINGS_FILE)
+    own = current_side()
+    store = (root / ".ww").resolve()
+    for peer in peers:
+        if peer.side == own:
+            raise ConfigurationError(
+                f"{LOCAL_SETTINGS_FILE} lists side {peer.side!r} as a peer, "
+                "but that is this side"
+            )
+        check_store_location(peer.store_path, store)
+        if peer.cards is not None:
+            check_store_location(peer.cards, store)
+    return peers
+
+
+def check_store_location(peer_store: Path, own_store: Path) -> None:
+    """Refuse a peer store that is, holds or lies inside this side's store."""
+    location = peer_store.resolve()
+    if (
+        location == own_store
+        or own_store in location.parents
+        or location in own_store.parents
+    ):
+        raise ConfigurationError(
+            f"peer state {peer_store} overlaps this side's own store "
+            f"{own_store}; a peer's store must lie apart from it"
+        )
+
+
+def peer_reference(reference: str, peers: tuple[Peer, ...]) -> Peer | None:
+    """The peer a ``<side>/<task>`` reference names, if any.
+
+    Only a configured side counts, by its id or its slug, so a child task
+    such as ``TASK-7/slice-1`` is never taken for one.
+    """
+    side, separator, rest = reference.strip().partition("/")
+    if not separator or not rest:
+        return None
+    return next(
+        (peer for peer in peers if side in {peer.side, peer.slug}),
+        None,
+    )
+
+
+def split_peer_reference(
+    reference: str, peers: tuple[Peer, ...]
+) -> tuple[Peer, str] | None:
+    """The peer a ``<side>/<task>`` reference names and the task part, if any."""
+    peer = peer_reference(reference, peers)
+    if peer is None:
+        return None
+    return peer, reference.strip().partition("/")[2]
+
+
+def peer_refusal(reference: str, peer: Peer) -> str:
+    """Why a command here does not act on another side's task."""
+    return (
+        f"{reference.strip()} runs in {peer.side}, read-only here; "
+        "`ww adopt` to take it over"
+    )
+
+
+def recorded_side(runtime: Path) -> str | None:
+    """The side recorded in the store at ``runtime``, when it is readable."""
+    try:
+        data = json.loads((runtime / SIDE_RECORD).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    side = data.get("side") if isinstance(data, dict) else None
+    return side if isinstance(side, str) else None
+
+
+def record_side(runtime: Path) -> str | None:
+    """Record this side in the store at ``runtime`` once; warn on a mismatch.
+
+    The record is created with ``O_EXCL``, so it is written once and never
+    replaced. Returns a warning when the store was created by another side
+    than this one, which means two sides write the same store.
+    """
+    # Imported here: the storage adapters import the settings, which import
+    # this module.
+    from ww.storage_adapters.task_document import TASK_STATE_SCHEMA_VERSION
+
+    side = current_side()
+    runtime.mkdir(parents=True, exist_ok=True)
+    record = {
+        "side": side,
+        "recorded_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        # The task state schema this ww writes; older records lack it.
+        "schema": TASK_STATE_SCHEMA_VERSION,
+    }
+    try:
+        descriptor = os.open(
+            runtime / SIDE_RECORD, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644
+        )
+    except FileExistsError:
+        recorded = recorded_side(runtime)
+        if recorded is not None and recorded != side:
+            return (
+                f"this store, {runtime}, was created by side {recorded!r}, but "
+                f"this is side {side!r}: each side should keep its own store"
+            )
+        return None
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(record, indent=2) + "\n")
+    return None

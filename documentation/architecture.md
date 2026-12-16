@@ -1743,6 +1743,88 @@ Documents named in step text are read in the worktree. Tools come from
 `PATH` or the step's directory, so `rules convert` refuses a `--config` file
 that Git ignores (`rule_conversion.require_committable`).
 
+
+## Sides and peers
+
+`../src/ww/sides.py` names the side a process runs on (`current_side`:
+`WW_SIDE`, else `host`), its ref- and filesystem-safe `side_slug`, and the
+`Peer`s a checkout may read (`configured_peers(root)`, from `ww.local.json`
+alone; `project_config` accepts `peers` only at the local level through
+`LOCAL_ONLY_SETTINGS`). `record_side` writes `.ww/side.json` once with
+`O_EXCL`; the CLI calls it before any command that writes the store and
+warns when another side created it. Before `_config_source` reads any task
+state, `cli.main._peer_reference_refusal` refuses a task argument whose
+first segment is a peer's side or slug (`peer_reference`), so no command
+reads a peer's state to act on it. With peers, `executable.project_command(
+..., installed=True)` prints `installed_command`, the ww installed outside
+the project, instead of `./ww`.
+
+`../src/ww/peer_store.py` is the only code that opens a peer's store
+(`Peer.store_path`; `tests/unit/test_peer_store.py` enforces both that and
+that the module holds no write call or flag). `PeerStore` walks from
+`realpath(store_path)` with `os.open(..., O_NOFOLLOW, dir_fd=...)` per
+component, lists each directory to refuse case twins and oversized listings,
+reads regular files only (an `lstat` before and an `fstat` after opening,
+compared by inode), bounded by `MAX_FILE_BYTES`, `MAX_DIRECTORY_ENTRIES` and
+`MAX_FILES_READ`, and raises `PeerUnreadableError`; `load_json` turns that into
+an `Unreadable(reason)` value.
+
+`../src/ww/peer_tasks.py` reads a peer's tasks for display only: it walks
+`tasks/` through one `PeerStore` (which caches each directory's checked
+listing per reader), reads each task with `task_envelope.envelope_from`, the
+same plain-JSON envelope reader the reduced view of an unreadable task
+uses, and never a schema decoder, storage adapter or service; step
+artifacts and headless launch records are listed from the files as
+written. `task_list.with_peer_rows` places them in `ww tasks`,
+`render_peer_status` prints `ww status <side>/<task>` (the one command
+`_peer_reference_refusal` lets through, via `_PEER_READING_COMMANDS`), and
+`visualize.tasks.peer_task_list`, `task_detail` and `artifact_text` serve
+them to the page, which the server reads on every request since the watcher
+follows only this side's store.
+
+Runs are the unit ww/git keys branches by: `_record_branch` adds the
+context's `run_id`, `_own_record` reads the run's own latest record and
+falls back to the task's latest (records written before carried no run), and
+`run_branch_name` names any other run's branch and worktree. One open run
+per task and side stays enforced in one place,
+`WorkflowService._abandon_open_run`, which reads only this side's store,
+and the task lock in one, `FileTaskStorageAdapter.lock_task`. `branch_sources`
+and `import_branch` take branches from remote-tracking refs without ever
+resetting a local branch; `ConfigSnapshots.pinned` refuses, with peers, a
+pinned commit the repository lacks.
+
+`../src/ww/task_cards.py` writes and reads task cards (`send_card` into a
+peer's `cards` folder, `read_card` refusing links and large or malformed
+files); `cli/peers.py` sends them and `cli.main._start` starts from one.
+`../src/ww/adoption.py` adopts a peer's run: `plan_adoption` checks every
+precondition without changing anything (the configuration source, the peer
+run through `peer_tasks`, the local open run, the workflow, and the branch
+through ww/git's `import-branch check` command, reached by the extension
+API like any extension command), `cli.main._adopt` asks the operator, and
+`adopt` runs `import-branch create`, calls `WorkflowService.start` with
+labelled description and requirements, copies the peer's step artifacts
+through `PeerStore` into the task's documents and records the adoption in
+the task's metadata. `executable.printed_executable(..., installed=True)`
+also marks the command as the installed ww, which `HookProtocol.hook_command`
+puts in registered hooks.
+
+`../src/ww/untrusted_runs.py` keeps the runs `ww peer isolate` marked when a
+checkout stopped being shared (`mark_open_runs`, `trust`), and
+`untrusted_refusal`, which `cli.main` checks right after resolving a task
+reference. It asks the operator rather than recompiling: ww runs the concrete
+plan, which items, gotos and replans change on purpose, so a fresh compile
+cannot tell an edit from progress. `sides.shared_mode` reads `sandbox` from
+`ww.local.json`; `cli.main` warns for it and, with `refuse_actions`, refuses
+the commands `_runs_actions` names: `_SHARED_REFUSED_COMMANDS` and `rules run`.
+`ConfigSnapshots._trusted` checks a reused snapshot against a rescan of its
+commit when peers are configured.
+
+`../src/ww/git_refs.py` holds `branch_ref`: a bare branch name means
+`refs/heads/<name>` when it exists, a `refs/` name is used as written, and
+otherwise the bare name stands unless `strict`, which peers make it.
+`ConfigSnapshots.resolve` and `ahead`, and ww/git's `_branch_revision`
+(task branch start points, `merge-branch`), resolve through it.
+
 ## Parent and child tasks
 
 One workflow can decompose a task into independently executable child tasks.

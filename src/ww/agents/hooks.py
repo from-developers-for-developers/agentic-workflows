@@ -16,10 +16,13 @@ The base class is the nested shape Claude Code and Codex share
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+from ww.executable import installed_executable
 
 from .usage import TurnUsage
 
@@ -28,6 +31,9 @@ HOOK_EVENTS: tuple[HookEvent, ...] = ("session-start", "stop", "interrupt")
 # Every command ww registers carries this, so ww recognises its own entries
 # among the agent's other hooks without any marker the agent would reject.
 HOOK_SIGNATURE = "ww hook "
+# The same signature where the command names the installed ww by path, such
+# as ``/usr/local/bin/ww-agentic-workflows hook``.
+_HOOK_CALL = re.compile(r"\bww(?:-[\w.-]+)?['\"]? hook ")
 
 
 @dataclass(frozen=True)
@@ -76,10 +82,19 @@ class HookProtocol:
             f"{event} --agent {shlex.quote(agent)}"
         )
 
+    def hook_command(self, agent: str, event: HookEvent) -> str:
+        """The registered command: the installed ww where other sides' work
+        reaches this checkout (peers are configured), since a worktree's own
+        ``ww`` is repository code a branch can change; else :meth:`command`."""
+        installed = installed_executable()
+        if installed is not None:
+            return f"{installed} hook {event} --agent {shlex.quote(agent)}"
+        return self.command(agent, event)
+
     def owns(self, agent: str, command: object) -> bool:
         return (
             isinstance(command, str)
-            and HOOK_SIGNATURE in command
+            and _HOOK_CALL.search(command) is not None
             and f"--agent {shlex.quote(agent)}" in command
         )
 
@@ -106,7 +121,7 @@ class HookProtocol:
                     "hooks": [
                         {
                             "type": "command",
-                            "command": self.command(agent, registration.event),
+                            "command": self.hook_command(agent, registration.event),
                             "timeout": registration.timeout,
                         }
                     ]
@@ -164,7 +179,7 @@ class FlatHooks(HookProtocol):
         return {
             registration.native: [
                 {
-                    "command": self.command(agent, registration.event),
+                    "command": self.hook_command(agent, registration.event),
                     "timeout": registration.timeout,
                 }
             ]

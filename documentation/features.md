@@ -1830,10 +1830,178 @@ copied; agents read them in their worktree. Without Git, with
 the configuration from the checkout as before. An explicit `config_ref` that
 names no commit is an error.
 
+A bare branch name, in `config_ref` or a ww/git base branch, means the local
+branch whenever one exists: Git would otherwise prefer a tag of the same
+name, which a fetch from another repository can bring along. A full ref name
+such as `refs/remotes/origin/main` is used as written. With
+[peers](#sandboxes-and-peers) configured, a bare name means the local branch
+only, and one that names no local branch is an error.
+
 Agents read ww's configuration only through the paths a page gives or
 through `$WW_ROOT`, and never browse `.ww/config/`. A check gets its tools
 from `PATH` or the step's directory. `WW_ROOT` holds only committed files,
 never untracked tooling such as `node_modules` or a virtualenv.
+
+## Sandboxes and peers
+
+An agent may work in a sandbox, such as an agbox container with its own
+clone of the repository, while the operator runs ww on the host. ww keeps
+each such *side* apart: each has its own state store, the `.ww` it sees,
+and only that side writes it. A task's saved plan holds the commands ww
+runs for it, so a store a sandbox could write would let it choose what ww
+runs on the host. The host therefore never shares a writable store with a
+sandbox; it may read a sandbox's store, a *peer*, and never writes or acts
+on it.
+
+A side is named by its id: `host`, or the value of `WW_SIDE`, which the
+sandbox sets (for example `agbox:shop`). Each store records the id of the
+side that created it, once, in `.ww/side.json`, and ww warns when another
+side writes it. Where an id becomes part of a branch or file name it is
+used as a slug, `agbox-shop`, safe for Git and every filesystem.
+
+The peers a checkout reads are listed in `ww.local.json`, and only there:
+the repo and user files reach a checkout from commits and other projects,
+so ww refuses `peers` in them.
+
+```console
+$ ./ww peer add agbox:shop ~/.agbox/shop/ww
+ww now reads the state of agbox:shop at /home/me/.agbox/shop/ww, and never writes it.
+$ ./ww peer list
+This side: host
+
+Peers (read-only):
+- agbox:shop (agbox-shop): /home/me/.agbox/shop/ww
+$ ./ww peer remove agbox:shop
+```
+
+A peer's store must be a directory apart from this side's own `.ww`. A task
+another side holds is named `<side>/<task>`, and every command that acts on
+a task refuses it:
+
+```console
+$ ./ww next agbox:shop/TASK-12
+ww error: agbox:shop/TASK-12 runs in agbox:shop, read-only here; `ww adopt` to take it over
+```
+
+`ww tasks` lists each peer's tasks after this side's, named
+`<side>/<task>` (`--json` adds their `side`, and a `peers` list saying
+whether each store could be read), and `ww status <side>/<task>` shows one,
+with its runs as `<side>/<task>/<run>`, their step artifacts and any
+headless launches as the sandbox recorded them:
+
+```console
+$ ./ww tasks
+TASK-12             in_progress  2026-12-15 10:02  Add the export
+agbox:shop/TASK-3   in_progress  2026-12-15 10:40  Fix the totals
+
+Tasks named <side>/<task> are another side's, read from its store and shown read-only: ww never acts on them here.
+$ ./ww status agbox:shop/TASK-3
+# agbox:shop/TASK-3 · read-only
+...
+```
+
+Only the envelope of a peer's task is read: its runs, their workflow,
+status, times and description. A codename is shown as `<side>/<codename>`
+and never names a task here. With `task_format: explicit`, a peer's task
+with the same external ID as one here is the same task, listed right after
+it. `ww visualize` shows peer tasks in the Tasks tab, reduced and badged
+with their side, and opens their step artifacts; it reads peers' stores on
+every request, since it does not watch them. A store that cannot be read is
+named under the list instead of failing the command.
+
+A sandbox's branches arrive here through Git, as remote-tracking refs; the
+ww/git setting [`branch_sources`](#what-wwgit-does-with-those-settings) lets a
+task take its branch from them, and with peers configured a task whose
+pinned configuration commit is missing here stops with "commit ... isn't in
+this repository; fetch it" instead of reading whatever snapshot folder
+carries that commit's name.
+
+### Handing a task over, and adopting a run back
+
+To hand a task to a sandbox, give its peer a cards folder, which agbox
+mounts read-only into the sandbox, and send the task's card there; in the
+sandbox, start from the card:
+
+```console
+$ ./ww peer add agbox:shop ~/.agbox/shop/ww --cards ~/.agbox/shop/cards
+$ ./ww peer send TASK-12 agbox:shop
+Sent TASK-12 to agbox:shop: /home/me/.agbox/shop/cards/TASK-12.json
+# in the sandbox:
+$ ./ww start --card /cards/TASK-12.json --workflow task --agent claudecode
+```
+
+The card holds the task's ID, codename, description and requirements, and
+the base branch and configuration commit the host used; the sandbox's task
+records which side sent it (`card_from` in its metadata).
+
+Adopting is the one point where a sandbox's code runs here. Review the
+sandbox's branch at a commit, then adopt the run at exactly that commit:
+
+```console
+$ ./ww adopt agbox:shop/TASK-12/01-task --commit 3f2a9c1… --agent claudecode
+```
+
+ww checks everything first: that this project reads its configuration from
+a commit (`config_ref`), that the run exists and no run of the task is open
+here, that the sandbox's branch (from its ww/git records, or `--branch`) is
+on a remote here (`--from`, else the first of ww/git's `branch_sources`) at
+exactly that commit, that the task's branch here is free or already there,
+and that this side defines the workflow (`--workflow` chooses another). It
+then says what will run and asks; `--yes` confirms for an agent the operator
+told to. ww creates the task's branch at the commit, starts a new run from
+this side's configuration, copies the sandbox run's step artifacts into the
+task's documents under `adopted/<side>/<run>/`, labels its description and
+requirements with the side, and records `adopted_from` and `adopted_commit`
+in the task's metadata. ww cannot start a run at a later step: the run starts
+at its first step, and ww lists the steps the sandbox wrote artifacts for,
+which you move past with `ww next <task> --force --reason "..."`.
+
+### Shared checkouts, and leaving them
+
+In agbox's shared mode a sandbox writes this checkout, `.ww` included, so
+anything ww runs here may come from it. Saying so in `ww.local.json` makes
+every command warn, and can refuse the commands that run handlers, hooks or
+checks (`start`, `run`, `next`, `complete`, `check`, `fail`, `start-child`,
+`launch`, `adopt`, `rules run`):
+
+```json
+{"sandbox": {"mode": "shared", "refuse_actions": true}}
+```
+
+(`"sandbox": "shared"` warns only.) When the project moves to isolated mode,
+`ww peer isolate` drops the setting and marks every run then open as
+untrusted, since its saved plan could have been edited. ww shows such a run
+but acts on none of it until you have looked at it and run `ww peer trust
+<task> --yes`, or reset it:
+
+```console
+$ ./ww peer isolate
+This checkout is no longer shared with a sandbox. These runs were open while it was, ...
+- TASK-12 run 01-task
+$ ./ww next TASK-12
+ww error: TASK-12 run 01-task was open while this checkout was shared with a sandbox, ...
+$ ./ww peer trust TASK-12 --yes
+```
+
+With peers configured, ww also checks each configuration snapshot it reuses
+against its commit, once per command: a folder under `.ww/config/` that does
+not hold exactly what the commit gives is written again from Git, with a
+warning. A peer task written in another task state schema than this ww's is
+shown from its envelope all the same, and `ww tasks` and `ww status` say
+which schema and ww wrote it.
+
+With peers configured, the commands pages print start with the ww installed
+on this machine, by absolute path, never with `./ww` or another script in
+the repository, which a branch from a sandbox could change. So do the agent
+hook commands `ww hook install` registers, and ww/git copies no launcher
+into new worktrees. Without peers,
+nothing changes.
+
+Everything ww reads from a peer goes through one reader that never writes,
+never follows a link, reads regular files only, caps their size and number,
+and refuses names that differ only in letter case; what it cannot read
+safely shows as unreadable. ww runs on macOS, Linux and WSL2; the stores
+need no shared locks, clocks or paths across the boundary.
 
 ## Configuration
 
@@ -4717,13 +4885,32 @@ as the user or local settings file:
 { "extensions": { "ww/git": { "on_signing_failure": "unsigned" } } }
 ```
 
+`branch_sources` lists remotes, in order, whose task branches may stand in
+for a missing local one, such as a sandbox's work fetched as
+`refs/remotes/agbox/<branch>`. When the task branch does not exist here,
+`start-task-branch` creates it from the first `refs/remotes/<source>/<branch>`
+that exists, without tracking it, and says so (`created feature/task-3 from
+agbox/feature/task-3`); with none, it starts from the base as usual. An
+existing local branch is never reset to a remote one, and a name Git refuses
+(`git check-ref-format --branch`) stops the step. None are listed by default:
+
+```json
+{ "extensions": { "ww/git": { "branch_sources": ["agbox", "origin"] } } }
+```
+
+Each branch record names the run that made it (`run_id`); a record an
+earlier ww wrote without one belongs to the task's current run. The task's
+only open run keeps the task's branch and worktree names; another side's run
+of the task works on `<branch>-<side slug>`, so two runs never share a
+branch.
+
 #### What `ww/git` does with those settings
 
 | Handler | Settings it acts on |
 | --- | --- |
 | `git-commit` | `commit_format`, `on_signing_failure` |
 | `merge-branch` | `commit_format`, `on_signing_failure` |
-| `start-task-branch` | `base_branches`, `separate_branch`, `branch_name_formats`, `worktrees`, `worktree_dir`, `worktree_name_format` |
+| `start-task-branch` | `base_branches`, `separate_branch`, `branch_name_formats`, `worktrees`, `worktree_dir`, `worktree_name_format`, `branch_sources` |
 | `return-to-base-branch` | `base_branches`, `separate_branch` |
 | `remove-task-worktree` | `worktrees` |
 | `is-git-clean` | — |

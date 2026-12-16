@@ -1185,9 +1185,10 @@ function renderTaskList() {
   const active = rows.filter(t => isActive(t.status)), rest = rows.filter(t => !isActive(t.status));
   const row = t => {
     const wf = (t.workflows || []).join(" → ") || (t.reduced ? "" : "direct work");
-    const child = t.id.includes("/");
+    const own = t.side ? t.id.slice(t.side.length + 1) : t.id;
+    const child = own.includes("/");
     return `<button class="trow${t.status === "unreadable" ? " unreadable" : ""}${t.reduced ? " reduced" : ""}${child ? " child" : ""}" type="button" data-task="${esc(t.id)}" aria-current="${currentTask === t.id}">
-      <span class="trow-top"><span class="trow-id">${esc(child ? t.id.split("/").pop() : t.id)}</span>${t.codename ? `<span class="trow-codename">${esc(t.codename)}</span>` : ""}${pill(t.status)}<span class="trow-wf">${esc(wf)}</span>${t.tokens ? `<span class="trow-wf" title="tokens agents spent on this task; ww usage ${esc(t.id)} breaks them down">${esc(fmtTokens(t.tokens))} tokens</span>` : ""}<span class="trow-when">${esc(ago(t.updated_at))}</span></span>
+      <span class="trow-top"><span class="trow-id">${esc(child ? own.split("/").pop() : t.id)}</span>${t.codename ? `<span class="trow-codename">${esc(t.codename)}</span>` : ""}${pill(t.status)}<span class="trow-wf">${esc(wf)}</span>${t.tokens ? `<span class="trow-wf" title="tokens agents spent on this task; ww usage ${esc(t.id)} breaks them down">${esc(fmtTokens(t.tokens))} tokens</span>` : ""}<span class="trow-when">${esc(ago(t.updated_at))}</span></span>
       ${t.current_step ? `<span class="trow-wf">at ${esc(t.current_step)}</span>` : ""}
       ${t.reduced ? `<span><span class="badge reduced" title="${esc(t.reduced.reason)}">${esc(t.reduced.badge)}</span></span>` : ""}
       ${t.description ? `<span class="trow-desc">${esc(t.description)}</span>` : ""}
@@ -1389,7 +1390,8 @@ function directWorkPanel(t, open) {
 function renderReducedDetail(t) {
   const x = t.reduced, runs = t.runs || [];
   const shown = "Shown is what every ww can read of it: its runs, the artifacts its steps wrote and its commits.";
-  const why = x.kind === "older" ? `An older ww${x.written_by ? ` (${esc(x.written_by)})` : ""} wrote this task in schema ${esc(x.schema_version)}, which this ww no longer reads in full. ${shown}`
+  const why = x.kind === "peer" ? `${esc(x.side)} wrote this task in its own store; this ww shows it as that side recorded it and never acts on it here. Shown is what every ww can read of it: its runs and the artifacts its steps wrote.`
+    : x.kind === "older" ? `An older ww${x.written_by ? ` (${esc(x.written_by)})` : ""} wrote this task in schema ${esc(x.schema_version)}, which this ww no longer reads in full. ${shown}`
     : x.kind === "newer" ? `ww ${esc(x.written_by)} wrote this task in schema ${esc(x.schema_version)}, newer than this ww reads; upgrade ww to see all of it. ${shown}`
     : `This ww cannot read the task in full: ${esc(x.reason)}. ${shown}`;
   const meta = kvRows(t.metadata);

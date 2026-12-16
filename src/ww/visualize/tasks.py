@@ -10,6 +10,11 @@ artifacts, from the service's listing, the only files the page will serve.
 A task this build cannot read in full, such as one an older ww wrote, is
 shown reduced: its runs as ``ww.task_envelope`` reads them, the step
 artifacts found under its runs, and its commits.
+
+Another side's task (see :mod:`ww.sides`) is shown reduced the same way,
+read through its read-only store (:mod:`ww.peer_tasks`), named
+``<side>/<task>`` and badged with its side; the page escapes its text like
+everything else it shows.
 """
 
 from __future__ import annotations
@@ -24,10 +29,18 @@ from ww.execution_models import ExecutionState, PlanItemExecution, TaskRunAggreg
 from ww.instructions.policy import operator_reason
 from ww.open_work import unreadable_tasks
 from ww.operations import ChildWorkflowRun, WorkflowHandoff
+from ww.peer_tasks import (
+    PeerTask,
+    peer_artifact_text,
+    peer_step_artifacts,
+    read_peer_task,
+    read_peer_tasks,
+)
 from ww.plan import PlanItem, WorkflowPlan
 from ww.rule_checks import item_reports
 from ww.rule_verification import recorded_verdicts
 from ww.service import WorkflowService
+from ww.sides import Peer, configured_peers, split_peer_reference
 from ww.storage_adapters.base import TaskStorageAdapter
 from ww.storage_adapters.task_document import (
     TASK_STATE_FORMAT,
@@ -111,8 +124,96 @@ def _current_step(run: TaskRunAggregate) -> str | None:
     return plan.items[state.cursor].step
 
 
+def peer_task_list(project: Project) -> JSON:
+    """Every peer's tasks, reduced and badged with their side, read-only."""
+    listed: list[JSON] = []
+    unreadable: list[JSON] = []
+    for peer in _peers(project):
+        group = read_peer_tasks(peer)
+        if group.unreadable:
+            unreadable.append({"side": peer.side, "reason": group.unreadable})
+        listed.extend(_peer_summary(task) for task in group.tasks)
+    return {"tasks": listed, "unreadable_peers": unreadable}
+
+
+def _peers(project: Project) -> tuple[Peer, ...]:
+    try:
+        return configured_peers(project.storage.root)
+    except WwError:
+        return ()
+
+
+def _peer_summary(task: PeerTask) -> JSON:
+    envelope = task.envelope
+    times = [
+        moment
+        for run in envelope.runs
+        if (moment := run.updated_at or run.created_at) is not None
+    ]
+    return {
+        "id": task.reference,
+        "side": task.side,
+        "description": _envelope_description(envelope),
+        "codename": task.shown_codename,
+        "status": _envelope_status(envelope),
+        "workflows": [run.workflow or UNKNOWN for run in envelope.runs],
+        "summary": "",
+        "updated_at": max(times, default=None),
+        "current_step": None,
+        "direct_work": 0,
+        "tokens": 0,
+        "reduced": _peer_reduced(task),
+    }
+
+
+def _peer_reduced(task: PeerTask) -> JSON:
+    reason = f"written by {task.side} in its own store; ww never acts on it here"
+    if task.envelope.problem:
+        reason += f"; {task.envelope.problem}"
+    return {
+        "kind": "peer",
+        "side": task.side,
+        "badge": f"{task.side} · read-only",
+        "reason": reason,
+        "schema_version": task.envelope.schema_version,
+        "written_by": task.envelope.written_by,
+    }
+
+
+def _peer_detail(peer: Peer, task_id: str) -> JSON:
+    task = read_peer_task(peer, task_id)
+    return {
+        **_peer_summary(task),
+        "handoff": None,
+        "metadata": {},
+        "direct_work": [],
+        "values": {},
+        "commits": [],
+        "documents": [],
+        "children": [],
+        "runs": [
+            {
+                "id": run.run_id,
+                "workflow": run.workflow or UNKNOWN,
+                "status": run.status or UNKNOWN,
+                "created_at": run.created_at,
+                "updated_at": run.updated_at,
+                "written_by": run.written_by,
+                "artifacts": [
+                    {"ref": path, "path": path}
+                    for path in peer_step_artifacts(peer, task_id, run.run_id)
+                ],
+            }
+            for run in task.envelope.runs
+        ],
+    }
+
+
 def task_detail(project: Project, task_id: str) -> JSON:
     """One task with every run, its items, their rules and their artifacts."""
+    target = split_peer_reference(task_id, _peers(project))
+    if target is not None:
+        return _peer_detail(*target)
     tasks = project.storage.task_persistence
     try:
         runs, handoff, _ = tasks.read_task_record(task_id)
@@ -612,8 +713,17 @@ def artifact_text(project: Project, task_id: str, run_id: str, reference: str) -
     The page may ask only for what the service lists for the run, or for an
     earlier round's artifact a goto or retry kept in the run's history, so it
     cannot be asked for any other file. Of a task shown reduced, only the
-    step artifacts found under that run's ``steps`` directory are served.
+    step artifacts found under that run's ``steps`` directory are served; of
+    another side's task, only those its store holds there.
     """
+    target = split_peer_reference(task_id, _peers(project))
+    if target is not None:
+        peer, peer_task = target
+        if reference not in peer_step_artifacts(peer, peer_task, run_id):
+            raise StateError(
+                f"{reference!r} is not an artifact of {task_id} run {run_id}"
+            )
+        return peer_artifact_text(peer, peer_task, run_id, reference)
     validate_task_id(task_id)
     try:
         project.storage.task_persistence.read_task_record(task_id)

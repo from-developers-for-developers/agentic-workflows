@@ -21,6 +21,7 @@ from typing import cast
 
 from ww import rule_conversion, rule_writes, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
+from ww.adoption import adopt, plan_adoption
 from ww.agents import HOOK_EVENTS, Agent, AgentRegistry, HookPayload
 from ww.builtin_workflows import is_builtin
 from ww.config import load_configuration
@@ -88,6 +89,7 @@ from ww.output_adapters.rule_pages import (
     render_rule_view,
     render_rules_listing,
 )
+from ww.peer_tasks import read_peer_task, read_peer_tasks, render_peer_status
 from ww.plan import (
     PlanCompilationOptions,
     WorkflowPlan,
@@ -118,6 +120,16 @@ from ww.rule_views import (
 from ww.run_reports import FEEDBACK, listing, render_listing, render_record
 from ww.service import WorkflowService
 from ww.session_work import begin_session, register_session_commits
+from ww.sides import (
+    Peer,
+    configured_peers,
+    peer_reference,
+    peer_refusal,
+    record_side,
+    shared_mode,
+    shared_warning,
+    split_peer_reference,
+)
 from ww.skill_export import (
     ExportedWorkflow,
     SkillDirectory,
@@ -125,9 +137,18 @@ from ww.skill_export import (
 )
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
+from ww.storage_adapters.base import TaskMetadata
+from ww.task_cards import read_card
 from ww.task_codenames import resolve_task
 from ww.task_ids import EXPLICIT_TASK_FORMAT, bare_request_id
-from ww.task_list import render_task_rows, task_ids_in_order, task_rows
+from ww.task_list import (
+    peer_notes,
+    render_task_rows,
+    task_ids_in_order,
+    task_rows,
+    with_peer_rows,
+)
+from ww.untrusted_runs import clear_marks, untrusted_refusal
 from ww.upgrade import upgrade
 from ww.usage import (
     UsageStore,
@@ -172,6 +193,7 @@ from .initialization import (
 from .lookup import render_lookup
 from .migrate import migrate_command
 from .parser import _metadata_values, _named_values, _variables, build_parser
+from .peers import run_peer_command
 from .prompts import (
     _confirm_force_next,
     confirm_interrupted_retry,
@@ -233,12 +255,14 @@ _CHECKOUT_CONFIG_COMMANDS = frozenset(
         "usage",
         # Maps and their setting are the checkout's files.
         "features",
+        # It edits ww.local.json, which no commit holds.
+        "peer",
     }
 )
 # Commands after which the agents' logs hold a finished step's tokens.
 _USAGE_COMMANDS = frozenset({"complete", "fail", "record"})
 # Commands that may open a task run, whose starting facts usage records.
-_RUN_COMMANDS = frozenset({"start", "run", "next", "start-child"})
+_RUN_COMMANDS = frozenset({"start", "run", "next", "start-child", "adopt"})
 # Commands after which a run may have ended or moved to another commit, so a
 # configuration snapshot may no longer be read by anyone.
 _PRUNING_COMMANDS = frozenset({"run", "next", "complete", "reset", "cleanup", "config"})
@@ -273,6 +297,8 @@ class _Context:
     storage: Storage
     extensions: ExtensionRegistry
     service: WorkflowService
+    # Other sides' stores this checkout reads, never writes (``ww.local.json``).
+    peers: tuple[Peer, ...] = ()
 
     @property
     def task_id(self) -> str:
@@ -810,10 +836,24 @@ def _codename(context: _Context) -> _Outcome:
 
 def _tasks(context: _Context) -> _Outcome:
     _collect_usage(context.storage, context.extensions)
-    rows = task_rows(context.storage)
+    peers = tuple(read_peer_tasks(peer) for peer in context.peers)
+    rows = with_peer_rows(
+        task_rows(context.storage), peers, context.extensions.config.task_format
+    )
     if context.args.json_output:
-        return _Outcome(_json({"tasks": [row.to_dict() for row in rows]}))
-    return _Outcome(render_task_rows(rows) + "\n")
+        body: dict[str, object] = {"tasks": [row.to_dict() for row in rows]}
+        if peers:
+            body["peers"] = [
+                {
+                    "side": peer.peer.side,
+                    "slug": peer.peer.slug,
+                    "unreadable": peer.unreadable,
+                }
+                for peer in peers
+            ]
+        return _Outcome(_json(body))
+    notes = peer_notes(peers, rows)
+    return _Outcome(render_task_rows(rows) + (f"\n\n{notes}" if notes else "") + "\n")
 
 
 def _features(context: _Context) -> _Outcome:
@@ -963,27 +1003,46 @@ def _run_terminal(context: _Context) -> _Outcome:
 
 def _start(context: _Context) -> _Outcome:
     args = context.args
-    return _instruction_outcome(
+    card = read_card(args.card) if args.card is not None else None
+    if card is not None and args.task_id not in {None, card.task_id}:
+        raise StateError(
+            f"the card is for {card.task_id}, not {args.task_id}; start it as "
+            f"{card.task_id}"
+        )
+    task_id = card.task_id if card is not None else args.task_id
+    outcome = _instruction_outcome(
         context.service.start(
             args.workflow,
-            args.task_id,
+            task_id,
             tuple(args.modes),
             args.agent,
             args.model,
             args.reasoning,
             args.workflow_runtime,
-            args.requirements,
+            args.requirements or (card.requirements if card else None),
             caller_role=args.role,
             branch_naming_strategy=args.branch_naming_strategy,
             project=args.project,
             fresh_items=args.fresh_items,
-            description=args.description,
-            codename=args.codename,
+            description=args.description or (card.description if card else None),
+            codename=args.codename or (card.codename if card else None),
             keep_uncommitted=args.keep_uncommitted,
             abandon_open_run=args.abandon_open_run,
         ),
         args.json_output,
     )
+    if card is not None and card.sent_by:
+        _record_card(context.storage, card.task_id, card.sent_by)
+    return outcome
+
+
+def _record_card(storage: Storage, task_id: str, sent_by: str) -> None:
+    """Note in the task's metadata which side handed the task over."""
+    tasks = storage.task_persistence
+    existing = tasks.read_task_metadata(task_id)
+    values = dict(existing.values) if existing else {}
+    values["card_from"] = sent_by
+    tasks.write_task_metadata(TaskMetadata(task_id, tuple(sorted(values.items()))))
 
 
 def _confirmation(assume_yes: bool) -> str:
@@ -1757,6 +1816,14 @@ def _fail(context: _Context) -> _Outcome:
 
 def _status(context: _Context) -> _Outcome:
     args = context.args
+    target = split_peer_reference(context.task_id, context.peers)
+    if target is not None:
+        peer, task_id = target
+        return _Outcome(
+            render_peer_status(
+                read_peer_task(peer, task_id), args.run_id, args.json_output
+            )
+        )
     status = context.service.task_status(
         context.task_id, args.run_id, caller_role=args.role
     )
@@ -2241,6 +2308,7 @@ def _reset(context: _Context) -> _Outcome:
     if not args.yes:
         raise WwError("reset requires --yes because it deletes task artifacts")
     result = context.service.reset(context.task_id)
+    clear_marks(context.storage, context.task_id)
     return _Outcome(
         render_reset(result, args.json_output) + "\n", None, context.task_id
     )
@@ -2286,6 +2354,52 @@ def _config(context: _Context) -> _Outcome:
     if args.json_output:
         return _Outcome(_json({"removed": list(removed)}))
     return _Outcome(f"Removed {len(removed)} configuration snapshot(s).\n")
+
+
+def _peer(context: _Context) -> _Outcome:
+    """Add, list or remove the other sides' stores this checkout may read."""
+    return _Outcome(run_peer_command(context.storage, context.service, context.args))
+
+
+def _adopt(context: _Context) -> _Outcome:
+    """Start a run here of another side's run, at the commit reviewed."""
+    args = context.args
+    adoption = plan_adoption(
+        context.storage,
+        context.extensions,
+        context.peers,
+        args.task_id,
+        args.commit,
+        branch=args.branch,
+        remote=args.remote,
+        workflow=args.workflow,
+    )
+    if not confirm_operator(
+        "ww adopt",
+        adoption.effect,
+        "Adopt it?",
+        "Not adopted.",
+        assume_yes=args.yes,
+    ):
+        return _Outcome("", None, None, "adoption not confirmed", 1)
+
+    def start(
+        workflow: str, task_id: str, requirements: str, description: str
+    ) -> Instruction:
+        return context.service.start(
+            workflow,
+            task_id,
+            (),
+            args.agent,
+            init_artifact=requirements,
+            caller_role="manager",
+            description=description,
+        )
+
+    preface, page = adopt(context.storage, context.extensions, adoption, start)
+    outcome = _instruction_outcome(page, args.json_output)
+    text = outcome.text if args.json_output else preface + outcome.text
+    return replace(outcome, text=text)
 
 
 def _extension(context: _Context) -> _Outcome:
@@ -2392,6 +2506,8 @@ _HANDLERS: dict[str, Callable[[_Context], _Outcome]] = {
     "reset": _reset,
     "cleanup": _cleanup,
     "config": _config,
+    "peer": _peer,
+    "adopt": _adopt,
     "updates": lambda c: _Outcome(render_updates(c.storage, c.args)),
     "hook": _hook,
 }
@@ -2436,6 +2552,23 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+    if args.command == "start" and args.card is None:
+        missing = [
+            flag
+            for flag, value in (
+                ("--requirements", args.requirements),
+                ("--description", args.description),
+            )
+            if value is None
+        ]
+        if missing:
+            print(
+                "ww error: start requires "
+                + " and ".join(missing)
+                + ", or --card with a task card another side sent",
+                file=sys.stderr,
+            )
+            raise SystemExit(2)
     root = (
         (args.root or Path.cwd()).resolve()
         if args.command == "init"
@@ -2457,6 +2590,32 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
         else:
             print(_split_store_warning(args, root), end="", file=sys.stderr)
+    # Another side's task is never acted on here, nor read from its store to
+    # pick the configuration: refuse it before anything reads a task.
+    try:
+        peers = configured_peers(root)
+    except WwError as error:
+        print(f"ww error: {error}", file=sys.stderr)
+        return 1
+    refusal = _peer_reference_refusal(args, peers)
+    if refusal is not None:
+        print(f"ww error: {refusal}", file=sys.stderr)
+        return 1
+    try:
+        shared = shared_mode(root)
+    except WwError as error:
+        print(f"ww error: {error}", file=sys.stderr)
+        return 1
+    if shared is not None:
+        print(f"ww warning: {shared_warning(shared)}", file=sys.stderr)
+        if shared.refuse_actions and _runs_actions(args):
+            print(
+                f"ww error: {args.command} would run handlers, hooks or checks "
+                "from files the sandbox can write, and ww.local.json sets "
+                "sandbox.refuse_actions",
+                file=sys.stderr,
+            )
+            return 1
     try:
         storage = Storage(root, config=_config_source(args, root))
     except WwError as error:
@@ -2476,8 +2635,19 @@ def main(argv: list[str] | None = None) -> int:
         announce(storage, to_stderr=_machine_readable(args))
     # A codename stands for its task's ID in every command that addresses an
     # existing task; ``start`` and ``plan`` name the ID itself.
-    if args.command not in {"start", "plan"} and getattr(args, "task_id", None):
+    if (
+        args.command not in {"start", "plan"}
+        and getattr(args, "task_id", None)
+        and peer_reference(args.task_id, peers) is None
+    ):
         args.task_id = resolve_task(storage.task_persistence, args.task_id)
+        try:
+            untrusted = untrusted_refusal(storage, args.command, args.task_id)
+        except WwError as error:
+            untrusted = str(error)
+        if untrusted is not None:
+            print(f"ww error: {untrusted}", file=sys.stderr)
+            return 1
     workflow = cast(str | None, getattr(args, "workflow", None))
     task_id = cast(str | None, getattr(args, "task_id", None))
     logged = args.command not in _READ_ONLY_COMMANDS and not (
@@ -2494,6 +2664,19 @@ def main(argv: list[str] | None = None) -> int:
         or (args.command == "review" and args.review_action == "status")
         or (args.command == "migrate" and not args.apply)
     )
+
+    # A store records the side that writes it, once; a store another side
+    # created means two sides share it, which is worth a warning.
+    if logged:
+        try:
+            mismatch = record_side(storage.runtime_path)
+        except WwError as error:
+            print(f"ww error: {error}", file=sys.stderr)
+            return 1
+        except OSError:
+            mismatch = None
+        if mismatch is not None:
+            print(f"ww warning: {mismatch}", file=sys.stderr)
 
     # The project's agents, once its settings are read; the built-ins before.
     agents: tuple[Agent, ...] | None = None
@@ -2581,10 +2764,13 @@ def main(argv: list[str] | None = None) -> int:
             log("started", None)
         # Every command this invocation prints starts with the project's ww.
         with printed_executable(
-            project_command(extensions.config.executable, storage.root)
+            project_command(
+                extensions.config.executable, storage.root, installed=bool(peers)
+            ),
+            installed=bool(peers),
         ):
             result = _HANDLERS[args.command](
-                _Context(args, storage, extensions, service)
+                _Context(args, storage, extensions, service, peers)
             )
     except WwError as error:
         if logged:
@@ -2698,6 +2884,54 @@ def _config_source(args: argparse.Namespace, root: Path) -> ConfigSource:
         if state is not None and state.config_commit is not None:
             return snapshots.pinned(state.config_commit, state.config_ref)
     return snapshots.current()
+
+
+# The arguments through which a command names a task.
+_TASK_ARGUMENTS = ("task_id", "reference", "task")
+
+
+# What ``sandbox.refuse_actions`` refuses: commands that run handlers, hooks
+# or checks, and ``rules run``.
+_SHARED_REFUSED_COMMANDS = frozenset(
+    {
+        "start",
+        "run",
+        "next",
+        "complete",
+        "check",
+        "fail",
+        "start-child",
+        "launch",
+        "adopt",
+    }
+)
+# The commands that accept another side's task: ``status`` shows it
+# read-only, ``adopt`` starts a run of it here.
+_PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt"})
+
+
+def _runs_actions(args: argparse.Namespace) -> bool:
+    """Whether the command runs handlers, hooks or checks."""
+    if args.command == "rules":
+        return getattr(args, "rules_action", None) == "run"
+    return args.command in _SHARED_REFUSED_COMMANDS
+
+
+def _peer_reference_refusal(
+    args: argparse.Namespace, peers: tuple[Peer, ...]
+) -> str | None:
+    """Why the command is refused, when it names another side's task.
+
+    A peer's task runs in its own store; nothing here reads its state to act
+    on it, and only ``ww adopt`` takes it over. ``status`` shows it read-only.
+    """
+    if not peers or args.command in _PEER_REFERENCE_COMMANDS:
+        return None
+    for name in _TASK_ARGUMENTS:
+        value = getattr(args, name, None)
+        if isinstance(value, str) and (peer := peer_reference(value, peers)):
+            return peer_refusal(value, peer)
+    return None
 
 
 def _pinned_state(root: Path, task_id: str) -> ExecutionState | None:

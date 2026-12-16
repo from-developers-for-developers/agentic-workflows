@@ -127,3 +127,12 @@ def task_id_claimed(
     ):
         return True
     return extensions.claims_task(task_id, workflow_name, project, lane)
+
+
+def natural_order(task_id: str) -> tuple[tuple[int, int | str], ...]:
+    """Order ``TASK-2`` before ``TASK-10``: numbers by value, the rest by text."""
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part)
+        for part in re.split(r"(\d+)", task_id)
+        if part
+    )

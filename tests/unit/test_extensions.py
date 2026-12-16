@@ -731,6 +731,7 @@ def test_the_bundled_git_extension_declares_its_contributions() -> None:
     assert sorted(git.commands_by_name) == [
         "branches",
         "commits",
+        "import-branch",
         "open-task-workspace",
         "settings",
     ]

@@ -6,6 +6,14 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-15
+
+- Added: with peers, ww rebuilds a configuration snapshot that does not match its commit and says when a peer task uses another state schema; `sandbox` in `ww.local.json` warns about, or refuses actions in, a checkout still shared with a sandbox, and `ww peer isolate` holds the runs open while it was shared until `ww peer trust`. `3c6a3d6`
+- Added: `ww peer send` hands a task to a sandbox as a task card, which `ww start --card` starts there, and `ww adopt <side>/<task>/<run> --commit <sha>` takes a sandbox run back as a new run here at exactly the reviewed commit, after checking everything and asking. `d3cceea`
+- Added: ww/git's `branch_sources` lets a task take its missing branch from another side's remote, such as an agbox sandbox's, never resetting a local branch; branch records name their run, and with peers configured a task whose pinned configuration commit is missing here stops and says to fetch it. `cc79a9c`
+- Added: `ww tasks`, `ww status <side>/<task>` and `ww visualize` show other sides' tasks, such as an agbox sandbox's, named `<side>/<task>` and read-only. `f1cd6ff`
+- Added: peers, other sides' ww state stores such as an agbox sandbox's, which ww reads but never writes or acts on (`ww peer add|list|remove`, `ww.local.json` only); a bare `config_ref` or base branch name now means the local branch before a same-named tag. `ebc2c79`
+
 ## 2026-12-08
 
 - Fixed: a workflow whose last step is a handler reference, such as `ext/ww/git/handlers:git-commit`, no longer gets stuck at its final completion with "step ordinals must match the step path"; a task already stuck this way continues by running `complete` again. `next --retry` now refuses a task with nothing to retry before asking for confirmation. `6c49af0`
