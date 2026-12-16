@@ -36,7 +36,8 @@
       },
       "worktrees": true,
       "worktree_dir": "./ww-worktrees",
-      "worktree_name_format": "{{ww.task.id}}"
+      "worktree_name_format": "{{ww.task.id}}",
+      "branch_sources": ["agbox", "origin"]
     }
   }
 }
