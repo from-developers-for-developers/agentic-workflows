@@ -21,7 +21,7 @@ from ww.cli import main
 from ww.config_snapshots import ConfigSnapshots
 from ww.errors import ConfigurationError
 from ww.project_config import load_project_config
-from ww.sides import SIDE_RECORD
+from ww.sides import SIDE_RECORD, SharedMode, shared_mode
 from ww.storage_adapters.task_document import TASK_STATE_SCHEMA_VERSION
 
 WORKFLOWS = """workflows:
@@ -225,7 +225,16 @@ def test_a_shared_checkout_warns_and_may_refuse_actions(
     assert _run(root, capsys, "status", "T1")[0] == 0
 
 
-@pytest.mark.parametrize("command", [("run", "task"), ("rules", "run")])
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("run", "task"),
+        ("rules", "run"),
+        ("wait", "T1"),
+        ("agents", "--check"),
+        ("extension", "ww/git", "branches"),
+    ],
+)
 def test_a_refusing_shared_checkout_runs_no_workflow_or_rule_check(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], command: tuple[str, ...]
 ) -> None:
@@ -287,3 +296,79 @@ def test_reset_discards_an_untrusted_run_for_good(
 
     _ok(root, capsys, "next", "T1")
     assert not (root / ".ww" / "untrusted-runs.json").exists()
+
+
+def test_a_checkout_stays_shared_until_isolated(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path / "project")
+    _local(root, {"sandbox": {"mode": "shared", "refuse_actions": True}})
+    assert _run(root, capsys, "tasks")[0] == 0
+
+    (root / "ww.local.json").unlink()
+    code, _, err = _run(root, capsys, "run", "task")
+    assert code == 1
+    assert "this checkout is shared with a sandbox" in err
+    assert "sets sandbox.refuse_actions" in err
+    _local(root, {"sandbox": "shared"})
+    assert shared_mode(root) == SharedMode(refuse_actions=True)
+
+    _ok(root, capsys, "peer", "isolate")
+
+    assert shared_mode(root) is None
+    _start(root, capsys, "T1")
+
+
+def test_a_refusing_shared_checkout_imports_no_project_extension(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path / "project", {"extensions": {"acme/demo": {}}})
+    extension = root / "ext" / "acme" / "demo"
+    extension.mkdir(parents=True)
+    (extension / "extension.py").write_text(
+        "from pathlib import Path\n"
+        "Path(__file__).with_name('IMPORTED').write_text('x')\n",
+        encoding="utf-8",
+    )
+    _local(root, {"sandbox": {"mode": "shared", "refuse_actions": True}})
+
+    assert _run(root, capsys, "tasks")[0] == 0
+    assert not (extension / "IMPORTED").exists()
+
+
+def test_a_task_behind_a_link_is_never_acted_on(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path / "project")
+    _start(root, capsys, "T1")
+    tasks = root / ".ww" / "tasks"
+    hidden = root / ".ww" / "hidden"
+    hidden.mkdir()
+    (tasks / "T1").rename(hidden / "T1")
+    (tasks / "T1").symlink_to(hidden / "T1")
+
+    isolated = _ok(root, capsys, "peer", "isolate")
+    code, _, err = _run(root, capsys, "next", "T1")
+
+    assert "no run was open" in isolated
+    assert code == 1
+    assert "is a symbolic link" in err
+
+
+def test_isolating_drops_every_snapshot_without_following_links(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _repository(tmp_path)
+    snapshot = ConfigSnapshots(root).current().directory
+    outside = tmp_path / "outside"
+    (outside / "inner").mkdir(parents=True)
+    (outside / "inner").chmod(0o500)
+    (snapshot.parent / "planted").symlink_to(outside)
+
+    _ok(root, capsys, "peer", "isolate")
+
+    assert not snapshot.exists()
+    assert not (snapshot.parent / "planted").exists()
+    assert stat.S_IMODE((outside / "inner").stat().st_mode) == 0o500
+    assert ConfigSnapshots(root).current().directory == snapshot
+    (outside / "inner").chmod(0o700)

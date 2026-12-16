@@ -329,11 +329,23 @@ commit; it was written again from Git`. A snapshot is checked once per
 process.
 
 `sandbox` in `ww.local.json` (only there) is `"shared"` or `{"mode":
-"shared", "refuse_actions": bool}`. Every command then warns on stderr; with
-`refuse_actions`, `start`, `run`, `next`, `complete`, `check`, `fail`,
-`start-child`, `launch`, `adopt` and `rules run` exit 1. `ww peer isolate` removes `sandbox` and appends
-every open run of this store to `.ww/untrusted-runs.json` (`{"runs":
-[{task_id, run_id, marked_at}]}`); a command naming such a task is refused
+"shared", "refuse_actions": bool}`. On the host side, ww remembers it by the
+checkout's resolved path in `shared-checkouts.json` in the user
+configuration directory (`{"checkouts": {path: {"refuse_actions": bool}}}`),
+so a checkout stays shared, and `refuse_actions` stays set, when the setting
+disappears from `ww.local.json`, until `ww peer isolate`. Every command then
+warns on stderr; with `refuse_actions`, `start`, `run`, `next`, `wait`,
+`complete`, `check`, `fail`, `start-child`, `launch`, `adopt`, `extension`,
+`rules run` and `agents --check` exit 1, and no project extension under
+`ext/` is imported. Agent hooks in a shared checkout answer nothing, load no
+extension and run no git. `ww peer isolate` removes `sandbox` and the
+remembered entry, removes every configuration snapshot under `.ww/config/`
+(each is written again from its commit when next read; a link there is
+removed, never followed), and appends every open run of this store to
+`.ww/untrusted-runs.json` (`{"runs": [{task_id, run_id, marked_at}]}`). Task
+state reached through a symbolic link anywhere below `.ww/tasks` is
+unreadable, so a linked task directory can neither escape the marks nor be
+acted on. A command naming a marked task is refused
 unless it is `status`, `instruction`, `requirements`, `handoff`,
 `artifacts`, `items`, `item`, `documents`, `metadata`, `codename`, `lookup`,
 `reset` or `peer`. `ww peer trust <task> [--yes]` clears the task's marks
@@ -345,7 +357,10 @@ relative to the directory it holds, reads regular files only (checked with
 `lstat` before and `fstat` after opening, same inode), refuses files over 8
 MiB, directories over 10,000 entries, more than 50,000 files per reader, and
 any directory on its way holding two names that differ only in letter case,
-and reports each refusal or parse failure as `Unreadable(reason)`.
+and reports each refusal or parse failure as `Unreadable(reason)`. It drops
+C0 control characters other than tab and newline, DEL and C1 controls from
+every text and JSON string it returns, and leaves out of listings any name
+holding one, so a peer's text cannot drive the terminal.
 
 ## Setup fragments
 

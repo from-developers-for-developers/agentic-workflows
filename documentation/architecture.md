@@ -1814,8 +1814,15 @@ checkout stopped being shared (`mark_open_runs`, `trust`), and
 reference. It asks the operator rather than recompiling: ww runs the concrete
 plan, which items, gotos and replans change on purpose, so a fresh compile
 cannot tell an edit from progress. `sides.shared_mode` reads `sandbox` from
-`ww.local.json`; `cli.main` warns for it and, with `refuse_actions`, refuses
-the commands `_runs_actions` names: `_SHARED_REFUSED_COMMANDS` and `rules run`.
+`ww.local.json` and remembers it in the user's `shared-checkouts.json`,
+which only `forget_shared` (`ww peer isolate`) clears; `cli.main` warns for
+it and, with `refuse_actions`, refuses the commands `_runs_actions` names:
+`_SHARED_REFUSED_COMMANDS`, `rules run` and `agents --check`.
+`extensions.registry._project_providers` then imports nothing from `ext/`,
+and `_answer_hook` returns before loading anything in any shared checkout.
+`FileTaskStorageAdapter._refuse_links` makes task state reached
+through a symbolic link unreadable, and `_isolate` prunes every
+configuration snapshot, links removed rather than followed.
 `ConfigSnapshots._trusted` checks a reused snapshot against a rescan of its
 commit when peers are configured.
 

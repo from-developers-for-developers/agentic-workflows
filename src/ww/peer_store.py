@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -93,16 +94,16 @@ class PeerStore:
             return self._read(directory, name, parts)
 
     def read_text(self, *parts: str) -> str:
-        """The file at ``parts`` as UTF-8 text."""
+        """The file at ``parts`` as UTF-8 text, without control characters."""
         try:
-            return self.read_bytes(*parts).decode("utf-8")
+            return _printable(self.read_bytes(*parts).decode("utf-8"))
         except UnicodeDecodeError as error:
             raise PeerUnreadableError(f"{_shown(parts)} is not UTF-8 text") from error
 
     def read_json(self, *parts: str) -> Any:
-        """The JSON value the file at ``parts`` holds."""
+        """The JSON value the file at ``parts`` holds, its strings printable."""
         try:
-            return json.loads(self.read_text(*parts))
+            return _printable_values(json.loads(self.read_text(*parts)))
         except ValueError as error:
             raise PeerUnreadableError(f"{_shown(parts)} is not valid JSON") from error
 
@@ -117,11 +118,14 @@ class PeerStore:
         """The files and directories of the directory at ``parts``, by name.
 
         Links, pipes, devices and sockets are left out: they are never read.
+        So are names holding control characters, which would reach a terminal.
         """
         with self._directory(_names(parts)) as directory:
             names = self._listing(directory, parts)
             found: list[PeerEntry] = []
             for name in names:
+                if _CONTROL.search(name):
+                    continue
                 try:
                     status = os.stat(name, dir_fd=directory, follow_symlinks=False)
                 except OSError:
@@ -216,6 +220,27 @@ def _checked(parts: tuple[str, ...]) -> tuple[str, ...]:
     if not parts:
         raise PeerUnreadableError("a path inside the peer store is needed")
     return _names(parts)
+
+
+# Characters a terminal acts on rather than shows: C0 controls but tab and
+# newline, DEL and C1 controls. A peer's text could otherwise move the
+# cursor, hide ww's own lines or set the clipboard.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _printable(text: str) -> str:
+    return _CONTROL.sub("", text)
+
+
+def _printable_values(value: Any) -> Any:
+    """``value`` with every string in it, keys included, printable."""
+    if isinstance(value, str):
+        return _printable(value)
+    if isinstance(value, list):
+        return [_printable_values(item) for item in value]
+    if isinstance(value, dict):
+        return {_printable(key): _printable_values(item) for key, item in value.items()}
+    return value
 
 
 def _names(parts: tuple[str, ...]) -> tuple[str, ...]:

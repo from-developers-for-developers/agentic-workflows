@@ -194,3 +194,25 @@ def test_the_reader_never_writes() -> None:
         if isinstance(node, ast.Attribute) and node.attr in forbidden_flags:
             found.append(f"{node.attr} at line {node.lineno}")
     assert found == []
+
+
+def test_control_characters_never_leave_the_store(store: Path) -> None:
+    (store / "tasks" / "T1" / "state.json").write_text(
+        '{"task_id": "T1\\u001b]52;c;cGF5\\u0007", "\\u009bkey": ["a\\u001b[2Kb"]}',
+        encoding="utf-8",
+    )
+    (store / "tasks" / "T1" / "notes.md").write_text(
+        "line\u001b[1A\n\tkept\n", encoding="utf-8"
+    )
+    (store / "tasks" / "T1" / "evil\u001b[2J.md").write_text("x", encoding="utf-8")
+    reader = _reader(store)
+
+    assert reader.read_json("tasks", "T1", "state.json") == {
+        "task_id": "T1]52;c;cGF5",
+        "key": ["a[2Kb"],
+    }
+    assert reader.read_text("tasks", "T1", "notes.md") == "line[1A\n\tkept\n"
+    assert [entry.name for entry in reader.entries("tasks", "T1")] == [
+        "notes.md",
+        "state.json",
+    ]
