@@ -533,8 +533,8 @@ def _registered_commits(storage: Storage) -> dict[str, tuple[str, str]]:
 
 def _named_task(message: str, task_ids: set[str]) -> str | None:
     """The first task ww holds whose ID the commit message names."""
-    token: str
-    for token in re.findall(r"[\w/-]+", message):
+    for match in re.finditer(r"[\w/-]+", message):
+        token = match.group()
         if token in task_ids:
             return token
     return None
