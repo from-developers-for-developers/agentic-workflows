@@ -304,8 +304,20 @@ def _now() -> str:
 
 
 def read_record(path: Path) -> LaunchRecord | None:
+    """The record at ``path``; ``None`` unless it is a readable regular file.
+
+    It is opened without following a link or waiting on a pipe, so a planted
+    FIFO cannot hang ww.
+    """
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        with os.fdopen(descriptor, "rb") as handle:
+            if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                return None
+            data = json.loads(handle.read().decode("utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):

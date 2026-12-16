@@ -28,7 +28,7 @@ from ww.headless import (
     LaunchStore,
     worker_prompt,
 )
-from ww.headless.records import take, write_record
+from ww.headless.records import read_record, take, write_record
 from ww.instructions.models import Instruction
 from ww.project_config import ProjectConfig
 from ww.service import WorkflowService
@@ -933,3 +933,15 @@ def test_a_planted_record_never_steers_where_ww_writes(
     assert target.read_text(encoding="utf-8") == '{"keep": true}\n'
     assert list(target.parent.iterdir()) == [target]
     assert not (project / ".ww/tasks/TASK-2").exists()
+
+
+def test_a_record_that_is_a_pipe_or_a_link_is_not_read(tmp_path: Path) -> None:
+    pipe = tmp_path / "0123abcd.json"
+    os.mkfifo(pipe)
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}", encoding="utf-8")
+    link = tmp_path / "4567cdef.json"
+    link.symlink_to(target)
+
+    assert read_record(pipe) is None
+    assert read_record(link) is None
