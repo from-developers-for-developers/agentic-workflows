@@ -94,6 +94,9 @@ class LaunchRecord:
     branch: str | None = None
     # The launch this one resumes, continuing its agent session.
     resumes: str | None = None
+    # ww resumed the session by itself, once, because the agent ended
+    # cleanly without recording its result.
+    reminder: bool = False
     timeout_minutes: float | None = None
     idle_timeout_minutes: float | None = None
     status: LaunchStatus = "starting"

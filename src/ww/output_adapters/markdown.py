@@ -836,7 +836,10 @@ def _worker_bootstrap(lines: Lines, instruction: Instruction) -> None:
             ),
             f"The worker's final message is `ww`'s \"{HANDOFF_TITLE}\" block "
             f"for assignment `{instruction.assignment_token or '<token>'}`: read "
-            "the outcome there; nothing else the worker says is a `ww` result.",
+            "the outcome there; nothing else the worker says is a `ww` result. "
+            "If it ends without that block, its step is not recorded: send the "
+            "same worker back to run the completion command its page shows, "
+            "rather than reassigning the step.",
         ]
     )
 

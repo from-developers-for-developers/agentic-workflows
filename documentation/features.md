@@ -6028,6 +6028,14 @@ again. Until the run ends, the manager changes nothing in the task. The
 agent's output goes to `.ww/tasks/<task>/runs/<run>/headless/`, beside a
 record of each run (its command, session, exit code and tokens).
 
+An agent that does its work and then exits cleanly (code 0) without running
+its completion command is resumed once by `ww wait`, in the same session, and
+asked only to record its result, not to redo the work; the launch is marked as
+that reminder. `ww wait` first lets any completion still being written finish,
+so an agent that did record is never resumed. It is not resumed when it named
+no session, when its agent has no room under `max_parallel`, or after a
+reminder that still did not record: its page then says so.
+
 A run that ends without completing its step does not fail the step: the
 page says why (it exited, with its code, ran past its timeout, went silent,
 or could not start), shows the end of its output and errors, the agent's

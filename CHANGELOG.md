@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-17
+
+- Added: a headless worker that ends cleanly without running its completion command is resumed once by `ww wait`, in the same session, and asked only to record its result; if it still does not, the manager's page says it was reminded and offers the usual choices. The page that hands a step to a worker also tells the manager to send a worker that returns without its handoff block back to record its result, rather than reassigning the step.
+
 ## 2026-12-15
 
 - Fixed: a checkout shared with a sandbox stays shared, and `refuse_actions` stays set, until `ww peer isolate`, since ww now remembers the setting in the user's configuration directory, out of the sandbox's reach; `refuse_actions` also refuses `wait`, `extension` and `agents --check` and loads no project extension from `ext/`; agent hooks answer nothing in a shared checkout; `ww peer isolate` removes every configuration snapshot, never following a link there; task state reached through a symbolic link is unreadable, so a linked task cannot escape the untrusted marks; peers' text reaches the terminal without control characters; and with peers the session-start hook names the installed ww.

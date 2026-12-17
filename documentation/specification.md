@@ -848,7 +848,11 @@ the same page after `WW_OPERATOR_WAIT` seconds; waiting starts runs that were
 waiting for room. A run whose agent has completed its step (or recorded its
 branch's artifact) but not yet exited still counts as going: `wait` returns,
 and starts the next step's runs, only once it has ended and its record holds
-its exit code, session and tokens, or once `WW_OPERATOR_WAIT` is up.
+its exit code, session and tokens, or once `WW_OPERATOR_WAIT` is up. A run
+that exited with code 0, named a session and left its step (or branch) open is
+resumed once, after the task lock is free and the page is read again, with a
+prompt asking only for the completion command; that launch records
+`reminder: true` and is never reminded again.
 **`launch <task> [--branch <name>]`** starts the current step's (or its
 branch's) agent again after a headless run ended without
 completing it; `--resume` continues that run's agent session, and `--session`

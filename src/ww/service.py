@@ -2949,6 +2949,15 @@ class WorkflowService:
                 if ending and not timed_out
                 else self.headless.dispatch(page, launch=True)
             )
+            if (
+                not ending
+                and not timed_out
+                and not _headless_pending(page)
+                and self.headless.reminders_due(page)
+                and self._remind_unrecorded(task_id)
+            ):
+                settled = False
+                continue
             if ending or _headless_pending(page):
                 settled = False
                 if timed_out:
@@ -2965,6 +2974,19 @@ class WorkflowService:
                 # page again so it is not one from midway.
                 with self.tasks.lock_task(task_id):
                     settled = True
+
+    def _remind_unrecorded(self, task_id: str) -> bool:
+        """Resume, once, each headless session that ended cleanly without
+        recording its result; whether one was resumed.
+
+        The page is read again once no completion is midway (its writes hold
+        the task lock), so a worker whose completion is still being written
+        is never resumed.
+        """
+        with self.tasks.lock_task(task_id):
+            pass
+        page = self._page(task_id, caller_role="manager")
+        return self.headless.remind(page)
 
     def launch(
         self,
