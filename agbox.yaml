@@ -1,0 +1,112 @@
+# agbox: what the agent's sandbox gets. Only this folder is mounted into it.
+# Shared: commit it. Your own settings (agent.login, auth, git) and plain
+# Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
+# agbox.local.yaml, kept out of git. Compose settings there that take a
+# protection away (privileged, cap_add, the Docker socket, …) are named when
+# you approve them.
+# Every change to these files is shown to you before the next start.
+
+agent:
+  # The coding agents this folder may run (supported: claude); the first one
+  # starts with `agbox` alone, any of them with `agbox agent NAME`.
+  use: [claude]
+
+  # Settings the agent must run with, in its own format (for Claude, Claude
+  # Code's settings.json). They win over the folder's own, the agent can't
+  # change them, and a change applies at the next start. E.g.:
+  #   settings:
+  #     claude:
+  #       model: opus
+  #       permissions:
+  #         deny: ["Bash(git push:*)"]   # never push
+  settings: {}
+
+  # MCP servers, per agent, in the agent's own format (for Claude, the
+  # entries of a .mcp.json). Once an agent is listed here these are its only
+  # servers: the folder's .mcp.json and servers the agent adds are ignored,
+  # and the agent can't change them; a change applies at the next start.
+  # `claude: {}`: no servers at all. A remote server needs `type: http` or
+  # `sse`; any key Claude doesn't know is refused, and values are texts.
+  # agbox.local.yaml can add your own, or switch one off with `NAME: null`.
+  # The agent can read every entry, headers and env too: put no secret in
+  # one. A remote server's domain must be on the outbound list. E.g.:
+  #   mcp:
+  #     claude:
+  #       docs: {type: http, url: "https://docs.example.com/mcp"}
+  #       browser: {command: npx, args: ["@playwright/mcp@latest"]}
+  mcp: {}
+
+  # At the first start the agent checks the sandbox has what this project
+  # needs and proposes what to add (tools, image, services, domains): agbox
+  # shows it when the session ends and applies it only if you agree. After
+  # a change here it checks what the change affects. `/agbox-setup` in the
+  # agent proposes a fix whenever something is missing.
+  self_analysis: true
+
+sandbox:
+  # Base image. Empty: a small Debian image with the agent's CLI. Or:
+  #   image: python:3.12-slim          an image by name (Debian/Ubuntu or Alpine)
+  #   image: ./docker/dev/Dockerfile   your own Dockerfile
+  #   image: service:app               what a service of your compose file uses
+  image:
+
+  # Shell commands run as root while the image is built. The image is rebuilt
+  # by itself when these, `image` or the base image change.
+  install:
+    - apt-get update && apt-get install -y python3-venv python3-pip  # python3 -m venv fails (no ensurepip) and pip is missing; the project installs with pip install -e '.[dev]' (ruff, mypy, pytest)
+
+  # Values read on this machine at every start, usable in `install` as $NAME;
+  # the image is rebuilt when one changes, e.g. to match a tool's version:
+  #   host_values:
+  #     NODE_VERSION: node --version
+  # The commands run in ~/.config/agbox, not here: don't make them read or run
+  # files from this folder, which the agent can change.
+  host_values: {}
+
+  # This folder's compose services the agent may reach by name (e.g. mysql),
+  # over a private network. Each one listed becomes part of what the agent
+  # can use: it should hold nothing hidden from the agent.
+  services: []
+
+  # Or join a whole Docker network (all its containers).
+  network:
+
+  # What the agent works in:
+  #   shared: this folder itself, mounted (edits show here as they happen).
+  #   isolated: a clone of this repository of its own, in a Docker volume;
+  #     nothing it writes reaches this folder. Your commits go in at each
+  #     start (`agbox sync` during a session), its commits come out as
+  #     agbox/<branch> branches with `agbox fetch`, or through its pushes.
+  workspace: shared
+
+  # With an isolated workspace: files and folders of this folder git doesn't
+  # hold (a local config, test data) copied into the clone at each start and
+  # with `agbox sync files`; never a hidden one (`replace` shows a stand-in).
+  copy: []
+
+security:
+  # Where the sandbox may connect on the internet:
+  #   strict: only the domains on your outbound list (Claude, git hosts,
+  #     package registries to start with), kept on this machine where neither
+  #     the agent nor a commit can widen it: `agbox allow DOMAIN`,
+  #     `agbox domains`, `agbox blocked`.
+  #   open: the whole internet.
+  outbound: strict
+
+  # Let the sandbox reach this machine (host.docker.internal, published
+  # ports) and the local network.
+  host_access: false
+
+  # Hidden from the agent: matching files and folders look empty. Without "/"
+  # a pattern matches at any depth; with "/" from this folder; a trailing "/"
+  # matches folders only. On macOS patterns ignore case, and a hidden file
+  # with a long name (e.g. .env.production) stops the start: put it in a
+  # hidden folder.
+  hidden:
+    - .env
+
+  # Shown to the agent in place of the real file (read-only), e.g. a .env
+  # with local values only:
+  #   replace:
+  #     .env: .env.agbox
+  replace: {}

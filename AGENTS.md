@@ -9,3 +9,5 @@ remains the trusted execution boundary for its handlers; do not invoke its Git
 or other handlers separately.
 
 @WW_AGENT_INSTRUCTIONS.md
+
+Follow the rules in AGBOX-RULES.md.
