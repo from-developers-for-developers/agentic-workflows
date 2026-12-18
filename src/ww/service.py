@@ -6225,6 +6225,7 @@ class WorkflowService:
                         ),
                         snapshot.plan,
                         position,
+                        self.storage.root,
                     )
                     for position, entry in enumerate(snapshot.plan.items)
                     if entry.id in ended.items

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import subprocess
 from pathlib import Path
@@ -182,7 +183,7 @@ def test_many_rules_are_reported_in_one_results_file(
         in rendered
     )
     assert "--rule-result='" not in rendered
-    assert "passed with `--rule-results-file`: a JSON array" in rendered
+    assert "passed with `--rule-results-file` (`-` reads it" in rendered
 
     results = tmp_path / "verdicts.json"
     results.write_text(
@@ -203,6 +204,32 @@ def test_many_rules_are_reported_in_one_results_file(
     )
     assert code == 0, capsys.readouterr()
     # Every rule passed: the held completion of `develop` is recorded.
+    assert "Built." in _artifact(root)
+
+
+def test_the_results_are_read_from_standard_input(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    root = _project(tmp_path)
+    _developed(root)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps([PASS])))
+
+    code = main(
+        [
+            "--root",
+            str(root),
+            "complete",
+            "TASK-1",
+            "--artifact",
+            "Findings.",
+            "--rule-results-file",
+            "-",
+        ]
+    )
+
+    assert code == 0, capsys.readouterr()
     assert "Built." in _artifact(root)
 
 

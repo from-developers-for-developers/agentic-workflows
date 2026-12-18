@@ -1573,12 +1573,15 @@ def _complete(context: _Context) -> _Outcome:
 
 
 def _rule_results_file(path: str | None) -> tuple[str, ...]:
-    """The verdicts of ``--rule-results-file``, one JSON object string each,
-    as ``--rule-result`` would have given them."""
+    """The verdicts of ``--rule-results-file`` (``-``: standard input), one
+    JSON object string each, as ``--rule-result`` would have given them."""
     if path is None:
         return ()
     try:
-        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        text = (
+            sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+        )
+        data = json.loads(text)
     except OSError as error:
         raise StateError(f"--rule-results-file could not be read: {error}") from None
     except ValueError as error:

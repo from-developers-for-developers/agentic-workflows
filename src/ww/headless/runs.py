@@ -504,7 +504,16 @@ class HeadlessRuns:
         return resumed
 
     def _unrecorded(self, instruction: Instruction) -> tuple[str | None, ...]:
-        """The step (``None``) or branches whose latest run owes a reminder."""
+        """The step (``None``) or branches whose latest run owes a reminder.
+
+        None while a sandbox could have written the records (as for
+        signalling): resuming what such a record names is the manager's call.
+        """
+        if (
+            instruction.run_id is None
+            or self._signal_refusal(instruction.task_id, instruction.run_id) is not None
+        ):
+            return ()
         targets: list[tuple[str | None, Target]] = []
         if is_headless_dispatch(instruction):
             targets.append((None, _step_target(instruction)))

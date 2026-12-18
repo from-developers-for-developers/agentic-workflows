@@ -1635,8 +1635,9 @@ def _verification_results(lines: Lines, page: VerificationPage) -> None:
             "a rule. "
             + (
                 "Complete with your findings as the artifact and your verdicts "
-                "in one file, passed with `--rule-results-file`: a JSON array "
-                "holding one object per rule, each one of:"
+                "in one file, passed with `--rule-results-file` (`-` reads it "
+                "from standard input, when you cannot write a file): a JSON "
+                "array holding one object per rule, each one of:"
                 if len(page.rules) > RULE_RESULTS_INLINE
                 else "Complete with your findings as the artifact and one "
                 "`--rule-result` JSON object per rule:"

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from pathlib import Path
 
 from ww.actions import PlannedAction, Prompt
 from ww.execution_models import (
@@ -312,8 +313,13 @@ def open_repair(
 
 
 def communication(
-    state: ExecutionState, plan: WorkflowPlan, index: int
+    state: ExecutionState, plan: WorkflowPlan, index: int, root: Path
 ) -> dict[str, object] | None:
+    """The verification message of the item at ``index``, if it has one.
+
+    ``root`` makes ``findings_artifact`` absolute: a repair worker reads the
+    findings from there, and its own directory may be a task worktree.
+    """
     if index >= len(plan.items):
         return None
     item = plan.items[index]
@@ -397,7 +403,11 @@ def communication(
         # each rule's text on the pages and in ``ww rule``: the message
         # carries what only it holds, so its size does not grow with every
         # rule a project has.
-        "findings_artifact": findings.artifact if findings else None,
+        "findings_artifact": (
+            str((root / findings.artifact).resolve())
+            if findings and findings.artifact
+            else None
+        ),
         "rule_results": failed,
         "rules_passed": passed,
         "original_instruction": source.description,

@@ -697,7 +697,8 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help=(
             "A JSON file holding an array of a verification's verdicts, one "
-            "object per rule, as --rule-result takes them."
+            "object per rule, as --rule-result takes them; `-` reads it from "
+            "standard input."
         ),
     )
     complete.add_argument(

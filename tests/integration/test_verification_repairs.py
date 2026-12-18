@@ -155,7 +155,9 @@ def test_auto_repairs_are_separate_workers_and_relay_exact_findings(
     assert "findings" not in fixer.repeat_communication
     artifact = fixer.repeat_communication["findings_artifact"]
     assert isinstance(artifact, str)
-    assert (root / artifact).read_text(encoding="utf-8") == findings
+    # Absolute: the repair worker's directory may be a task worktree.
+    assert Path(artifact).is_absolute()
+    assert Path(artifact).read_text(encoding="utf-8") == findings
     assert fixer.repeat_communication["rule_results"] == [raw]
     assert fixer.requested_model == "actual-dev-model"
     text = MarkdownOutputAdapter().render_instruction(fixer)

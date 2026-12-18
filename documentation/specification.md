@@ -2337,8 +2337,8 @@ A verification item completes with its findings as `--artifact` and one
 `--rule-result` per rule, a repeatable JSON object; `complete` refuses a
 missing, unknown, duplicate, or malformed one, and the option on any other
 step. `--rule-results-file <path>` gives the same objects as one JSON array in
-a file, alone or beside `--rule-result`; anything but an array of objects is
-refused. With more than 5 rules the page's completion command names the file
+a file (`-`: standard input, for a verifier that may not write files), alone
+or beside `--rule-result`; anything but an array of objects is refused. With more than 5 rules the page's completion command names the file
 instead of one `--rule-result` per rule.
 
 | `--rule-result` key | Meaning |
@@ -2399,7 +2399,7 @@ always gets a separate worker, including when the original step belongs to
 the manager.
 
 Each verifier group has a stable session key across rounds. The instructions
-and handoff include `repeat_communication` with the path of the findings
+and handoff include `repeat_communication` with the absolute path of the findings
 artifact (`findings_artifact`, the verifier's findings word for word), the
 original `--rule-result` strings of the rules that did not pass
 (`rule_results`) and the IDs of those that did (`rules_passed`), the original

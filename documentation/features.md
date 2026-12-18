@@ -3608,7 +3608,8 @@ each rule a verdict, `fail` with `file:line — what` evidence or `pass` with
 what it checked, as one `--rule-result` per rule,
 `{"id": "<rule>", "status": "judged", "verdict": "pass", "checked": "<what>"}`,
 or, with more than 5 rules, all of them as one JSON array in a file passed with
-`--rule-results-file`, and writes nothing to the store. A rule that says how to establish it, such as
+`--rule-results-file` (`-` for standard input), and writes nothing to the
+store. A rule that says how to establish it, such as
 running a test with the change reverted, is done that way, not passed from
 reading alone. It judges what the step changed, reading the surrounding code
 only as far as a rule needs: a violation in code the step did not change is
@@ -3621,8 +3622,8 @@ repair uses a separate worker; when nested delegation is unavailable the
 manager relays findings and results unchanged. Every round is recorded.
 The relayed message stays small however many rules the project has: it names
 the rules by ID, lists only the verdicts that did not pass (the rest by ID in
-`rules_passed`), and points to the verifier's findings in `findings_artifact`
-rather than copying them; the pages show each failure, and `ww rule <task>
+`rules_passed`), and points to the verifier's findings by absolute path in
+`findings_artifact` rather than copying them; the pages show each failure, and `ww rule <task>
 <id>` a rule in full.
 `verification.on_failure: {handler: my-fixer}` selects a custom repair;
 ordinary handler/handlers/steps work supports its own settings and hooks.
@@ -6042,8 +6043,9 @@ its completion command is resumed once by `ww wait`, in the same session, and
 asked only to record its result, not to redo the work; the launch is marked as
 that reminder. `ww wait` first lets any completion still being written finish,
 so an agent that did record is never resumed. It is not resumed when it named
-no session, when its agent has no room under `max_parallel`, or after a
-reminder that still did not record: its page then says so.
+no session, when its agent has no room under `max_parallel`, while the checkout
+is shared with a sandbox or the run is marked untrusted, or after a reminder
+that still did not record: its page then says so.
 
 A run that ends without completing its step does not fail the step: the
 page says why (it exited, with its code, ran past its timeout, went silent,

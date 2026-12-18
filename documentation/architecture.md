@@ -401,7 +401,8 @@ with a notice; one past `removed_in`, judged against ww's own version with
 version past that is skipped. So the parser, the validator, the compiler and
 the engine only know the current shape. The CLI prints the workflow and
 settings files' notices to stderr before a command (`_configuration_deprecations`),
-keeping JSON clean.
+keeping JSON clean. A command naming a task prints each notice once for that
+task (`_unshown_deprecations`, digests in `.ww/deprecations-shown.json`).
 
 `files.migrate_file` is the file form: it edits YAML through
 `yaml_text.YamlText`, which composes the file and locates each key and value
@@ -2410,7 +2411,10 @@ repair records identify that verifier and round. Reused plan items archive
 their prior executions with unique operation/artifact generations.
 `repeat_session` identifies the retained verifier context across rounds and
 `repeat_communication` exposes findings, repair results, and original context
-on both instruction and handoff pages. Auto requires separate repair workers;
+on both instruction and handoff pages. For rule verification it stays small
+whatever the number of rules: rule IDs, the raw verdicts that did not pass,
+the IDs of those that passed, and the absolute path of the findings artifact
+rather than its text. Auto requires separate repair workers;
 hosts without nested delegation use the manager's exact-message relay to
 the same verifier. Existing fix counters apply without an assessment cap.
 An explicit failure goto archives the failed held submission and uses the
@@ -2886,6 +2890,15 @@ the session ID and usage, stops the agent's process group past
 its output), and records how the run ended, whatever ends it. A session ID
 must match a fixed pattern before it is recorded, since `relaunch` puts it on
 a command line, and both logs are created readable by their owner only.
+
+An agent may do its work and exit cleanly without running its completion
+command. `WorkflowService.wait` then calls `HeadlessRuns.remind` once the
+task lock is free and the page is read again, so a completion still being
+written is never taken for a missing one: a launch that exited with code 0,
+named a session, was not released and is not itself a reminder
+(`_owes_reminder`) is resumed in that session with a prompt asking only for
+the record, and marked `reminder` so it happens once. Nothing is resumed
+while a sandbox could have written the record (`_signal_refusal`).
 
 A record says a run is going; only its locks say whether anything still
 runs. The supervisor holds `<id>.supervisor.lock` (`flock`) for its whole
