@@ -720,6 +720,78 @@ def test_rule_on_the_command_line(
     assert json.loads(capsys.readouterr().out)["text"] == JUDGED
 
 
+MANY_RULES = [f"Keep rule {number} in mind." for number in range(1, 7)]
+
+
+@pytest.mark.parametrize("runtime", ["single", "auto"])
+def test_a_step_with_many_rules_names_the_command_that_lists_them(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    runtime: str,
+) -> None:
+    root = _project(
+        tmp_path,
+        WORKFLOWS.replace(
+            f"          - {JUDGED}\n",
+            "".join(f"          - {text}\n" for text in MANY_RULES),
+        ),
+    )
+    service = _develop(root, runtime)
+    monkeypatch.chdir(root)
+
+    token = assignment_token(service, "TASK-1") if runtime == "auto" else None
+    page = _markdown(
+        service.instruction(
+            "TASK-1",
+            caller_role="worker" if runtime == "auto" else None,
+            assignment=token,
+        )
+    )
+
+    rules = page.split("### Rules", 1)[1].split("\n### ", 1)[0]
+    assert "This step has 8 rules: 6 that a verifier judges" in rules
+    assert "and 2 that ww checks when you complete" in rules
+    assert "list them with their scope and summary with `./ww rule TASK-1`" in rules
+    assert "- `develop/" not in rules
+    assert "Checked automatically" not in rules
+    assert "under a **Rules** heading" in rules
+
+    assert main(["--root", str(root), "rule", "TASK-1"]) == 0
+    listed = capsys.readouterr().out
+    assert "# Rules of `develop` · TASK-1" in listed
+    for number, text in enumerate(MANY_RULES, start=1):
+        assert f"- `develop/{number}` — {text}" in listed
+    assert "Checked automatically when you complete: " in listed
+    assert main(["--root", str(root), "rule", "TASK-1", "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["step"] == "develop"
+    assert len(data["rules"]) == 8
+
+
+def test_a_step_with_few_rules_still_lists_them(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    service = _develop(root)
+
+    page = _markdown(service.instruction("TASK-1"))
+
+    assert "- `develop/1` — Keep the public CLI unchanged." in page
+    assert "This step has" not in page
+
+
+def test_rule_without_an_id_when_no_step_is_in_progress(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    WorkflowService(Storage(root)).start(
+        "task", "TASK-1", agent="codex", init_artifact="Do."
+    )
+
+    assert main(["--root", str(root), "rule", "TASK-1"]) == 0
+    out = capsys.readouterr().out
+    assert out == "# Rules · TASK-1\n\nNo step is in progress.\n"
+
+
 # ww rules and rules prune -----------------------------------------------------
 
 

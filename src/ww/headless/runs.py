@@ -100,8 +100,24 @@ class Target:
     branch: str | None = None
 
 
-def worker_prompt(bootstrap: str, *, resuming: bool = False) -> str:
-    """What a headless agent is told: run its page, finish, and stop."""
+def worker_prompt(
+    bootstrap: str, *, resuming: bool = False, reminding: bool = False
+) -> str:
+    """What a headless agent is told: run its page, finish, and stop.
+
+    ``reminding`` is ww's own resume of a session that ended without
+    recording its result: it asks for the record, not the work again.
+    """
+    if reminding:
+        return (
+            "You ended without recording your result, so ww has not completed "
+            f"your step. Do not redo the work. Run `{bootstrap}` to read your "
+            "page again, finish anything it still asks for, and then run the "
+            "completion command the page shows: that command, not your "
+            "message, is your result. You perform this one step only: once ww "
+            "has recorded your result, stop, and never run a command with "
+            "`--role manager`."
+        )
     first = (
         "Continue your ww assignment. If it is not completed yet, run "
         f"`{bootstrap}` to read its page again"
@@ -334,8 +350,13 @@ class HeadlessRuns:
         target: Target,
         *,
         resume: LaunchRecord | None = None,
+        reminder: bool = False,
     ) -> LaunchRecord:
-        """Check the agent's program and start it on ``target``."""
+        """Check the agent's program and start it on ``target``.
+
+        ``reminder`` resumes ``resume``'s session only to have the agent
+        record the result it did not record (see :meth:`remind`).
+        """
         agent = self.registry.resolve(target.agent)
         launcher = agent.launcher("headless")
         if not isinstance(launcher, HeadlessLauncher):
@@ -345,7 +366,11 @@ class HeadlessRuns:
         writable = [self.root / ".ww", *_commit_directories(workspace)]
         request = LaunchRequest(
             task_id=instruction.task_id,
-            prompt=worker_prompt(target.bootstrap, resuming=resume is not None),
+            prompt=worker_prompt(
+                target.bootstrap,
+                resuming=resume is not None,
+                reminding=reminder and resume is not None,
+            ),
             working_directory=workspace,
             model=target.model,
             reasoning=target.reasoning,
@@ -380,6 +405,7 @@ class HeadlessRuns:
             assignment=instruction.assignment_token,
             branch=target.branch,
             resumes=resume.id if resume is not None else None,
+            reminder=reminder and resume is not None,
             timeout_minutes=settings.timeout_minutes,
             idle_timeout_minutes=settings.idle_timeout_minutes,
             sequence=time.time_ns(),
@@ -446,6 +472,63 @@ class HeadlessRuns:
                     "max_parallel allows; wait for one to end first"
                 )
             return self.launch(instruction, target, resume=latest if resume else None)
+
+    def reminders_due(self, instruction: Instruction) -> bool:
+        """Whether a run on ``instruction``'s page ended cleanly without
+        recording its result and has not been reminded yet."""
+        return bool(self._unrecorded(instruction))
+
+    def remind(self, instruction: Instruction) -> bool:
+        """Resume, once, each session that ended cleanly without recording
+        its result, asking it only for the record; whether one was resumed.
+
+        ``instruction`` must be a page read after those runs ended, so a step
+        or branch it still shows open was not completed.  A run that cannot
+        be resumed now (no room, a refused launch) is left for the manager,
+        whose page offers the resume command as before.
+        """
+        resumed = False
+        for branch in self._unrecorded(instruction):
+            target = self._target(instruction, branch)
+            try:
+                with self._launching():
+                    latest = self._latest(instruction, target)
+                    if latest is None or not _owes_reminder(latest):
+                        continue
+                    if not self._has_room(target.agent):
+                        continue
+                    self.launch(instruction, target, resume=latest, reminder=True)
+            except StateError:
+                continue
+            resumed = True
+        return resumed
+
+    def _unrecorded(self, instruction: Instruction) -> tuple[str | None, ...]:
+        """The step (``None``) or branches whose latest run owes a reminder.
+
+        None while a sandbox could have written the records (as for
+        signalling): resuming what such a record names is the manager's call.
+        """
+        if (
+            instruction.run_id is None
+            or self._signal_refusal(instruction.task_id, instruction.run_id) is not None
+        ):
+            return ()
+        targets: list[tuple[str | None, Target]] = []
+        if is_headless_dispatch(instruction):
+            targets.append((None, _step_target(instruction)))
+        elif is_headless_group(instruction):
+            targets.extend(
+                (branch.name, _branch_target(instruction, branch))
+                for branch in instruction.parallel_branches
+                if branch.requested_run == "headless" and branch.artifact is None
+            )
+        found: list[str | None] = []
+        for name, target in targets:
+            latest = self._latest(instruction, target)
+            if latest is not None and _owes_reminder(latest):
+                found.append(name)
+        return tuple(found)
 
     @contextmanager
     def _launching(self) -> Iterator[None]:
@@ -656,6 +739,19 @@ def _started(
     return record
 
 
+def _owes_reminder(record: LaunchRecord) -> bool:
+    """Whether ww resumes ``record``'s session once to have its result
+    recorded: the agent ended by itself, cleanly, in a session ww can
+    continue, and this launch was not already such a reminder."""
+    return (
+        record.status == "exited"
+        and record.exit_code == 0
+        and record.session_id is not None
+        and not record.released
+        and not record.reminder
+    )
+
+
 def failure_reason(record: LaunchRecord) -> str:
     """Why a finished run did not complete its step, in a sentence."""
     if record.status == "could_not_start":
@@ -677,4 +773,6 @@ def failure_reason(record: LaunchRecord) -> str:
     work = "recording the branch's artifact" if record.branch else "completing the step"
     if record.exit_code:
         return f"it exited with code {record.exit_code} without {work}"
+    if record.reminder:
+        return f"it ended without {work}, even after ww resumed it once to ask for it"
     return f"it ended without {work}"

@@ -65,6 +65,16 @@ task=$(printf '%s' "$page" | cut -d' ' -f2)
 assignment=$(printf '%s' "$page" | sed -n 's/.*--assignment \\([^ ]*\\).*/\\1/p')
 branch=$(printf '%s' "$page" | sed -n 's/.*--branch \\([^ ]*\\).*/\\1/p')
 "$PYTHON" -m ww.cli $page >/dev/null
+if [ -n "$FAKE_RECORD_FAILURE" ]; then
+  "$PYTHON" -m ww.cli fail "$task" --role worker \
+    ${assignment:+--assignment "$assignment"} --error "Cannot review." >&2
+  exit 0
+fi
+if [ -n "$FAKE_NEVER_RECORD" ]; then echo 'Reviewed; nothing found.' >&2; exit 0; fi
+case "$last" in
+  *"ended without recording"*) ;;
+  *) if [ -n "$FAKE_FORGET_RECORD" ]; then echo 'Reviewed.' >&2; exit 0; fi ;;
+esac
 if [ -n "$branch" ]; then
   "$PYTHON" -m ww.cli complete "$task" --role worker --branch "$branch" \\
     --artifact "Reviewed $branch headless." >&2
@@ -103,7 +113,14 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "host-session")
     monkeypatch.setenv("WW_OPERATOR_WAIT", "30")
     monkeypatch.delenv(LAUNCH_VARIABLE, raising=False)
-    for name in ("FAKE_SLEEP", "FAKE_FAIL", "FAKE_LINGER"):
+    for name in (
+        "FAKE_SLEEP",
+        "FAKE_FAIL",
+        "FAKE_LINGER",
+        "FAKE_FORGET_RECORD",
+        "FAKE_NEVER_RECORD",
+        "FAKE_RECORD_FAILURE",
+    ):
         monkeypatch.delenv(name, raising=False)
     return root
 
@@ -315,6 +332,90 @@ def test_a_run_that_ends_without_completing_shows_why_and_the_choices(
     assert isinstance(argv, list)
     assert argv[1:3] == ["exec", "resume"]
     assert argv[-2] == "thread-1"
+
+
+def test_a_run_that_ends_cleanly_without_recording_is_resumed_once_to_record(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The agent does the work and says so, but never runs the completion
+    # command: ww resumes its session once, asking only for the record.
+    _start(project, capsys)
+    monkeypatch.setenv("FAKE_FORGET_RECORD", "1")
+    _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+
+    code, page = _ww(project, capsys, "wait", "TASK-1")
+    assert code == 0, page
+    assert "perform `fix`" in page
+    first, reminded = _launches(project)
+    assert first["reminder"] is False
+    assert reminded["reminder"] is True
+    assert reminded["resumes"] == first["id"]
+    argv = reminded["argv"]
+    assert isinstance(argv, list)
+    assert argv[1:3] == ["exec", "resume"]
+    assert argv[-2] == "thread-1"
+    assert "ended without recording your result" in argv[-1]
+    assert "Do not redo the work" in argv[-1]
+
+
+def test_a_run_reminded_once_that_still_does_not_record_goes_to_the_manager(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _start(project, capsys)
+    monkeypatch.setenv("FAKE_NEVER_RECORD", "1")
+    _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+
+    code, page = _ww(project, capsys, "wait", "TASK-1")
+
+    assert code == 0, page
+    assert (
+        "it ended without completing the step, even after ww resumed it once "
+        "to ask for it"
+    ) in page
+    assert "launch TASK-1 --resume" in page
+    assert len(_launches(project)) == 2
+    # Waiting again reminds no more.
+    _ww(project, capsys, "wait", "TASK-1")
+    assert len(_launches(project)) == 2
+
+
+def test_no_reminder_while_the_checkout_is_shared_with_a_sandbox(
+    project: Path,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A sandbox could have written the launch record: resuming is the
+    # manager's decision, as stopping is.
+    _start(project, capsys)
+    monkeypatch.setenv("FAKE_FORGET_RECORD", "1")
+    _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+    settings = json.loads((project / "ww.local.json").read_text(encoding="utf-8"))
+    (project / "ww.local.json").write_text(
+        json.dumps({**settings, "sandbox": "shared"}), encoding="utf-8"
+    )
+
+    code, page = _ww(project, capsys, "wait", "TASK-1")
+
+    assert code == 0, page
+    assert "ended without completing it" in page
+    assert "launch TASK-1 --resume" in page
+    assert len(_launches(project)) == 1
+
+
+def test_a_run_that_recorded_a_failure_is_not_reminded(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `ww fail` is a recorded result too: nothing is owed.
+    _start(project, capsys)
+    monkeypatch.setenv("FAKE_RECORD_FAILURE", "1")
+    _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+
+    code, page = _ww(project, capsys, "wait", "TASK-1")
+
+    assert "Cannot review." in page
+    (launch,) = _launches(project)
+    assert launch["reminder"] is False
 
 
 def test_starting_again_and_giving_the_step_back_to_a_session(

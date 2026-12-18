@@ -19,6 +19,9 @@ from .models import InteractCommands, RecoveryCommand
 
 TASK_PLACEHOLDER = "<task-id>"
 SUMMARY_FLAG = "--summary"
+# A verification's completion command names one ``--rule-result`` per rule up
+# to this many rules; beyond it, one ``--rule-results-file``.
+RULE_RESULTS_INLINE = 5
 
 
 # A bare placeholder such as ``<run-id>``, or one shown already quoted such as
@@ -181,6 +184,11 @@ def rule_command(task_id: str, rule_id: str = "<id>") -> str:
     return _command("rule", _arg(task_id), _arg(rule_id))
 
 
+def rules_list_command(task_id: str) -> str:
+    """List the rules of the step in progress, as its page would."""
+    return _command("rule", _arg(task_id))
+
+
 def dispute_command(
     task_id: str, check_id: str = "<id>", *, assignment: str | None = None
 ) -> str:
@@ -277,7 +285,14 @@ def complete_command(
         parts.append('--artifact="<whole result in Markdown>"')
     if summary:
         parts.append(f'{SUMMARY_FLAG}="<one or two sentences for the next step>"')
-    parts.extend(f"--rule-result='<JSON result for {rule}>'" for rule in rule_results)
+    if len(rule_results) > RULE_RESULTS_INLINE:
+        parts.append(
+            "--rule-results-file=<path of a JSON array with one result per rule>"
+        )
+    else:
+        parts.extend(
+            f"--rule-result='<JSON result for {rule}>'" for rule in rule_results
+        )
     parts.extend(
         f"--select-rules {step}='<rule IDs, comma-separated; none: empty>'"
         for step in rule_selection

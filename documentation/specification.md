@@ -848,7 +848,11 @@ the same page after `WW_OPERATOR_WAIT` seconds; waiting starts runs that were
 waiting for room. A run whose agent has completed its step (or recorded its
 branch's artifact) but not yet exited still counts as going: `wait` returns,
 and starts the next step's runs, only once it has ended and its record holds
-its exit code, session and tokens, or once `WW_OPERATOR_WAIT` is up.
+its exit code, session and tokens, or once `WW_OPERATOR_WAIT` is up. A run
+that exited with code 0, named a session and left its step (or branch) open is
+resumed once, after the task lock is free and the page is read again, with a
+prompt asking only for the completion command; that launch records
+`reminder: true` and is never reminded again.
 **`launch <task> [--branch <name>]`** starts the current step's (or its
 branch's) agent again after a headless run ended without
 completing it; `--resume` continues that run's agent session, and `--session`
@@ -2332,7 +2336,10 @@ never writes the store.
 A verification item completes with its findings as `--artifact` and one
 `--rule-result` per rule, a repeatable JSON object; `complete` refuses a
 missing, unknown, duplicate, or malformed one, and the option on any other
-step.
+step. `--rule-results-file <path>` gives the same objects as one JSON array in
+a file (`-`: standard input, for a verifier that may not write files), alone
+or beside `--rule-result`; anything but an array of objects is refused. With more than 5 rules the page's completion command names the file
+instead of one `--rule-result` per rule.
 
 | `--rule-result` key | Meaning |
 | --- | --- |
@@ -2392,9 +2399,11 @@ always gets a separate worker, including when the original step belongs to
 the manager.
 
 Each verifier group has a stable session key across rounds. The instructions
-and handoff include `repeat_communication` with the exact findings artifact
-text, original `--rule-result` strings, original work and selected rules,
-and exact repair results. Keep the verifier alive while a nested worker
+and handoff include `repeat_communication` with the absolute path of the findings
+artifact (`findings_artifact`, the verifier's findings word for word), the
+original `--rule-result` strings of the rules that did not pass
+(`rule_results`) and the IDs of those that did (`rules_passed`), the original
+work, the selected rules by ID (`rules`), and exact repair results. Keep the verifier alive while a nested worker
 repairs. When nested delegation is unavailable or prohibited, the manager
 launches the repair worker, forwards the findings unchanged, and returns
 its result unchanged to the same waiting verifier. An already launched
@@ -2581,6 +2590,7 @@ or `schema_version` is an error.
 | `handoff <task> [--run ID] [--assignment TOKEN] [--json]` | Prints the "Handoff to manager" block of an ended assignment again, exactly as `handoff_markdown` gave it to the worker; `--json` prints the block's `to_dict()` (`task_id`, `continuation_task_id`, `assignment`, `steps`, `files`, `files_reproducible`, `summary`, `error`). Without `--assignment` it is the most recently ended assignment of the run. An assignment still open is refused with "assignment <token> has not ended; complete or fail its step first"; an unknown token is refused too. The block is built from saved state: the file list is reproduced only while the assignment is the latest one and its change mark is available, and otherwise reads "Files changed: not reproducible after the assignment ended" (`files_reproducible` false). Read only; not written to the audit log. |
 | `check <task> [--json]` | Runs the checks of the step in progress against its change set so far, exactly as `complete` would, and prints the failures in the fix page's shape, or `All checks pass`, plus the rules a verifier judges at completion, narrowed by that change set as completion narrows them: each with its scope and summary as the step page lists it, then the IDs of the scoped ones the change set does not reach yet and of those a rule selection left out (`judged_at_completion`, `judged_out_of_scope` and `judged_left_out` in `--json`), and lists a check that cannot run here apart as `check unavailable: <reason>`. Records nothing: no attempt counts and no output is kept. Exits 1 when a check fails; an unavailable check is no failure. Not written to the audit log. |
 | `dispute <task> --rule <id>... --reason "<why>"` | Only while the step is in progress, and only for IDs a rejected completion of it failed: a rule, a `fix` hook, a derived check, or a judged rule. `--rule` is repeated for several checks, with one reason for them all; an ID none failed refuses the whole dispute, and each disputed check gets its own entry in the dispute log. Stops the task with `operator_reason: check_disputed`; the page shows each check's text, command, and last output, and the worker's reason; `disputes` in JSON lists them. `next --retry` lets them all stand, `next --force` waives them all. |
+| `rule <task> [--json]` | The rules of the step in progress, as a step page with few rules lists them: each judged rule's ID, scope, first sentence and interpretation, then the IDs of the rules ww checks; `No step is in progress.` otherwise. JSON: `task_id`, `step`, `rules` (as on the page's JSON) and `rules_left_out`. |
 | `rule <task> <id> [--json]` | One rule or check of the task as its plan froze it: full text, globs, rule file (or the step's own list), command and assertion, `max_fixes`, the steps of the task that carry it, and for a rule without a command what the rule-automation store knows about its wording. |
 | `rules [--json]` | The declared root groups with their filters, verifier hints, and rules (ID, summary, globs, whether it has a check, file, times disputed, its local `stats` counters as `rules stats` lists them), then each step's own rules and the groups it names, then the `targets`: every workflow's steps in tree order, `init` left out, each with its leaf `step` name, its logical `path` (the precise `steps` selector; nested steps, assessment outcomes, collection and per-child stages take their parent's path as a prefix, so a step in an outcome is `<step>/<outcome>/<name>`; an outcome that stops the workflow or goes elsewhere runs no step and is not listed), whether it is `agent_owned` (a nested sequence only holds its steps; an extension or ww-owned action takes no rules; a step that assesses has the agent's decision), and the `groups` reaching it now, by filter or by name, empty for a step that is not an agent's. |
 | `rules revoke <check> [--reason "<why>"] [--yes] [--json]` | Shows a `converted` or `proposed` store check, asks, and rejects it, recording the reason, together with the rules whose entries name it, which a verifier judges from then on. Never touches YAML, rule files, or the check's config files; the output says they stay for the operator. `--yes` skips the question; without it and without a terminal, it refuses. |

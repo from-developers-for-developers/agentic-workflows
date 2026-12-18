@@ -3282,8 +3282,11 @@ its globs and its `contains_in_file` and `contains_in_diff` strings (`*.php; in
 file "Mailer"; in diff "flush"`), and its first sentence; the IDs of rules with
 a check are collected on one line, "Checked automatically when you complete".
 The section names `ww check <task>`, to see the checks' result at any time
-without completing, and `ww rule <task> <id>`, to read a rule in full. The page
-asks the worker to say in its artifact, under a **Rules** heading, which rules
+without completing, and `ww rule <task> <id>`, to read a rule in full. A step
+with more than 5 rules does not list them: its page counts the rules a verifier
+judges and those ww checks, and tells the worker to list them with
+`ww rule <task>` before starting, which prints the same list the page would.
+The page asks the worker to say in its artifact, under a **Rules** heading, which rules
 it applied and any deviation. `init`, hooks, and the workflow summary get no
 rules. In the `auto` runtime the worker's page carries the section. JSON output
 lists them as `rules`, each with `id`, `summary`, `paths`, `contains_in_file`,
@@ -3604,7 +3607,9 @@ and nothing else: it is no code review, which is another step's work. It gives
 each rule a verdict, `fail` with `file:line — what` evidence or `pass` with
 what it checked, as one `--rule-result` per rule,
 `{"id": "<rule>", "status": "judged", "verdict": "pass", "checked": "<what>"}`,
-and writes nothing to the store. A rule that says how to establish it, such as
+or, with more than 5 rules, all of them as one JSON array in a file passed with
+`--rule-results-file` (`-` for standard input), and writes nothing to the
+store. A rule that says how to establish it, such as
 running a test with the change reverted, is done that way, not passed from
 reading alone. It judges what the step changed, reading the surrounding code
 only as far as a rule needs: a violation in code the step did not change is
@@ -3615,6 +3620,11 @@ and launches the built-in `fix-rule-violations` repair handler, then returns
 the exact repair result to the same retained verifier session. In `auto`,
 repair uses a separate worker; when nested delegation is unavailable the
 manager relays findings and results unchanged. Every round is recorded.
+The relayed message stays small however many rules the project has: it names
+the rules by ID, lists only the verdicts that did not pass (the rest by ID in
+`rules_passed`), and points to the verifier's findings by absolute path in
+`findings_artifact` rather than copying them; the pages show each failure, and `ww rule <task>
+<id>` a rule in full.
 `verification.on_failure: {handler: my-fixer}` selects a custom repair;
 ordinary handler/handlers/steps work supports its own settings and hooks.
 Omitting it uses focused built-in repair with the source's effective worker
@@ -6027,6 +6037,15 @@ background shell can end its turn instead and wait when the operator writes
 again. Until the run ends, the manager changes nothing in the task. The
 agent's output goes to `.ww/tasks/<task>/runs/<run>/headless/`, beside a
 record of each run (its command, session, exit code and tokens).
+
+An agent that does its work and then exits cleanly (code 0) without running
+its completion command is resumed once by `ww wait`, in the same session, and
+asked only to record its result, not to redo the work; the launch is marked as
+that reminder. `ww wait` first lets any completion still being written finish,
+so an agent that did record is never resumed. It is not resumed when it named
+no session, when its agent has no room under `max_parallel`, while the checkout
+is shared with a sandbox or the run is marked untrusted, or after a reminder
+that still did not record: its page then says so.
 
 A run that ends without completing its step does not fail the step: the
 page says why (it exited, with its code, ran past its timeout, went silent,

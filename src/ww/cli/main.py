@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -77,6 +78,7 @@ from ww.output import (
     render_status,
 )
 from ww.output_adapters.branch_pages import render_branch_page, render_branch_recorded
+from ww.output_adapters.markdown import render_step_rules
 from ww.output_adapters.rule_pages import (
     render_check_preview,
     render_convert_preview,
@@ -1110,6 +1112,22 @@ def _dispute(context: _Context) -> _Outcome:
 
 
 def _rule(context: _Context) -> _Outcome:
+    if context.args.rule_id is None:
+        page = context.service.step_rules(context.task_id)
+        return _Outcome(
+            _json(
+                {
+                    "task_id": page.task_id,
+                    "step": page.step if page.item_status == "in_progress" else None,
+                    "rules": [rule.to_dict() for rule in page.rules],
+                    "rules_left_out": page.rules_left_out,
+                }
+            )
+            if context.args.json_output
+            else render_step_rules(page),
+            None,
+            context.task_id,
+        )
     view = context.service.rule(context.task_id, context.args.rule_id)
     return _Outcome(
         _json(view.to_dict()) if context.args.json_output else render_rule_view(view),
@@ -1536,7 +1554,10 @@ def _complete(context: _Context) -> _Outcome:
         summary_for_next=args.summary,
         adjustments=args.adjustments,
         caller_role=args.role,
-        rule_results=tuple(args.rule_result),
+        rule_results=(
+            *args.rule_result,
+            *_rule_results_file(args.rule_results_file),
+        ),
         rule_selection=tuple(args.select_rules),
         rule_files=tuple(args.select_files),
         assignment=args.assignment,
@@ -1551,6 +1572,27 @@ def _complete(context: _Context) -> _Outcome:
     return _instruction_outcome(instruction, args.json_output, completing=True)
 
 
+def _rule_results_file(path: str | None) -> tuple[str, ...]:
+    """The verdicts of ``--rule-results-file`` (``-``: standard input), one
+    JSON object string each, as ``--rule-result`` would have given them."""
+    if path is None:
+        return ()
+    try:
+        text = (
+            sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+        )
+        data = json.loads(text)
+    except OSError as error:
+        raise StateError(f"--rule-results-file could not be read: {error}") from None
+    except ValueError as error:
+        raise StateError(f"--rule-results-file is not JSON: {error}") from None
+    if not isinstance(data, list) or not all(isinstance(each, dict) for each in data):
+        raise StateError(
+            "--rule-results-file must hold a JSON array of objects, one per rule"
+        )
+    return tuple(json.dumps(each, ensure_ascii=False) for each in data)
+
+
 def _complete_branch(context: _Context) -> _Outcome:
     """Record one branch's artifact; it takes nothing a step's completion does."""
     args = context.args
@@ -1561,6 +1603,7 @@ def _complete_branch(context: _Context) -> _Outcome:
         "--variable": args.variable,
         "--metadata": args.metadata,
         "--rule-result": args.rule_result,
+        "--rule-results-file": args.rule_results_file,
         "--select-rules": args.select_rules,
         "--select-files": args.select_files,
         "--selected-agent": args.selected_agent,
@@ -2713,8 +2756,18 @@ def main(argv: list[str] | None = None) -> int:
         agents = AgentRegistry.of(extensions).known()
         service = WorkflowService(storage, extensions=extensions)
         if args.command != "lint":
-            for notice in _configuration_deprecations(storage, extensions):
+            notices = _configuration_deprecations(storage, extensions)
+            shown = _unshown_deprecations(
+                storage, getattr(args, "task_id", None), notices
+            )
+            for notice in shown:
                 print(f"ww warning: {notice}", file=sys.stderr)
+            if shown and getattr(args, "task_id", None):
+                print(
+                    "ww: deprecation warnings are shown once per task; "
+                    f"`{ww_command()} lint` lists them all.",
+                    file=sys.stderr,
+                )
         _warn_reached_files(storage)
         # Check what the force would do before asking the operator to approve
         # it, so a refused force is reported instead of confirmed and refused.
@@ -2830,6 +2883,47 @@ def _configuration_deprecations(
         for project in extensions.config.projects:
             notices.extend(extensions.project_settings(project.name).notices)
     return tuple(notices)
+
+
+# The deprecation warnings already shown for each task, by digest, so a task's
+# commands repeat none of them.
+DEPRECATIONS_SHOWN_FILE = "deprecations-shown.json"
+
+
+def _unshown_deprecations(
+    storage: Storage, task_id: object, notices: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The ``notices`` not yet shown for ``task_id``, now marked shown.
+
+    A command that names no task shows them all. A store that cannot be read
+    or written only means a warning is shown again.
+    """
+    if not notices or not isinstance(task_id, str) or not task_id:
+        return notices
+    path = storage.runtime_path / DEPRECATIONS_SHOWN_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    earlier = data.get(task_id)
+    shown = (
+        {each for each in earlier if isinstance(each, str)}
+        if isinstance(earlier, list)
+        else set()
+    )
+    digests = {
+        notice: hashlib.sha256(notice.encode("utf-8")).hexdigest()[:16]
+        for notice in notices
+    }
+    unshown = tuple(notice for notice in notices if digests[notice] not in shown)
+    if unshown:
+        data[task_id] = sorted(shown | {digests[notice] for notice in unshown})
+        with contextlib.suppress(OSError):
+            storage.runtime_path.mkdir(parents=True, exist_ok=True)
+            storage.locks.atomic_write(path, json.dumps(data, sort_keys=True) + "\n")
+    return unshown
 
 
 def _warn_reached_files(storage: Storage) -> None:

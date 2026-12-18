@@ -284,7 +284,7 @@ class InstructionBuilder:
             )
         repetition = repeat_communication(
             state, plan, choosing.index if choosing is not None else state.cursor
-        ) or verification_communication(state, plan, state.cursor)
+        ) or verification_communication(state, plan, state.cursor, self.root)
         repaired_step, repaired_assignment = _repaired_work(state, plan, item)
         return replace(
             built,

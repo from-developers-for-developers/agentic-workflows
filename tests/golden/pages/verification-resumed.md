@@ -12,7 +12,7 @@ Repeating rule verification
 
 Keep verifier `develop-verify-1` under WW session key `TASK-1:01-task:<id>:task:develop:verify:1` across rounds (round 1). Judge only the selected rules and submit the structured --rule-result verdicts shown on the page. Do not use --outcome. The original step's completion stays held until all selected rules pass.
 In runtime single, perform the outcome and re-assessment in this same session without spawning subagents.
-Manager and assessment agent: forward the findings and result text values in this JSON unchanged: do not summarize, reword, omit, or merge messages. Artifact paths are references; they do not replace the message text. Each outcome worker submits only its own WW assignment with its token and returns the WW handoff block unchanged.
+Manager and verifier: forward this JSON unchanged: do not summarize, reword, omit, or merge it. The verifier's findings are the file `findings_artifact` names, word for word; each failed rule's evidence is in `rule_results` and on the repair worker's page, and `ww rule <task> <id>` shows a rule in full. Return each repair worker's result text in `results` to the same waiting verifier unchanged. Each repair worker submits only its own WW assignment with its token and returns the WW handoff block unchanged.
 
 ```json
 {
@@ -23,23 +23,13 @@ Manager and assessment agent: forward the findings and result text values in thi
   "round": 1,
   "until": "all selected rules pass",
   "phase": "assessment",
-  "findings": null,
   "findings_artifact": null,
   "rule_results": [],
+  "rules_passed": [],
   "original_instruction": "Develop it.",
   "original_artifact": ".ww/tasks/TASK-1/runs/01-task/command-output/<id>/<id>/attempt-01/01.stdout",
   "rules": [
-    {
-      "id": "develop/1",
-      "text": "Keep the public CLI unchanged.",
-      "text_hash": "3fff3a2de18f580ae8c02edbe22ea9ed3dd17a8cbf5da0995b0191f2fccad939",
-      "interpretation": null,
-      "check": null,
-      "paths": [],
-      "contains_in_file": [],
-      "contains_in_diff": [],
-      "files": []
-    }
+    "develop/1"
   ],
   "check_failures": [],
   "results": [],

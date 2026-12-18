@@ -23,4 +23,4 @@ Pass only this command to the selected worker, with no task details or commentar
 ./ww instruction TASK-1 --run 01-task --role worker --assignment 0a1b2c3d
 ```
 
-The worker's final message is `ww`'s "Handoff to manager" block for assignment `0a1b2c3d`: read the outcome there; nothing else the worker says is a `ww` result.
+The worker's final message is `ww`'s "Handoff to manager" block for assignment `0a1b2c3d`: read the outcome there; nothing else the worker says is a `ww` result. If it ends without that block, its step is not recorded: send the same worker back to run the completion command its page shows, rather than reassigning the step.

@@ -584,3 +584,15 @@ def test_a_converted_check_applies_with_its_config_at_the_root_only(
     cli = next(entry for entry in resolutions if entry.id == "develop/1")
     assert (cli.status, cli.check, cli.missing) == ("converted", "lint", None)
     assert [check.id for check in checks] == ["lint"]
+
+
+def test_the_relay_keeps_failed_verdicts_whole_and_names_the_passed_rules() -> None:
+    from ww.verification_flow import _split_verdicts
+
+    failed = json.dumps({"id": "a/1", "status": "judged", "verdict": "fail"})
+    passed = json.dumps({"id": "a/2", "status": "judged", "verdict": "pass"})
+
+    assert _split_verdicts((failed, passed, "not json")) == (
+        [failed, "not json"],
+        ["a/2"],
+    )

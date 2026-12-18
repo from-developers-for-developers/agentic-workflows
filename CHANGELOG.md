@@ -6,6 +6,17 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-18
+
+- Changed: a deprecated configuration construct is warned about once per task: the first command that names the task shows each warning, with a line saying so, and the task's later commands repeat none of them; a command that names no task still shows them all, and `ww lint` lists them all.
+- Added: `complete --rule-results-file <path>` takes a verification's verdicts as one JSON array in a file, or from standard input with `-`; with more than 5 rules the verifier's page names it instead of one `--rule-result` per rule.
+- Changed: a step page with more than 5 rules no longer lists them: it counts the rules a verifier judges and those ww checks, and tells the worker to list them with `ww rule <task>`, which now, without an ID, prints the step's rules as a page with few rules lists them (`--json` too).
+- Changed: the rule-verification message on manager pages, worker pages and handoff blocks no longer grows with the number of rules. It names the rules by ID (`rules`), keeps only the `--rule-result` strings that did not pass (`rule_results`), lists the passed rules by ID (`rules_passed`), and points to the verifier's findings by absolute path in `findings_artifact` instead of copying them (`findings` is gone); the pages still show each failure, and `ww rule <task> <id>` a rule in full.
+
+## 2026-12-17
+
+- Added: a headless worker that ends cleanly without running its completion command is resumed once by `ww wait`, in the same session, and asked only to record its result; if it still does not, the manager's page says it was reminded and offers the usual choices. The page that hands a step to a worker also tells the manager to send a worker that returns without its handoff block back to record its result, rather than reassigning the step.
+
 ## 2026-12-15
 
 - Fixed: a checkout shared with a sandbox stays shared, and `refuse_actions` stays set, until `ww peer isolate`, since ww now remembers the setting in the user's configuration directory, out of the sandbox's reach; `refuse_actions` also refuses `wait`, `extension` and `agents --check` and loads no project extension from `ext/`; agent hooks answer nothing in a shared checkout; `ww peer isolate` removes every configuration snapshot, never following a link there; task state reached through a symbolic link is unreadable, so a linked task cannot escape the untrusted marks; peers' text reaches the terminal without control characters; and with peers the session-start hook names the installed ww.

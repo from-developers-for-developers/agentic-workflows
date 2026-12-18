@@ -2949,6 +2949,15 @@ class WorkflowService:
                 if ending and not timed_out
                 else self.headless.dispatch(page, launch=True)
             )
+            if (
+                not ending
+                and not timed_out
+                and not _headless_pending(page)
+                and self.headless.reminders_due(page)
+                and self._remind_unrecorded(task_id)
+            ):
+                settled = False
+                continue
             if ending or _headless_pending(page):
                 settled = False
                 if timed_out:
@@ -2965,6 +2974,19 @@ class WorkflowService:
                 # page again so it is not one from midway.
                 with self.tasks.lock_task(task_id):
                     settled = True
+
+    def _remind_unrecorded(self, task_id: str) -> bool:
+        """Resume, once, each headless session that ended cleanly without
+        recording its result; whether one was resumed.
+
+        The page is read again once no completion is midway (its writes hold
+        the task lock), so a worker whose completion is still being written
+        is never resumed.
+        """
+        with self.tasks.lock_task(task_id):
+            pass
+        page = self._page(task_id, caller_role="manager")
+        return self.headless.remind(page)
 
     def launch(
         self,
@@ -3241,6 +3263,14 @@ class WorkflowService:
             rule_id,
             self.storage.config_root,
         )
+
+    def step_rules(self, task_id: str) -> Instruction:
+        """The page of ``task_id``'s step in progress, for the rules it lists.
+
+        ``ww rule <task>`` shows them one by one, as the step's page does when
+        it has few enough rules to list them itself.
+        """
+        return self._page(task_id)
 
     def _active_step(
         self, state: ExecutionState, snapshot: PlanSnapshot, refusal: str
@@ -6195,6 +6225,7 @@ class WorkflowService:
                         ),
                         snapshot.plan,
                         position,
+                        self.storage.root,
                     )
                     for position, entry in enumerate(snapshot.plan.items)
                     if entry.id in ended.items
