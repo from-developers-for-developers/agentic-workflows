@@ -2396,9 +2396,11 @@ always gets a separate worker, including when the original step belongs to
 the manager.
 
 Each verifier group has a stable session key across rounds. The instructions
-and handoff include `repeat_communication` with the exact findings artifact
-text, original `--rule-result` strings, original work and selected rules,
-and exact repair results. Keep the verifier alive while a nested worker
+and handoff include `repeat_communication` with the path of the findings
+artifact (`findings_artifact`, the verifier's findings word for word), the
+original `--rule-result` strings of the rules that did not pass
+(`rule_results`) and the IDs of those that did (`rules_passed`), the original
+work, the selected rules by ID (`rules`), and exact repair results. Keep the verifier alive while a nested worker
 repairs. When nested delegation is unavailable or prohibited, the manager
 launches the repair worker, forwards the findings unchanged, and returns
 its result unchanged to the same waiting verifier. An already launched

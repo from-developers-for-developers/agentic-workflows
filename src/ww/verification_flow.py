@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 
 from ww.actions import PlannedAction, Prompt
@@ -380,6 +381,7 @@ def communication(
         and (result.result_text is not None or result.result is not None)
     ]
     held = source_record.held_completion
+    failed, passed = _split_verdicts(findings.verification_results if findings else ())
     return {
         "kind": "rule_verification",
         "step": plan.items[verifier_at].name,
@@ -391,13 +393,17 @@ def communication(
         + 1,
         "until": "all selected rules pass",
         "phase": "outcome" if item.repair_of else "assessment",
-        "findings": findings.result_text if findings else None,
+        # The verifier's findings stay in their artifact, word for word, and
+        # each rule's text on the pages and in ``ww rule``: the message
+        # carries what only it holds, so its size does not grow with every
+        # rule a project has.
         "findings_artifact": findings.artifact if findings else None,
-        "rule_results": list(findings.verification_results) if findings else [],
+        "rule_results": failed,
+        "rules_passed": passed,
         "original_instruction": source.description,
         "original_artifact": held.draft_ref if held else source_record.artifact,
         "rules": [
-            rule.to_dict()
+            rule.id
             for entry, execution in zip(plan.items, state.item_executions, strict=True)
             if entry.verifies is not None and entry.verifies.item_id == source.id
             for rule in execution.verification
@@ -411,3 +417,24 @@ def communication(
         "results": repairs,
         "delegation_required": state.workflow_runtime == "auto",
     }
+
+
+def _split_verdicts(raw: tuple[str, ...]) -> tuple[list[str], list[str]]:
+    """The verifier's ``--rule-result`` strings that did not pass, unchanged,
+    and the IDs of the rules that passed."""
+    failed: list[str] = []
+    passed: list[str] = []
+    for text in raw:
+        try:
+            verdict = json.loads(text)
+        except ValueError:
+            verdict = None
+        if (
+            isinstance(verdict, dict)
+            and verdict.get("verdict") == "pass"
+            and isinstance(verdict.get("id"), str)
+        ):
+            passed.append(verdict["id"])
+        else:
+            failed.append(text)
+    return failed, passed

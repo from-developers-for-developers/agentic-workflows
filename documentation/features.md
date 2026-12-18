@@ -3618,6 +3618,11 @@ and launches the built-in `fix-rule-violations` repair handler, then returns
 the exact repair result to the same retained verifier session. In `auto`,
 repair uses a separate worker; when nested delegation is unavailable the
 manager relays findings and results unchanged. Every round is recorded.
+The relayed message stays small however many rules the project has: it names
+the rules by ID, lists only the verdicts that did not pass (the rest by ID in
+`rules_passed`), and points to the verifier's findings in `findings_artifact`
+rather than copying them; the pages show each failure, and `ww rule <task>
+<id>` a rule in full.
 `verification.on_failure: {handler: my-fixer}` selects a custom repair;
 ordinary handler/handlers/steps work supports its own settings and hooks.
 Omitting it uses focused built-in repair with the source's effective worker

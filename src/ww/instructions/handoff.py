@@ -283,6 +283,25 @@ def repeat_markdown(message: dict[str, object]) -> list[str]:
             "In runtime single, perform the outcome and re-assessment in this "
             "same session without spawning subagents."
         )
+    if message.get("kind") == "rule_verification":
+        lines.extend(
+            [
+                "Manager and verifier: forward this JSON unchanged: do not "
+                "summarize, reword, omit, or merge it. The verifier's findings "
+                "are the file `findings_artifact` names, word for word; each "
+                "failed rule's evidence is in `rule_results` and on the repair "
+                "worker's page, and `ww rule <task> <id>` shows a rule in full. "
+                "Return each repair worker's result text in `results` to the "
+                "same waiting verifier unchanged. Each repair worker submits "
+                "only its own WW assignment with its token and returns the WW "
+                "handoff block unchanged.",
+                "",
+                "```json",
+                json.dumps(message, ensure_ascii=False, indent=2),
+                "```",
+            ]
+        )
+        return lines
     lines.extend(
         [
             "Manager and assessment agent: forward the findings and result text "

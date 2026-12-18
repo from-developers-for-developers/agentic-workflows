@@ -148,7 +148,14 @@ def test_auto_repairs_are_separate_workers_and_relay_exact_findings(
     fixer = service.next(TASK, caller_role="manager")
     assert fixer.item_name == "fix-rule-violations"
     assert fixer.role == "worker"
-    assert fixer.repeat_communication["findings"] == findings
+    # The rules travel as IDs; their text is on the pages and in `ww rule`.
+    assert fixer.repeat_communication["rules"] == [FAIL["id"]]
+    assert fixer.repeat_communication["rules_passed"] == []
+    # The findings reach the repair worker word for word, by reference.
+    assert "findings" not in fixer.repeat_communication
+    artifact = fixer.repeat_communication["findings_artifact"]
+    assert isinstance(artifact, str)
+    assert (root / artifact).read_text(encoding="utf-8") == findings
     assert fixer.repeat_communication["rule_results"] == [raw]
     assert fixer.requested_model == "actual-dev-model"
     text = MarkdownOutputAdapter().render_instruction(fixer)
