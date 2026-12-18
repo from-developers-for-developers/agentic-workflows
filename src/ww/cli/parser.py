@@ -903,10 +903,19 @@ def build_parser() -> argparse.ArgumentParser:
     rule = subparsers.add_parser(
         "rule",
         parents=[json_output],
-        help="Show one rule or check of a task in full.",
+        help=(
+            "Show one rule or check of a task in full, or list the rules of "
+            "the step in progress."
+        ),
     )
     rule.add_argument("task_id")
-    rule.add_argument("rule_id", metavar="ID")
+    rule.add_argument(
+        "rule_id",
+        metavar="ID",
+        nargs="?",
+        default=None,
+        help="The rule to show; without it, list the rules of the step in progress.",
+    )
     _rules_parser(subparsers, json_output)
 
     with_run = _shared("json", "role", "run")

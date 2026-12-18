@@ -77,6 +77,7 @@ from ww.output import (
     render_status,
 )
 from ww.output_adapters.branch_pages import render_branch_page, render_branch_recorded
+from ww.output_adapters.markdown import render_step_rules
 from ww.output_adapters.rule_pages import (
     render_check_preview,
     render_convert_preview,
@@ -1110,6 +1111,22 @@ def _dispute(context: _Context) -> _Outcome:
 
 
 def _rule(context: _Context) -> _Outcome:
+    if context.args.rule_id is None:
+        page = context.service.step_rules(context.task_id)
+        return _Outcome(
+            _json(
+                {
+                    "task_id": page.task_id,
+                    "step": page.step if page.item_status == "in_progress" else None,
+                    "rules": [rule.to_dict() for rule in page.rules],
+                    "rules_left_out": page.rules_left_out,
+                }
+            )
+            if context.args.json_output
+            else render_step_rules(page),
+            None,
+            context.task_id,
+        )
     view = context.service.rule(context.task_id, context.args.rule_id)
     return _Outcome(
         _json(view.to_dict()) if context.args.json_output else render_rule_view(view),

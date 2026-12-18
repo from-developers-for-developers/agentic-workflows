@@ -3264,6 +3264,14 @@ class WorkflowService:
             self.storage.config_root,
         )
 
+    def step_rules(self, task_id: str) -> Instruction:
+        """The page of ``task_id``'s step in progress, for the rules it lists.
+
+        ``ww rule <task>`` shows them one by one, as the step's page does when
+        it has few enough rules to list them itself.
+        """
+        return self._page(task_id)
+
     def _active_step(
         self, state: ExecutionState, snapshot: PlanSnapshot, refusal: str
     ) -> tuple[PlanItem, PlanItemExecution]:

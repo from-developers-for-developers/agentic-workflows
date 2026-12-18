@@ -14,7 +14,7 @@ from ww.cli import main
 from ww.execution_models import ExecutionState, PlanItemExecution, TaskRunAggregate
 from ww.instructions import Instruction
 from ww.output_adapters.json_adapter import JsonOutputAdapter
-from ww.output_adapters.markdown import MarkdownOutputAdapter
+from ww.output_adapters.markdown import MarkdownOutputAdapter, render_step_rules
 from ww.rule_stats import RuleFailure
 from ww.service import WorkflowService
 from ww.storage import Storage
@@ -426,7 +426,8 @@ def test_the_step_page_prints_the_strings_next_to_the_globs(tmp_path: Path) -> N
 
     page = service.instruction("TASK-1")
 
-    rendered = MarkdownOutputAdapter().render_instruction(page)
+    # With this many rules the page names `ww rule <task>`, which lists them.
+    rendered = render_step_rules(page)
     assert (
         '- `docs/judged` — *.php; in file "Mailer", "Post man"; in diff "flush" '
         "— Judge the mail." in rendered

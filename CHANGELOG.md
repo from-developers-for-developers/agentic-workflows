@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-18
+
+- Changed: a step page with more than 5 rules no longer lists them: it counts the rules a verifier judges and those ww checks, and tells the worker to list them with `ww rule <task>`, which now, without an ID, prints the step's rules as a page with few rules lists them (`--json` too).
+
 ## 2026-12-17
 
 - Added: a headless worker that ends cleanly without running its completion command is resumed once by `ww wait`, in the same session, and asked only to record its result; if it still does not, the manager's page says it was reminded and offers the usual choices. The page that hands a step to a worker also tells the manager to send a worker that returns without its handoff block back to record its result, rather than reassigning the step.

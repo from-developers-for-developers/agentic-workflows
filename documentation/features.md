@@ -3282,8 +3282,11 @@ its globs and its `contains_in_file` and `contains_in_diff` strings (`*.php; in
 file "Mailer"; in diff "flush"`), and its first sentence; the IDs of rules with
 a check are collected on one line, "Checked automatically when you complete".
 The section names `ww check <task>`, to see the checks' result at any time
-without completing, and `ww rule <task> <id>`, to read a rule in full. The page
-asks the worker to say in its artifact, under a **Rules** heading, which rules
+without completing, and `ww rule <task> <id>`, to read a rule in full. A step
+with more than 5 rules does not list them: its page counts the rules a verifier
+judges and those ww checks, and tells the worker to list them with
+`ww rule <task>` before starting, which prints the same list the page would.
+The page asks the worker to say in its artifact, under a **Rules** heading, which rules
 it applied and any deviation. `init`, hooks, and the workflow summary get no
 rules. In the `auto` runtime the worker's page carries the section. JSON output
 lists them as `rules`, each with `id`, `summary`, `paths`, `contains_in_file`,

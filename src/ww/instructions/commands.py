@@ -181,6 +181,11 @@ def rule_command(task_id: str, rule_id: str = "<id>") -> str:
     return _command("rule", _arg(task_id), _arg(rule_id))
 
 
+def rules_list_command(task_id: str) -> str:
+    """List the rules of the step in progress, as its page would."""
+    return _command("rule", _arg(task_id))
+
+
 def dispute_command(
     task_id: str, check_id: str = "<id>", *, assignment: str | None = None
 ) -> str:

@@ -33,6 +33,7 @@ from ww.instructions.commands import (
     replan_command,
     reset_command,
     rule_command,
+    rules_list_command,
     start_command,
 )
 from ww.instructions.handoff import (
@@ -1210,6 +1211,12 @@ def _modes(lines: Lines, instruction: Instruction) -> None:
         lines.append(f"- `{mode.name}`" + (f" — {guidance}" if guidance else ""))
 
 
+# A step page lists its rules itself up to this many; beyond it, the page
+# counts them and names the command that lists them, so a project with many
+# rules does not repeat them all on every page.
+RULES_LISTED_INLINE = 5
+
+
 def _rules(lines: Lines, instruction: Instruction) -> None:
     """The rules the step's worker follows, and those ww checks at completion."""
     if (
@@ -1217,14 +1224,62 @@ def _rules(lines: Lines, instruction: Instruction) -> None:
         or instruction.item_status != "in_progress"
     ):
         return
+    task = instruction.task_id
     _append_section(lines, "Rules")
+    if len(instruction.rules) > RULES_LISTED_INLINE:
+        judged = sum(not rule.has_command for rule in instruction.rules)
+        checked = len(instruction.rules) - judged
+        kinds = [
+            f"{number} that {who}"
+            for number, who in (
+                (
+                    judged,
+                    "a verifier judges against the files you changed after "
+                    "you complete",
+                ),
+                (checked, "ww checks when you complete"),
+            )
+            if number
+        ]
+        lines.append(
+            f"This step has {len(instruction.rules)} rules: "
+            + ", and ".join(kinds)
+            + ". Before you start, list them with their scope and summary "
+            f"with `{rules_list_command(task)}`, and follow them while "
+            f"working; read a full rule with `{rule_command(task)}`, and "
+            f"preview the checks with `{check_command(task)}`."
+        )
+    else:
+        lines.append(
+            "Follow these while working; ww checks them when you complete. "
+            f"Preview with `{check_command(task)}`; read a full "
+            f"rule with `{rule_command(task)}`."
+        )
+        lines.extend(_rule_list(instruction))
+    _rules_left_out(lines, instruction)
+    for reason, waived in _waivers(instruction.checks_waived):
+        names = ", ".join(f"`{check_id}`" for check_id in waived)
+        lines.extend(
+            [
+                "",
+                f"The operator waived these checks for this step ({names}): "
+                f"{reason}. ww does not run or verify them when you complete, "
+                "and the artifact records the waiver.",
+            ]
+        )
     lines.extend(
         [
-            "Follow these while working; ww checks them when you complete. "
-            f"Preview with `{check_command(instruction.task_id)}`; read a full "
-            f"rule with `{rule_command(instruction.task_id)}`.",
+            "",
+            "State in your artifact, under a **Rules** heading, which rules you "
+            "applied and any deviation with its reason.",
         ]
     )
+
+
+def _rule_list(instruction: Instruction) -> Lines:
+    """The step's rules one by one: the judged ones with their scope and
+    summary, then the IDs of those ww checks."""
+    lines: Lines = []
     judged = [rule for rule in instruction.rules if not rule.has_command]
     checked = [rule for rule in instruction.rules if rule.has_command]
     if judged:
@@ -1246,17 +1301,6 @@ def _rules(lines: Lines, instruction: Instruction) -> None:
                 "changed after you complete.",
             ]
         )
-    if instruction.rules_left_out:
-        lines.extend(
-            [
-                "",
-                f"`{instruction.rules_left_out_by}` left out "
-                f"{instruction.rules_left_out} more judged rule"
-                f"{'s' * (instruction.rules_left_out != 1)}; a scoped one is "
-                "still judged if your change reaches its files, and "
-                f"`{check_command(instruction.task_id)}` names it then.",
-            ]
-        )
     if checked:
         lines.extend(
             [
@@ -1266,23 +1310,41 @@ def _rules(lines: Lines, instruction: Instruction) -> None:
                 + ".",
             ]
         )
-    for reason, waived in _waivers(instruction.checks_waived):
-        names = ", ".join(f"`{check_id}`" for check_id in waived)
-        lines.extend(
-            [
-                "",
-                f"The operator waived these checks for this step ({names}): "
-                f"{reason}. ww does not run or verify them when you complete, "
-                "and the artifact records the waiver.",
-            ]
-        )
+    return lines
+
+
+def _rules_left_out(lines: Lines, instruction: Instruction) -> None:
+    if not instruction.rules_left_out:
+        return
     lines.extend(
         [
             "",
-            "State in your artifact, under a **Rules** heading, which rules you "
-            "applied and any deviation with its reason.",
+            f"`{instruction.rules_left_out_by}` left out "
+            f"{instruction.rules_left_out} more judged rule"
+            f"{'s' * (instruction.rules_left_out != 1)}; a scoped one is "
+            "still judged if your change reaches its files, and "
+            f"`{check_command(instruction.task_id)}` names it then.",
         ]
     )
+
+
+def render_step_rules(instruction: Instruction) -> str:
+    """``ww rule <task>``: the rules of the step in progress, one by one."""
+    task = instruction.task_id
+    if instruction.item_status != "in_progress" or instruction.step is None:
+        return _document([f"# Rules · {task}", "", "No step is in progress."])
+    lines: Lines = [f"# Rules of `{instruction.step}` · {task}", ""]
+    if not (instruction.rules or instruction.rules_left_out):
+        lines.append("The step in progress has no rules.")
+        return _document(lines)
+    lines.append(
+        "Follow these while working; ww checks them when you complete. "
+        f"Preview with `{check_command(task)}`; read a full rule with "
+        f"`{rule_command(task)}`."
+    )
+    lines.extend(_rule_list(instruction))
+    _rules_left_out(lines, instruction)
+    return _document(lines)
 
 
 def rule_scope(scope: Scope) -> str:
