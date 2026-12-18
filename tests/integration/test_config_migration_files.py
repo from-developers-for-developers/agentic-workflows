@@ -24,6 +24,8 @@ from ww.migrations.config import (
 from ww.migrations.config.catalog import ASSESS_QUESTION
 from ww.migrations.config.project import project_files
 from ww.project_config import load_project_config
+from ww.service import WorkflowService
+from ww.storage import Storage
 
 LEGACY = """\
 workflows:
@@ -89,6 +91,32 @@ def test_assess_question_is_read_warned_listed_and_migrated(
     assert _question(root / "ww.yaml") == "Are there issues?"
     assert main(["--root", str(root), "lint"]) == 0
     assert "Deprecated:" not in capsys.readouterr().out
+
+
+def test_a_task_shows_each_deprecation_warning_once(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    for task in ("TASK-1", "TASK-2"):
+        WorkflowService(Storage(root)).start(
+            "task", task, agent="codex", init_artifact="Do."
+        )
+    capsys.readouterr()
+
+    assert main(["--root", str(root), "status", "TASK-1"]) == 0
+    first = capsys.readouterr().err
+    assert first.count("ww warning: Deprecated:") == 1
+    assert "deprecation warnings are shown once per task" in first
+
+    assert main(["--root", str(root), "status", "TASK-1"]) == 0
+    assert "Deprecated" not in capsys.readouterr().err
+    # Another task, and a command naming none, still show it.
+    assert main(["--root", str(root), "status", "TASK-2"]) == 0
+    assert "ww warning: Deprecated:" in capsys.readouterr().err
+    assert main(["--root", str(root), "workflows"]) == 0
+    other = capsys.readouterr().err
+    assert "ww warning: Deprecated:" in other
+    assert "once per task" not in other
 
 
 def test_an_imported_file_is_migrated_and_named_in_its_warning(

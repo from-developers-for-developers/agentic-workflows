@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-18
 
+- Changed: a deprecated configuration construct is warned about once per task: the first command that names the task shows each warning, with a line saying so, and the task's later commands repeat none of them; a command that names no task still shows them all, and `ww lint` lists them all.
 - Added: `complete --rule-results-file <path>` takes a verification's verdicts as one JSON array in a file; with more than 5 rules the verifier's page names it instead of one `--rule-result` per rule.
 - Changed: a step page with more than 5 rules no longer lists them: it counts the rules a verifier judges and those ww checks, and tells the worker to list them with `ww rule <task>`, which now, without an ID, prints the step's rules as a page with few rules lists them (`--json` too).
 - Changed: the rule-verification message on manager pages, worker pages and handoff blocks no longer grows with the number of rules. It names the rules by ID (`rules`), keeps only the `--rule-result` strings that did not pass (`rule_results`), lists the passed rules by ID (`rules_passed`), and points to the verifier's findings through `findings_artifact` instead of copying them (`findings` is gone); the pages still show each failure, and `ww rule <task> <id>` a rule in full.

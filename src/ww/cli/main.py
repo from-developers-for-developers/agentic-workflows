@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -2752,8 +2753,18 @@ def main(argv: list[str] | None = None) -> int:
         agents = AgentRegistry.of(extensions).known()
         service = WorkflowService(storage, extensions=extensions)
         if args.command != "lint":
-            for notice in _configuration_deprecations(storage, extensions):
+            notices = _configuration_deprecations(storage, extensions)
+            shown = _unshown_deprecations(
+                storage, getattr(args, "task_id", None), notices
+            )
+            for notice in shown:
                 print(f"ww warning: {notice}", file=sys.stderr)
+            if shown and getattr(args, "task_id", None):
+                print(
+                    "ww: deprecation warnings are shown once per task; "
+                    f"`{ww_command()} lint` lists them all.",
+                    file=sys.stderr,
+                )
         _warn_reached_files(storage)
         # Check what the force would do before asking the operator to approve
         # it, so a refused force is reported instead of confirmed and refused.
@@ -2869,6 +2880,47 @@ def _configuration_deprecations(
         for project in extensions.config.projects:
             notices.extend(extensions.project_settings(project.name).notices)
     return tuple(notices)
+
+
+# The deprecation warnings already shown for each task, by digest, so a task's
+# commands repeat none of them.
+DEPRECATIONS_SHOWN_FILE = "deprecations-shown.json"
+
+
+def _unshown_deprecations(
+    storage: Storage, task_id: object, notices: tuple[str, ...]
+) -> tuple[str, ...]:
+    """The ``notices`` not yet shown for ``task_id``, now marked shown.
+
+    A command that names no task shows them all. A store that cannot be read
+    or written only means a warning is shown again.
+    """
+    if not notices or not isinstance(task_id, str) or not task_id:
+        return notices
+    path = storage.runtime_path / DEPRECATIONS_SHOWN_FILE
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    earlier = data.get(task_id)
+    shown = (
+        {each for each in earlier if isinstance(each, str)}
+        if isinstance(earlier, list)
+        else set()
+    )
+    digests = {
+        notice: hashlib.sha256(notice.encode("utf-8")).hexdigest()[:16]
+        for notice in notices
+    }
+    unshown = tuple(notice for notice in notices if digests[notice] not in shown)
+    if unshown:
+        data[task_id] = sorted(shown | {digests[notice] for notice in unshown})
+        with contextlib.suppress(OSError):
+            storage.runtime_path.mkdir(parents=True, exist_ok=True)
+            storage.locks.atomic_write(path, json.dumps(data, sort_keys=True) + "\n")
+    return unshown
 
 
 def _warn_reached_files(storage: Storage) -> None:

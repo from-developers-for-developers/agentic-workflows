@@ -53,6 +53,8 @@ ww warning: Deprecated: <file>:<path> (line <n>): <why> (deprecated in ww <versi
 run ww migrate to fix. See ww docs upgrade#<section>.
 ```
 
+A command that names a task shows each warning once for that task, so its
+later commands repeat none of them; `ww lint` always lists them all.
 Imported, user-level, local and inherited configuration is included, and so
 are rule files' frontmatter and the settings files. `ww lint` lists every
 construct left, marked `[auto-fixable by ww migrate]`, `[choose with ww
