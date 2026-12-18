@@ -3607,7 +3607,8 @@ and nothing else: it is no code review, which is another step's work. It gives
 each rule a verdict, `fail` with `file:line — what` evidence or `pass` with
 what it checked, as one `--rule-result` per rule,
 `{"id": "<rule>", "status": "judged", "verdict": "pass", "checked": "<what>"}`,
-and writes nothing to the store. A rule that says how to establish it, such as
+or, with more than 5 rules, all of them as one JSON array in a file passed with
+`--rule-results-file`, and writes nothing to the store. A rule that says how to establish it, such as
 running a test with the change reverted, is done that way, not passed from
 reading alone. It judges what the step changed, reading the surrounding code
 only as far as a rule needs: a violation in code the step did not change is

@@ -692,6 +692,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="A verification's verdict on one rule, as a JSON object. Repeatable.",
     )
     complete.add_argument(
+        "--rule-results-file",
+        default=None,
+        metavar="PATH",
+        help=(
+            "A JSON file holding an array of a verification's verdicts, one "
+            "object per rule, as --rule-result takes them."
+        ),
+    )
+    complete.add_argument(
         "--select-rules",
         action="append",
         default=[],

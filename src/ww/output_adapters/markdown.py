@@ -23,6 +23,7 @@ from ww.executable import DEFAULT_EXECUTABLE, ww_command
 from ww.features import FEATURE_MAPS_HEADING
 from ww.instructions import Instruction, InteractCommands
 from ww.instructions.commands import (
+    RULE_RESULTS_INLINE,
     artifacts_command,
     check_command,
     dispute_command,
@@ -1631,8 +1632,15 @@ def _verification_results(lines: Lines, page: VerificationPage) -> None:
             "failure, and for a pass what you checked. When a rule says how "
             "to establish it, such as running a test with the change "
             "reverted, do that; a pass from reading alone is no pass for such "
-            "a rule. Complete with your findings as the artifact and one "
-            "`--rule-result` JSON object per rule:",
+            "a rule. "
+            + (
+                "Complete with your findings as the artifact and your verdicts "
+                "in one file, passed with `--rule-results-file`: a JSON array "
+                "holding one object per rule, each one of:"
+                if len(page.rules) > RULE_RESULTS_INLINE
+                else "Complete with your findings as the artifact and one "
+                "`--rule-result` JSON object per rule:"
+            ),
             "",
             '`{"id": "<rule>", "status": "judged", "verdict": "fail", '
             '"failures": [{"file": "<path>", "line": 12, "what": "<what>"}]}`, '

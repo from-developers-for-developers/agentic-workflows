@@ -2336,7 +2336,10 @@ never writes the store.
 A verification item completes with its findings as `--artifact` and one
 `--rule-result` per rule, a repeatable JSON object; `complete` refuses a
 missing, unknown, duplicate, or malformed one, and the option on any other
-step.
+step. `--rule-results-file <path>` gives the same objects as one JSON array in
+a file, alone or beside `--rule-result`; anything but an array of objects is
+refused. With more than 5 rules the page's completion command names the file
+instead of one `--rule-result` per rule.
 
 | `--rule-result` key | Meaning |
 | --- | --- |

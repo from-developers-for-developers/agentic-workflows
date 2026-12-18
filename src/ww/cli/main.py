@@ -1553,7 +1553,10 @@ def _complete(context: _Context) -> _Outcome:
         summary_for_next=args.summary,
         adjustments=args.adjustments,
         caller_role=args.role,
-        rule_results=tuple(args.rule_result),
+        rule_results=(
+            *args.rule_result,
+            *_rule_results_file(args.rule_results_file),
+        ),
         rule_selection=tuple(args.select_rules),
         rule_files=tuple(args.select_files),
         assignment=args.assignment,
@@ -1568,6 +1571,24 @@ def _complete(context: _Context) -> _Outcome:
     return _instruction_outcome(instruction, args.json_output, completing=True)
 
 
+def _rule_results_file(path: str | None) -> tuple[str, ...]:
+    """The verdicts of ``--rule-results-file``, one JSON object string each,
+    as ``--rule-result`` would have given them."""
+    if path is None:
+        return ()
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as error:
+        raise StateError(f"--rule-results-file could not be read: {error}") from None
+    except ValueError as error:
+        raise StateError(f"--rule-results-file is not JSON: {error}") from None
+    if not isinstance(data, list) or not all(isinstance(each, dict) for each in data):
+        raise StateError(
+            "--rule-results-file must hold a JSON array of objects, one per rule"
+        )
+    return tuple(json.dumps(each, ensure_ascii=False) for each in data)
+
+
 def _complete_branch(context: _Context) -> _Outcome:
     """Record one branch's artifact; it takes nothing a step's completion does."""
     args = context.args
@@ -1578,6 +1599,7 @@ def _complete_branch(context: _Context) -> _Outcome:
         "--variable": args.variable,
         "--metadata": args.metadata,
         "--rule-result": args.rule_result,
+        "--rule-results-file": args.rule_results_file,
         "--select-rules": args.select_rules,
         "--select-files": args.select_files,
         "--selected-agent": args.selected_agent,

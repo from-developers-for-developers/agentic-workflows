@@ -161,6 +161,76 @@ def _converted(*rules: str) -> dict:
     }
 
 
+SIX_RULES = [f"Keep rule {number} in mind." for number in range(1, 7)]
+
+
+def test_many_rules_are_reported_in_one_results_file(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(
+        tmp_path,
+        WORKFLOWS.replace(
+            f"          - {CLI}\n",
+            "".join(f"          - {text}\n" for text in SIX_RULES),
+        ),
+    )
+    _, held = _developed(root)
+
+    rendered = _markdown(held)
+    assert (
+        "--rule-results-file=<path of a JSON array with one result per rule>"
+        in rendered
+    )
+    assert "--rule-result='" not in rendered
+    assert "passed with `--rule-results-file`: a JSON array" in rendered
+
+    results = tmp_path / "verdicts.json"
+    results.write_text(
+        json.dumps([{**PASS, "id": f"develop/{number}"} for number in range(1, 7)]),
+        encoding="utf-8",
+    )
+    code = main(
+        [
+            "--root",
+            str(root),
+            "complete",
+            "TASK-1",
+            "--artifact",
+            "Findings.",
+            "--rule-results-file",
+            str(results),
+        ]
+    )
+    assert code == 0, capsys.readouterr()
+    # Every rule passed: the held completion of `develop` is recorded.
+    assert "Built." in _artifact(root)
+
+
+def test_a_results_file_that_is_no_json_array_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _project(tmp_path)
+    _developed(root)
+    results = tmp_path / "verdicts.json"
+    results.write_text(json.dumps(PASS), encoding="utf-8")
+
+    code = main(
+        [
+            "--root",
+            str(root),
+            "complete",
+            "TASK-1",
+            "--artifact",
+            "Findings.",
+            "--rule-results-file",
+            str(results),
+        ]
+    )
+
+    assert code == 1
+    assert "must hold a JSON array of objects" in capsys.readouterr().err
+
+
 def test_completing_holds_the_step_and_opens_a_verification(tmp_path: Path) -> None:
     root = _project(tmp_path)
 
