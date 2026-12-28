@@ -8,8 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-28
 
-- Changed: `readonly` workflows are now strict. A run is refused, or stopped, when anything in the repository changed: ignored files (compared by metadata) and git state (`HEAD`, branches, tags, stash, index, config, hooks) as well as files, checked at each step's start and `complete` and around each command ww runs; it no longer starts without git. **Workflows whose tests write caches or coverage now fail until those paths are listed under `except`.**
-- Added: `readonly: {except: [<glob>, ...]}` lets files change; `ww.json`'s `workflows.<name>.readonly.except` sets it for a shipped readonly workflow such as `ww-check-rules`.
+- Changed: `readonly` workflows now fail a run that changes anything, ignored files and git state included, and need git; list paths that may change under `readonly.except` (in `ww.json` for a shipped workflow). `1746566`
 
 ## 2026-12-18
 
