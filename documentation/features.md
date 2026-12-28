@@ -415,7 +415,11 @@ after the tool: `ww.yaml` for the workflows and
 
 `discover` is the entry point for agents. The embeddable agent instructions stay
 short and send agents here, so every choice comes from the project's current
-configuration:
+configuration. They ask the agent to analyse the request briefly first, whether
+it is a prompt or names a task kept elsewhere, such as a Jira ticket: what is
+asked, how big it is and what is unclear. That is what it then uses to choose
+between a workflow and direct work, and to write the start's `--requirements`
+and `--description`:
 
 ```console
 ./ww discover

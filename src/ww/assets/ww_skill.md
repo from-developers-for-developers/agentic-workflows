@@ -17,7 +17,14 @@ at once, without a task, run `./ww rules run <group>...` (`--files <glob>`
 for existing code): report the failed checks, judge the rules it lists for
 you against the files it names, and fix nothing; the user decides.
 
-1. Run `./ww discover` and read all of it. If it says ww is disabled, stop:
+1. Analyse the request briefly, whether it is a prompt or names a task kept
+   elsewhere, such as a Jira ticket, an issue or a document: read that source
+   and glance at the code it concerns, enough to say what is asked, how big
+   the change is and what is unclear. If you cannot read the source, ask the
+   user for its text instead of guessing. Keep it short: the full research
+   belongs to the work itself. Use the result to choose in step 3 and to
+   write `--requirements` and `--description`.
+   Then run `./ww discover` and read all of it. If it says ww is disabled, stop:
    do not use ww, and tell the user. If it says ww is used only on request
    and the user did not explicitly ask for ww (invoking this skill counts),
    carry out the request without ww and do not ask.

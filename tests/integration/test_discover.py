@@ -325,6 +325,18 @@ def test_the_skill_and_instructions_let_discover_decide_whether_to_use_ww() -> N
     assert "used only on request and the user did not explicitly ask" in skill
 
 
+def test_the_skill_and_instructions_analyse_the_request_before_discover() -> None:
+    instructions = " ".join(AGENT_INSTRUCTIONS.split())
+    skill = " ".join(WW_SKILL.split())
+
+    analysis = instructions.index("first analyse it briefly")
+    assert analysis < instructions.index("Only then run `./ww discover`")
+    assert "the ticket or document it names" in instructions
+    analysis = skill.index("1. Analyse the request briefly")
+    assert analysis < skill.index("Then run `./ww discover` and read all of it")
+    assert "such as a Jira ticket" in skill
+
+
 def test_init_installs_the_skill_into_existing_agent_directories(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

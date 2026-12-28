@@ -10,12 +10,13 @@ A worker never runs `./ww discover`, never starts or records a task, and
 needs nothing else from this file. Never run or bypass a ww handler,
 edit ww state, or read `ww.yaml` or ww's source to work out the next step.
 
-Otherwise, run `./ww discover` only at the moment you are about to change
-files for a request, before the first change, once per session. It says
-whether ww is used here and how to start or record the work; a start always
-passes the task in one short line as `--description`. Do not run it
-for questions, reviews, explanations or investigations, which never use ww;
-not to look around or check status; and not again once you know the answer.
+Otherwise, when a request needs file changes, first analyse it briefly: read
+the prompt, or the ticket or document it names, and settle what is asked, how
+big it is and what is unclear. Only then run `./ww discover`, before the first
+change, once per session. It says whether ww is used here and how to start or
+record the work; a start always passes the task in one short line as
+`--description`. Do not run it for questions, reviews, explanations or
+investigations, which never use ww; to look around or check status; or again.
 To continue a task, run `./ww instruction <task-id> --role manager` instead;
 `./ww tasks` lists every task with its codename and description, and a
 task's codename, such as `Atlas`, works wherever its ID does.
