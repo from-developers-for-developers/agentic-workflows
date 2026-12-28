@@ -141,8 +141,11 @@ always uses the filesystem one.
 - Files outside the repository, MCP and network calls are not checked.
 - Ignored files are compared by metadata, so rewriting one with the same
   content counts as a change. Empty directories are not seen.
-- Nested repositories and worktrees inside the project are not compared, nor
-  are branches checked out in another worktree. A branch made or moved
+- With `projects`, the root and every project repository are compared, so
+  work in any of them beside the run fails it. A project or root that git
+  does not hold is not compared.
+- Nested repositories and worktrees that are not configured projects are not
+  compared, nor are branches checked out in another worktree. A branch made or moved
   anywhere else, also by someone working beside the run, fails it, as does
   any change to `.git/config`.
 

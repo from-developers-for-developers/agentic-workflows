@@ -14,8 +14,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -75,17 +75,20 @@ class Snapshot:
 
 def take_snapshot(
     workdir: Path,
-    project_root: Path,
+    ww_roots: tuple[Path, ...],
     exceptions: tuple[str, ...] = (),
-    worktree_dirs: tuple[str, ...] = (),
+    worktree_dirs: tuple[Path, ...] = (),
 ) -> Snapshot:
     """The snapshot of the repository holding ``workdir``.
+
+    ``ww_roots`` are the directories ww keeps files of its own in, and
+    ``worktree_dirs`` those it makes worktrees in; neither counts.
 
     Raises :class:`StateError` when it cannot be taken, for instance without
     git: a readonly run never passes unchecked.
     """
     top = Path(_required(workdir, "rev-parse", "--show-toplevel").strip())
-    exempt = _exemption(top, project_root, worktree_dirs)
+    exempt = _exemption(top, ww_roots, worktree_dirs)
 
     excepted = glob_matcher(exceptions)
 
@@ -195,24 +198,32 @@ def _changed(before: Entries, after: Entries) -> list[str]:
     )
 
 
-def _exemption(top: Path, project_root: Path, worktree_dirs: tuple[str, ...]) -> Any:
+def _exemption(
+    top: Path, ww_roots: tuple[Path, ...], worktree_dirs: tuple[Path, ...]
+) -> Callable[[str], bool]:
     """Whether a path from ``top`` is one of ww's own, which never counts."""
-    try:
-        relative = project_root.resolve().relative_to(top.resolve()).as_posix()
-    except ValueError:
-        relative = "."
-    prefix = "" if relative == "." else f"{relative}/"
-    directories = tuple(
-        f"{prefix}{os.path.normpath(directory)}/"
-        for directory in worktree_dirs
-        if not Path(directory).is_absolute()
-    )
+
+    def within(directory: Path) -> str | None:
+        try:
+            relative = directory.resolve().relative_to(top.resolve()).as_posix()
+        except ValueError:
+            return None
+        return "" if relative == "." else f"{relative}/"
+
+    own = {
+        f"{prefix}{name}"
+        for prefix in map(within, ww_roots)
+        if prefix is not None
+        for name in _WW_FILES
+    }
+    # A worktree directory that is the repository itself would hide it all.
+    directories = tuple(filter(None, map(within, worktree_dirs)))
 
     skill = glob_matcher(_WW_SKILLS)
 
     def exempt(name: str) -> bool:
         return (
-            (name.startswith(prefix) and name[len(prefix) :] in _WW_FILES)
+            name in own
             or ".ww" in name.split("/")[:-1]
             or name.startswith(directories)
             or skill(name)
@@ -291,6 +302,11 @@ def read_baselines(path: Path) -> dict[str, Snapshot]:
         raise StateError(
             f"the readonly run's repository snapshot cannot be read: {path}: {error}"
         ) from error
+
+
+def holds_repository(workdir: Path) -> bool:
+    """Whether git holds ``workdir``."""
+    return workdir.is_dir() and git_output(workdir, "rev-parse") is not None
 
 
 def repository_of(workdir: Path) -> str:

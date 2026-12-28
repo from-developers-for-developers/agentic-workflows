@@ -679,10 +679,12 @@ In a readonly run:
   only when a step asks; findings go into the artifact. It lists the
   exceptions.
 - **What is compared.** When the run starts ww takes a snapshot of the
-  repository: the content of every tracked and untracked file; the type,
+  repository it works in, of the project root and of every configured
+  [project](#projects), one per repository. A project or root that git does
+  not hold is not compared: the content of every tracked and untracked file; the type,
   mode, size and modification time of every ignored file, never its content;
   and the git state: `HEAD`, the current branch, local branches, tags, the
-  stash, the index, `.git/config` and the hooks. Not compared:
+  stash, the index, `.git/config` and the hooks, in each. Not compared:
   remote-tracking refs (a `git fetch` changes nothing), branches checked out
   in another worktree, nested repositories and worktrees inside the project,
   and ww's own files: `.ww/`, the rule-automation store, `ww.yaml`,

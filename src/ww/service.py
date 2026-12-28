@@ -172,12 +172,13 @@ from ww.plan import (
     compile_workflow_plan,
 )
 from ww.plan.gotos import step_span
-from ww.project_config import load_project_config
+from ww.project_config import load_project_config, load_project_settings
 from ww.readonly import (
     Snapshot,
     baseline_path,
     described,
     differences,
+    holds_repository,
     read_baselines,
     repository_of,
     take_snapshot,
@@ -5773,22 +5774,43 @@ class WorkflowService:
     def _readonly_baselines(
         self, plan: WorkflowPlan, working_directory: str | None
     ) -> dict[str, Snapshot]:
-        """The snapshot a readonly run starts from, by repository."""
+        """The snapshots a readonly run starts from, by repository."""
         workspace = resolve_workspace(self.storage.root, working_directory)
-        directory = workspace or self.storage.root
-        return {repository_of(directory): self._snapshot(plan, directory)}
+        return self._snapshots(plan, (workspace or self.storage.root,))
 
-    def _snapshot(self, plan: WorkflowPlan, directory: Path) -> Snapshot:
-        git = load_project_config(self.storage.project_config_path).settings_for(
-            GIT_EXTENSION
+    def _snapshots(
+        self, plan: WorkflowPlan, workplaces: tuple[Path, ...]
+    ) -> dict[str, Snapshot]:
+        """A snapshot of every repository a readonly run must leave alone: those
+        of ``workplaces``, where it works, and of the project root and each
+        configured project that git holds.
+        """
+        root = self.storage.root
+        config = load_project_config(self.storage.project_config_path)
+        configured = tuple(
+            project for project in config.projects if project.directory(root).is_dir()
         )
-        worktrees = git.get("worktree_dir")
-        return take_snapshot(
-            directory,
-            self.storage.root,
-            plan.readonly_except,
-            (worktrees,) if isinstance(worktrees, str) and worktrees else (),
-        )
+        shared = config.settings_for(GIT_EXTENSION).get("worktree_dir")
+        worktrees = [(root, shared)]
+        for project in configured:
+            own = load_project_settings(root, project).sections.settings_for(
+                GIT_EXTENSION
+            )
+            worktrees.append((project.directory(root), own.get("worktree_dir", shared)))
+        others = (root, *(project.directory(root) for project in configured))
+        directories = {repository_of(directory): directory for directory in workplaces}
+        for directory in others:
+            if holds_repository(directory):
+                directories.setdefault(repository_of(directory), directory)
+        return {
+            repository: take_snapshot(
+                directory,
+                others,
+                plan.readonly_except,
+                tuple(base / name for base, name in worktrees if name),
+            )
+            for repository, directory in directories.items()
+        }
 
     def _readonly_changes(
         self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem
@@ -5806,19 +5828,25 @@ class WorkflowService:
         try:
             baselines = read_baselines(path)
             workspace = resolve_workspace(self.storage.root, state.working_directory)
-            directories = [workspace or self.storage.root]
-            directories.append(self._check_scope(state, plan, item).directory)
-            current = {
-                repository_of(directory): self._snapshot(plan, directory)
-                for directory in directories
-            }
+            current = self._snapshots(
+                plan,
+                (
+                    workspace or self.storage.root,
+                    self._check_scope(state, plan, item).directory,
+                ),
+            )
         except StateError as error:
             return f"this run is readonly, but ww cannot verify it: {error}; fix that"
         found = tuple(
-            change
+            change if len(current) == 1 else f"{change} (in {repository})"
             for repository, snapshot in current.items()
             if repository in baselines
             for change in differences(baselines[repository], snapshot)
+        )
+        found += tuple(
+            f"the repository {repository} is gone"
+            for repository in baselines
+            if repository not in current and not holds_repository(Path(repository))
         )
         if found:
             return (

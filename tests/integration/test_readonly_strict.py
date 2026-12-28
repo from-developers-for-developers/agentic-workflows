@@ -252,3 +252,28 @@ def test_a_project_excepts_files_for_a_shipped_workflow(tmp_path: Path) -> None:
     loaded = WorkflowService(Storage(tmp_path))._load_configuration()
     shipped = loaded.workflows_by_name["ww-check-rules"]
     assert shipped.readonly_except == (".mypy_cache/**",)
+
+
+@pytest.mark.parametrize("changed", ["api/file.txt", "web/file.txt", "file.txt"])
+def test_every_projects_repository_is_compared(tmp_path: Path, changed: str) -> None:
+    root = _project(tmp_path)
+    (root / ".gitignore").write_text(".ww/\napi/\nweb/\n", encoding="utf-8")
+    projects = [{"name": name, "path": name} for name in ("api", "web")]
+    (root / "ww.json").write_text(json.dumps({"projects": projects}), "utf-8")
+    _git(root, "commit", "-qam", "projects")
+    for name in ("api", "web"):
+        _project(root / name)
+    service = WorkflowService(Storage(root))
+    service.start(
+        "triage",
+        "R-1",
+        agent="codex",
+        workflow_runtime="single",
+        init_artifact="Do.",
+        project="api",
+    )
+    service.next("R-1")
+    _write(changed)(root)
+
+    with pytest.raises(StateError, match="file file.txt"):
+        _complete(service)
