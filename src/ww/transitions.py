@@ -1317,3 +1317,31 @@ def select_assessment_outcome(
         max(group) + 1 if group else state.cursor,
     )
     return replace(state, cursor=selected, item_executions=tuple(records))
+
+
+def fail_readonly_item(
+    state: ExecutionState,
+    plan: WorkflowPlan,
+    index: int,
+    message: str,
+    now: Clock,
+) -> ExecutionState:
+    """Stop the run at ``index``, whose readonly run found the repository
+    changed; ``on_failure`` never applies to it."""
+    item = plan.items[index]
+    records = list(state.item_executions)
+    records[index] = replace(records[index], status="failed", error=message)
+    return project_steps(
+        replace(
+            state,
+            status="failed",
+            failure_kind=None,
+            cursor=index,
+            active_item_id=item.id,
+            item_executions=tuple(records),
+            last_error=message,
+            updated_at=now(),
+        ),
+        plan,
+        now,
+    )

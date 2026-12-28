@@ -287,6 +287,7 @@ workflows:
             "runtime": None,
             "manual": False,
             "readonly": False,
+            "readonly_except": [],
         },
     ]
 

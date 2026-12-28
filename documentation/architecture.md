@@ -2432,11 +2432,28 @@ root group by its filters, so a step gets only the rules it names;
 `rules: ["*"]` (`ALL_GROUPS`) expands through
 `WorkflowConfiguration.referenced_groups` at compile time, so a built-in
 workflow gets the project's groups. The builder prepends the `READONLY`
-notice to every page. Every agent item of such a run takes a change mark,
-and `_refuse_readonly_changes` compares it with a fresh mark before
-`complete` records anything, listing `changes.touched_files` (deletions
-included); marks come from `git add -A` on a temporary index, so ignored
-files never count. `service._rules_scope` gives the `CheckScope` a
+notice to every page. A built-in cannot be edited by a project, so
+`ww.json`'s `workflows.<name>.readonly.except` (`ProjectConfig
+.readonly_exceptions`) adds its exceptions.
+
+"Changed nothing" is decided by `readonly.py`, beside the change marks and
+not through them, since a mark leaves out ignored files and git state.
+`take_snapshot` records tracked and untracked files by content (the tree of
+`take_mark`), ignored files by metadata only, so their contents never reach
+git's object store, ww's state or a message, and the index, local branches,
+tags, `HEAD`, the stash, `config` and the hooks; it omits ww's own files,
+branches checked out in another worktree and nested repositories, and applies
+`readonly_except` to files, never to git state. `start` takes the baseline
+before the run exists, so a run that cannot be checked never starts, keeps it
+in `.ww/readonly/<task>/<run>.json` and sets `ExecutionState
+.readonly_guarded`. `service._readonly_changes` compares the current snapshot
+with that baseline as an agent step begins, at `complete`
+(`_refuse_readonly_changes`, before anything is recorded), around each command
+ww runs (`_stop_readonly` fails the item whatever its `on_failure` says) and
+after the rule checks. The baseline moves only when nothing changed, so a
+change between two items is never taken as a starting point. A run without
+the flag, started by an earlier version, keeps the former comparison of change
+marks at `complete`. `service._rules_scope` gives the `CheckScope` a
 `RuleSubject`: `files` when the selection that chose the step's rules
 carries `RuleSelection.files` (from `complete --select-files`), measured from
 `changes.empty_tree` and narrowed by those globs, else `branch`, measured

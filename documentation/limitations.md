@@ -134,6 +134,18 @@ always uses the filesystem one.
   progress. There is no persistent web UI, multi-user access control, or
   remote operator.
 
+## Readonly workflows
+
+- ww compares the repository before and after, so a change that was undone in
+  between is not seen. It restores nothing and prevents no write.
+- Files outside the repository, MCP and network calls are not checked.
+- Ignored files are compared by metadata, so rewriting one with the same
+  content counts as a change. Empty directories are not seen.
+- Nested repositories and worktrees inside the project are not compared, nor
+  are branches checked out in another worktree. A branch made or moved
+  anywhere else, also by someone working beside the run, fails it, as does
+  any change to `.git/config`.
+
 ## Agent limitations
 
 Some boundaries come from the agent, not from ww. The detail behind the hook

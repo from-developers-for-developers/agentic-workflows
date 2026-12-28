@@ -84,6 +84,9 @@ def _plan_from_dict(data: Any) -> WorkflowPlan:
         raise ValueError("plan handoff must be a boolean")
     if not isinstance(data.get("readonly", False), bool):
         raise ValueError("plan readonly must be a boolean")
+    excepted = data.get("readonly_except", [])
+    if not isinstance(excepted, list) or not all(isinstance(v, str) for v in excepted):
+        raise ValueError("plan readonly_except must be a list of strings")
     items = _checked_item_contexts(items)
     return WorkflowPlan(
         workflow=expect_string(data["workflow"], "workflow"),
@@ -102,6 +105,7 @@ def _plan_from_dict(data: Any) -> WorkflowPlan:
         hooks_from=expect_optional_string(data.get("hooks_from"), "hooks_from"),
         gotos=_gotos_from_list(data.get("gotos", [])),
         readonly=data.get("readonly", False),
+        readonly_except=tuple(excepted),
         abandon_items=_checked_item_contexts(
             tuple(
                 _plan_item_from_dict(raw, item_index, data["agent"])

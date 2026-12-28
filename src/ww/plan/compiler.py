@@ -507,6 +507,7 @@ class WorkflowPlanCompiler:
             recommended_next_workflow=workflow.recommended_next_workflow,
             hooks_from=workflow.hooks_from,
             readonly=workflow.readonly,
+            readonly_except=workflow.readonly_except,
             abandon_items=number_step_paths(tuple(abandon_items)),
         )
         plan = replace(plan, gotos=planned_gotos(workflow, plan.items))

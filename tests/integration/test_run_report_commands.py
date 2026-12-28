@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -175,6 +176,8 @@ def test_a_yes_writes_one_local_report_in_placeholders(tmp_path: Path) -> None:
 def test_under_auto_the_manager_asks_and_a_cheap_worker_checks_the_report(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # The readonly check workflow needs git to show it changed nothing.
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     service = _project(tmp_path, {"debug": {"collect": True}})
     service.start(
         "billing",

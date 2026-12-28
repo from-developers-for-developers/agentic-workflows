@@ -24,6 +24,7 @@ from ww.contracts import (
     ItemOperation,
     StepRole,
 )
+from ww.errors import ConfigurationError
 from ww.operations import ChildLaunch, ChildWorkflowRun, WorkflowHandoff
 from ww.workspace import Workdir
 
@@ -751,6 +752,8 @@ class WorkflowDefinition:
     # extension handlers that write (a branch, a worktree, a commit) do not
     # run.
     readonly: bool = False
+    # Globs of files the readonly run may change (``readonly.except``).
+    readonly_except: tuple[str, ...] = ()
     # Started only when the operator names it: ``discover`` leaves it out.
     # Never inherited.
     manual: bool = False
@@ -939,3 +942,27 @@ def every_step(configuration: WorkflowConfiguration) -> Iterator[StepDefinition]
     for handler in configuration.handlers:
         if isinstance(handler, StepDefinition):
             yield from step_tree((handler,))
+
+
+def parse_readonly(value: object, path: str) -> tuple[bool, tuple[str, ...]]:
+    """A ``readonly`` value: ``true``, ``false``, or ``{"except": [globs]}``,
+    which means readonly but for the files the globs match."""
+    if isinstance(value, bool):
+        return value, ()
+    if not isinstance(value, dict) or set(value) != {"except"}:
+        raise ConfigurationError(
+            f"{path} must be true, false, or a mapping whose only key is except"
+        )
+    globs = value["except"]
+    if not isinstance(globs, list) or not globs:
+        raise ConfigurationError(f"{path}.except must be a non-empty list of globs")
+    for index, glob in enumerate(globs):
+        context = f"{path}.except[{index}]"
+        if not isinstance(glob, str) or not glob.strip():
+            raise ConfigurationError(f"{context} must be a non-empty glob")
+        glob = glob.strip()
+        if glob.startswith(("/", "~")) or ".." in glob.split("/"):
+            raise ConfigurationError(
+                f"{context} must be relative to the repository, without '..': {glob}"
+            )
+    return True, tuple(glob.strip() for glob in globs)

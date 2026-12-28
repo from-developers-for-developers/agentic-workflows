@@ -87,6 +87,7 @@ def _catalog_workflows(storage: Storage, extensions: ExtensionRegistry) -> str:
                     "runtime": workflow.runtime,
                     "manual": workflow.manual,
                     "readonly": workflow.readonly,
+                    "readonly_except": list(workflow.readonly_except),
                 }
                 for workflow in configuration.workflows
             ]

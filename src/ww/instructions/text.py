@@ -22,11 +22,20 @@ NO_SUBAGENTS = (
 )
 
 READONLY = (
-    "This run is readonly (`readonly: true`): read files and run commands, "
-    "such as tests, but create, change, delete, or commit nothing, and do "
-    "not switch branches. ww refuses a completion that changed a file git "
-    "does not ignore; findings go into the artifact, not into the code."
+    "This run is readonly (`readonly: true`): change nothing in this repository, "
+    "ignored files included, stage and commit nothing, and create or switch no "
+    "branch. Act outside the repository only when a step asks for it. ww "
+    "compares the repository and refuses a completion when it changed; put your "
+    "findings in the artifact."
 )
+
+
+def readonly_text(exceptions: tuple[str, ...]) -> str:
+    """:data:`READONLY`, naming the files the workflow excepts."""
+    if not exceptions:
+        return READONLY
+    listed = ", ".join(f"`{glob}`" for glob in exceptions)
+    return f"{READONLY} Files matching {listed} may change; git state may not."
 
 
 @dataclass(frozen=True)

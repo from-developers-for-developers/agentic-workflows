@@ -20,7 +20,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from itertools import dropwhile
 from pathlib import Path
 from typing import Protocol
@@ -36,7 +36,7 @@ def take_mark(workdir: Path) -> str | None:
     """The tree id of everything in ``workdir``, or ``None`` without git."""
     if not _inside_work_tree(workdir):
         return None
-    index = _git(workdir, "rev-parse", "--git-path", "index")
+    index = git_output(workdir, "rev-parse", "--git-path", "index")
     if index is None:
         return None
     real_index = Path(index.strip())
@@ -52,7 +52,7 @@ def take_mark(workdir: Path) -> str | None:
         # ww's own rule-automation store is written while a step's
         # verification runs; leaving it out keeps the mark of an unchanged
         # tree stable, so a held completion's checks need not run twice.
-        added = _git(
+        added = git_output(
             workdir,
             "add",
             "-A",
@@ -63,7 +63,7 @@ def take_mark(workdir: Path) -> str | None:
         )
         if added is None:
             return None
-        tree = _git(workdir, "write-tree", environment=environment)
+        tree = git_output(workdir, "write-tree", environment=environment)
     return tree.strip() if tree else None
 
 
@@ -71,7 +71,7 @@ def can_diff(workdir: Path, mark_a: str | None, mark_b: str | None) -> bool:
     """Whether ``workdir`` is still a repository that holds both marks."""
     return all(
         mark is not None
-        and _git(workdir, "cat-file", "-e", f"{mark}^{{tree}}") is not None
+        and git_output(workdir, "cat-file", "-e", f"{mark}^{{tree}}") is not None
         for mark in (mark_a, mark_b)
     )
 
@@ -83,7 +83,7 @@ def changed_files(workdir: Path, mark_a: str, mark_b: str) -> tuple[str, ...]:
     nothing in them to check. So are ww's own state under ``.ww`` and entries
     that are not regular files, such as a nested repository.
     """
-    output = _git(
+    output = git_output(
         workdir,
         "diff-tree",
         "-r",
@@ -113,7 +113,7 @@ def touched_files(workdir: Path, mark_a: str, mark_b: str) -> tuple[str, ...]:
     Unlike :func:`changed_files`, deletions count: it says what a step that
     was to change nothing touched. ww's own state under ``.ww`` does not.
     """
-    output = _git(
+    output = git_output(
         workdir, "diff-tree", "-r", "--name-only", "--no-renames", mark_a, mark_b
     )
     if output is None:
@@ -129,7 +129,7 @@ def touched_files(workdir: Path, mark_a: str, mark_b: str) -> tuple[str, ...]:
 
 def empty_tree(workdir: Path) -> str | None:
     """The id of the empty tree: measured from it, every file is new."""
-    output = _git(workdir, "hash-object", "-t", "tree", os.devnull)
+    output = git_output(workdir, "hash-object", "-t", "tree", os.devnull)
     return output.strip() if output else None
 
 
@@ -143,9 +143,9 @@ def branch_base(workdir: Path, base: str | None) -> str | None:
     """
     commit = None
     if base:
-        found = _git(workdir, "merge-base", "HEAD", base)
+        found = git_output(workdir, "merge-base", "HEAD", base)
         commit = found.strip() if found else None
-    output = _git(
+    output = git_output(
         workdir, "rev-parse", "--verify", "--quiet", f"{commit or 'HEAD'}^{{tree}}"
     )
     return output.strip() if output and output.strip() else None
@@ -178,7 +178,7 @@ def project_files(workdir: Path) -> tuple[str, ...]:
     """
     if not _inside_work_tree(workdir):
         return all_files(workdir)
-    output = _git(
+    output = git_output(
         workdir, "ls-files", "-z", "--cached", "--others", "--exclude-standard"
     )
     if output is None:
@@ -201,7 +201,7 @@ def changed_lines(workdir: Path, mark_a: str, mark_b: str, path: str) -> str | N
     binary file none. ``None`` when git cannot diff the file, or its diff is
     not UTF-8 text.
     """
-    output = _git(
+    output = git_output(
         workdir,
         "diff",
         "--no-renames",
@@ -258,12 +258,7 @@ def select_files(
     """
     selected: Iterable[str] = files
     if globs:
-        patterns = tuple(_compile(glob) for glob in globs)
-        selected = (
-            path
-            for path in selected
-            if any(pattern.fullmatch(path) for pattern in patterns)
-        )
+        selected = filter(glob_matcher(globs), selected)
     if contains_in_file:
         selected = (
             path
@@ -277,6 +272,15 @@ def select_files(
             if _holds_any(_diff_text(directory, path, marks), contains_in_diff)
         )
     return tuple(selected)
+
+
+def glob_matcher(globs: tuple[str, ...]) -> Callable[[str], bool]:
+    """Whether a path matches any glob, as :func:`select_files` reads them.
+
+    The patterns are compiled once, for callers that test many paths.
+    """
+    patterns = tuple(_compile(glob) for glob in globs)
+    return lambda path: any(pattern.fullmatch(path) for pattern in patterns)
 
 
 def _holds_any(text: str | None, needles: tuple[str, ...]) -> bool:
@@ -347,11 +351,11 @@ def _join(directory: str, name: str) -> str:
 
 
 def _inside_work_tree(workdir: Path) -> bool:
-    output = _git(workdir, "rev-parse", "--is-inside-work-tree")
+    output = git_output(workdir, "rev-parse", "--is-inside-work-tree")
     return output is not None and output.strip() == "true"
 
 
-def _git(
+def git_output(
     workdir: Path, *arguments: str, environment: dict[str, str] | None = None
 ) -> str | None:
     """Run git in ``workdir``; ``None`` when git is missing, the call fails,

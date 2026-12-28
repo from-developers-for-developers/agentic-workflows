@@ -105,7 +105,7 @@ from typing import Any, Literal
 from ww.agents.generic import DeclaredAgent, parse_agent_settings
 from ww.agents.launch import HeadlessSettings
 from ww.agents.registry import BUILTIN_NAMES as BUILTIN_AGENT_NAMES
-from ww.builtin_workflows import builtin_workflow_names
+from ww.builtin_workflows import builtin_workflow, builtin_workflow_names
 from ww.config_files import (
     LOCAL_SETTINGS_FILE,
     SETTINGS_FILE,
@@ -121,6 +121,7 @@ from ww.migrations.config import migrate_loaded, ww_migrations
 from ww.runtimes import DEFAULT_RUNTIME, RUNTIME_INSTRUCTIONS
 from ww.sides import PEERS_KEY, SANDBOX_KEY
 from ww.validation import expect_normalized_name, is_positive_int, is_strict_int
+from ww.workflow_config import parse_readonly
 
 FILE_NAME = SETTINGS_FILE
 BUILTIN_NAMES = frozenset({"init", "workflow_summary"})
@@ -419,6 +420,9 @@ class ProjectConfig:
     usage: UsageSettings = UsageSettings()
     # Built-in workflows switched off for this project.
     disabled_workflows: frozenset[str] = frozenset()
+    # ``workflows.<name>.readonly.except``: the files a built-in readonly
+    # workflow may change in this project.
+    readonly_exceptions: tuple[tuple[str, tuple[str, ...]], ...] = ()
     # Names under ``workflows`` of workflows ww no longer provides; ignored.
     retired_workflows: tuple[str, ...] = ()
     # The ww binary this project runs: a command on PATH or a path. ``None``
@@ -799,7 +803,9 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         raise ConfigurationError(
             f"{path}.runtime must be one of: " + ", ".join(RUNTIME_INSTRUCTIONS)
         )
-    disabled_workflows, retired_workflows = _parse_workflows(raw.get("workflows"), path)
+    disabled_workflows, retired_workflows, readonly_exceptions = _parse_workflows(
+        raw.get("workflows"), path
+    )
     builtins = raw.get("builtins", {})
     if not isinstance(builtins, dict):
         raise ConfigurationError(f"{path}.builtins must be an object")
@@ -844,6 +850,7 @@ def _parse_settings(raw: dict[str, Any], path: str) -> ProjectConfig:
         usage=_parse_usage(raw.get("usage"), path),
         disabled_workflows=disabled_workflows,
         retired_workflows=retired_workflows,
+        readonly_exceptions=readonly_exceptions,
         executable=_parse_executable(raw.get("executable"), path),
         task_format=_parse_task_format(raw.get("task_format"), path),
         config_ref=_parse_config_ref(raw.get("config_ref"), path),
@@ -963,10 +970,13 @@ def _parse_executable(data: Any, path: str) -> str | None:
     return data.strip()
 
 
-def _parse_workflows(data: Any, path: str) -> tuple[frozenset[str], tuple[str, ...]]:
-    """The built-ins switched off by ``enabled: false`` and the retired names."""
+def _parse_workflows(
+    data: Any, path: str
+) -> tuple[frozenset[str], tuple[str, ...], tuple[tuple[str, tuple[str, ...]], ...]]:
+    """The built-ins switched off by ``enabled: false``, the retired names and
+    the built-ins' ``readonly.except`` globs."""
     if data is None:
-        return frozenset(), ()
+        return frozenset(), (), ()
     if not isinstance(data, dict):
         raise ConfigurationError(f"{path}.workflows must be an object")
     known = builtin_workflow_names()
@@ -978,21 +988,36 @@ def _parse_workflows(data: Any, path: str) -> tuple[frozenset[str], tuple[str, .
             "built-in workflows: " + ", ".join(sorted(known))
         )
     disabled: set[str] = set()
+    exceptions: list[tuple[str, tuple[str, ...]]] = []
     for name, value in data.items():
         context = f"{path}.workflows.{name}"
         if not isinstance(value, dict):
             raise ConfigurationError(f"{context} must be an object")
-        unknown_keys = set(value) - {"enabled"}
+        unknown_keys = set(value) - {"enabled", "readonly"}
         if unknown_keys:
             raise ConfigurationError(
                 f"{context} has unknown key(s): {', '.join(sorted(unknown_keys))}"
             )
+        if "readonly" in value and name not in RETIRED_WORKFLOWS:
+            exceptions.append((name, _readonly_exceptions(name, value, context)))
         enabled = value.get("enabled", True)
         if not isinstance(enabled, bool):
             raise ConfigurationError(f"{context}.enabled must be true or false")
         if not enabled and name not in RETIRED_WORKFLOWS:
             disabled.add(name)
-    return frozenset(disabled), retired
+    return frozenset(disabled), retired, tuple(exceptions)
+
+
+def _readonly_exceptions(
+    name: str, value: dict[str, Any], context: str
+) -> tuple[str, ...]:
+    """A built-in's ``readonly.except``: all a project may say of its readonly."""
+    path = f"{context}.readonly"
+    if not builtin_workflow(name).readonly:
+        raise ConfigurationError(f"{path}: {name} is not a readonly workflow")
+    if not isinstance(value["readonly"], dict):
+        raise ConfigurationError(f'{path} must be {{"except": [<glob>, ...]}}')
+    return parse_readonly(value["readonly"], path)[1]
 
 
 def _parse_projects(data: Any, path: str) -> tuple[ProjectDefinition, ...]:

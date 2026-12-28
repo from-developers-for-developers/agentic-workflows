@@ -6,6 +6,11 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-28
+
+- Changed: `readonly` workflows are now strict. A run is refused, or stopped, when anything in the repository changed: ignored files (compared by metadata) and git state (`HEAD`, branches, tags, stash, index, config, hooks) as well as files, checked at each step's start and `complete` and around each command ww runs; it no longer starts without git. **Workflows whose tests write caches or coverage now fail until those paths are listed under `except`.**
+- Added: `readonly: {except: [<glob>, ...]}` lets files change; `ww.json`'s `workflows.<name>.readonly.except` sets it for a shipped readonly workflow such as `ww-check-rules`.
+
 ## 2026-12-18
 
 - Changed: a deprecated configuration construct is warned about once per task: the first command that names the task shows each warning, with a line saying so, and the task's later commands repeat none of them; a command that names no task still shows them all, and `ww lint` lists them all.

@@ -3473,8 +3473,9 @@ cannot, as each child task keeps its own state.
 
 Rules usually check what a step changed. To check code on demand, before a
 review or on a branch someone else wrote, a workflow sets `readonly: true`:
-its run changes nothing, applies the rules to the branch, and reports what
-breaks them.
+its run leaves the repository as it was, applies the rules to the branch, and
+reports what breaks them. The same setting suits a workflow that only acts
+outside the repository, such as triaging tickets through a CLI or MCP server.
 
 ```yaml
 workflows:
@@ -3493,13 +3494,24 @@ workflows:
 ```
 
 - **Nothing is written.** Every page tells the manager and the workers to
-  read and run commands, tests included, but to create, change, delete or
-  commit nothing. ww checks: a `complete` after which the working tree
-  differs from the step's start is refused with the changed paths, for
-  example `this run is readonly, but the files changed since 'review' began:
-  src/app.py; restore them, put findings in the artifact instead, and
-  complete again`. Files git ignores, such as `.pytest_cache` or coverage
-  output, do not count.
+  change nothing in the repository and commit nothing. ww checks it: tracked,
+  untracked and ignored files, and git state such as commits, branches, tags,
+  the stash, the index, hooks and config. A `complete` after a change is
+  refused, for example `this run is readonly, but the repository changed
+  before or during 'review': file src/app.py, ref refs/tags/v1; restore it
+  ...`, and a command ww runs that changes something stops the run. ww's own
+  files never count, and it restores nothing itself. It needs git: without
+  it, a readonly workflow does not start.
+- **Exceptions.** Caches and coverage output count too. List what may change
+  with globs; a commit or a staged copy of such a file is still refused:
+
+  ```yaml
+  readonly:
+    except: [.pytest_cache/**, "**/__pycache__/**"]
+  ```
+
+  For a shipped workflow, set it in `ww.json`:
+  `{"workflows": {"ww-check-rules": {"readonly": {"except": [".mypy_cache/**"]}}}}`.
 - **The current checkout.** `ww/git`'s branch, worktree, commit and merge
   hooks are left out of the run, so it works where the operator is and
   leaves no branch behind. A step that runs such a handler itself is refused

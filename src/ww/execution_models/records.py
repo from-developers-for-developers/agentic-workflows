@@ -1306,6 +1306,9 @@ class ExecutionState:
     # ``ww.config_snapshots``).
     config_commit: str | None = None
     config_ref: str | None = None
+    # A readonly run with a repository baseline (see ``ww.readonly``); a run
+    # started before there was one keeps the older files-only check.
+    readonly_guarded: bool = False
     # The one-line description of the task the agent gave at start; ``ww
     # tasks`` lists it.
     description: str | None = None
@@ -1370,6 +1373,7 @@ class ExecutionState:
             "failure_kind": self.failure_kind,
             "config_commit": self.config_commit,
             "config_ref": self.config_ref,
+            "readonly_guarded": self.readonly_guarded,
             "description": self.description,
             **(
                 {"gotos": [entry.to_dict() for entry in self.gotos]}
@@ -1527,6 +1531,7 @@ class ExecutionState:
             config_commit=expect_optional_string(
                 data.get("config_commit"), "execution state.config_commit"
             ),
+            readonly_guarded=data.get("readonly_guarded") is True,
             config_ref=expect_optional_string(
                 data.get("config_ref"), "execution state.config_ref"
             ),

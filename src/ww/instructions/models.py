@@ -251,6 +251,7 @@ class BranchPage:
     working_directory: str | None = None
     modes: tuple[PlannedMode, ...] = ()
     readonly: bool = False
+    readonly_except: tuple[str, ...] = ()
     # Lists the earlier steps' artifacts, which ``action_text`` may name.
     artifacts_command: str | None = None
     task_codename: str | None = None
@@ -274,6 +275,7 @@ class BranchPage:
             "working_directory": self.working_directory,
             "modes": [mode.to_dict() for mode in self.modes],
             "readonly": self.readonly,
+            "readonly_except": list(self.readonly_except),
             "artifacts_command": self.artifacts_command,
             "completion_command": self.completion_command,
         }

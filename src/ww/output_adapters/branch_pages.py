@@ -12,7 +12,7 @@ from __future__ import annotations
 import shlex
 
 from ww.instructions.models import BranchPage, BranchRecorded
-from ww.instructions.text import READONLY
+from ww.instructions.text import readonly_text
 from ww.output_adapters.markdown import (
     Lines,
     _append_section,
@@ -46,7 +46,7 @@ def render_branch_page(page: BranchPage) -> str:
         "session that launched you.",
     ]
     if page.readonly:
-        lines.extend(["", f"> **Readonly.** {READONLY}"])
+        lines.extend(["", f"> **Readonly.** {readonly_text(page.readonly_except)}"])
     if page.working_directory:
         _append_section(lines, "Working directory")
         lines.extend(

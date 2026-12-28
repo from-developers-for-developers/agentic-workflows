@@ -115,6 +115,7 @@ def is_builtin(workflow: WorkflowDefinition) -> bool:
             workflow,
             recommended_next_workflow=builtin.recommended_next_workflow,
             hooks_from=builtin.hooks_from,
+            readonly_except=builtin.readonly_except,
         )
         == builtin
         for builtin in builtin_workflows()
@@ -159,6 +160,7 @@ def with_builtin_workflows(
     workflows = {workflow.name for workflow in configuration.workflows}
     documents = {document.name for document in configuration.documents}
     modes = {mode.name for mode in configuration.modes}
+    exceptions = dict(project_config.readonly_exceptions)
     added_workflows: list[WorkflowDefinition] = []
     added_documents: list[DocumentDefinition] = []
     added_modes: list[ModeDefinition] = []
@@ -171,7 +173,12 @@ def with_builtin_workflows(
         if not enabled:
             continue
         added_workflows.extend(
-            workflow for workflow in enabled if workflow.name not in workflows
+            replace(
+                workflow,
+                readonly_except=exceptions.get(workflow.name, workflow.readonly_except),
+            )
+            for workflow in enabled
+            if workflow.name not in workflows
         )
         for document in builtin.documents:
             if document.name not in documents:

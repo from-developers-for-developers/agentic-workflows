@@ -62,7 +62,7 @@ from ww.completion_inputs import (
     validate_values,
 )
 from ww.config import YamlConfigurationLoader
-from ww.config_snapshots import ConfigSnapshots
+from ww.config_snapshots import GIT_EXTENSION, ConfigSnapshots
 from ww.contracts import (
     CALLER_ROLES,
     CLOSED_RUN_STATUSES,
@@ -173,6 +173,16 @@ from ww.plan import (
 )
 from ww.plan.gotos import step_span
 from ww.project_config import load_project_config
+from ww.readonly import (
+    Snapshot,
+    baseline_path,
+    described,
+    differences,
+    read_baselines,
+    repository_of,
+    take_snapshot,
+    write_baselines,
+)
 from ww.recovery import RecoveryCoordinator
 from ww.replanning import PlanChange, plan_change, planned_extensions
 from ww.replanning import keep_plan as keep_plan_
@@ -271,6 +281,7 @@ from ww.transitions import (
     dispute_checks,
     fail_agent_item,
     fail_child_workflow,
+    fail_readonly_item,
     finish_selection,
     fix_limits,
     materialize_child_plan,
@@ -910,6 +921,11 @@ class WorkflowService:
             workflow_values[BRANCH_NAMING_STRATEGY] = branch_naming_strategy
         if project is not None:
             workflow_values[PROJECT] = project
+        # Refused here, before the run exists: a readonly run never starts
+        # where ww could not tell whether it changed something.
+        baselines = (
+            self._readonly_baselines(plan, working_directory) if plan.readonly else None
+        )
         state = replace(
             initial_state(
                 snapshot,
@@ -930,7 +946,12 @@ class WorkflowService:
             config_commit=self.storage.config.commit,
             config_ref=self.storage.config.ref,
             description=description,
+            readonly_guarded=baselines is not None,
         )
+        if baselines is not None:
+            write_baselines(
+                baseline_path(self.storage.root, task_id, run_id), baselines
+            )
         if fresh_items:
             self.tasks.write_shared_items(task_id, ())
         # The codename is checked again and written under its lock, with the
@@ -2663,6 +2684,9 @@ class WorkflowService:
                 self._rules_scope(state, snapshot.plan, item),
                 reuse=held.report if held is not None else None,
             )
+            stopped = self._stop_readonly(state, snapshot, state.cursor)
+            if stopped is not None:
+                return self.render(stopped, snapshot)
             if check_report.failed and not snapshot.plan.readonly:
                 # A readonly run reports failed checks with the completion.
                 # Rejected: nothing of the completion is recorded, and the
@@ -4688,6 +4712,10 @@ class WorkflowService:
                 # the completion: record it now.
                 self._replay_held(state.task_id, state.cursor, caller_role=None)
                 return self.load(state.task_id, state.run_id)
+            if record.status != "in_progress":
+                stopped = self._stop_readonly(state, snapshot, state.cursor)
+                if stopped is not None:
+                    return stopped, snapshot
             if item.owner == "agent":
                 unavailable = (
                     self._unavailable_values(state, plan, item)
@@ -4726,7 +4754,13 @@ class WorkflowService:
                 state = await_item_input(state, item, tuple(missing), _now)
                 self.commit(state, snapshot)
                 return state, snapshot
+            index = state.cursor
             state = self.actions.run(state, snapshot, item)
+            # Whatever the command reported, a change it made stops the run.
+            if state.status != "interrupted":
+                stopped = self._stop_readonly(state, snapshot, index)
+                if stopped is not None:
+                    return stopped, snapshot
             if state.status == "failed" and plan.readonly and item.on_failure == "fix":
                 # A readonly run repairs nothing: the failure stays on the
                 # item's record, reported, and the run goes on.
@@ -5712,7 +5746,14 @@ class WorkflowService:
     def _refuse_readonly_changes(
         self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem
     ) -> None:
-        """Refuse the completion of a readonly run's item that changed files."""
+        """Refuse the completion of a readonly run's item that changed the
+        repository."""
+        if state.readonly_guarded:
+            changed = self._readonly_changes(state, plan, item)
+            if changed is not None:
+                raise StateError(changed + " and complete again")
+            return
+        # A run started without a baseline keeps the files-only check.
         start = state.item_executions[state.cursor].change_mark
         if not plan.readonly or start is None:
             return
@@ -5728,6 +5769,84 @@ class WorkflowService:
             + "; restore them, put findings in the artifact instead, and "
             "complete again"
         )
+
+    def _readonly_baselines(
+        self, plan: WorkflowPlan, working_directory: str | None
+    ) -> dict[str, Snapshot]:
+        """The snapshot a readonly run starts from, by repository."""
+        workspace = resolve_workspace(self.storage.root, working_directory)
+        directory = workspace or self.storage.root
+        return {repository_of(directory): self._snapshot(plan, directory)}
+
+    def _snapshot(self, plan: WorkflowPlan, directory: Path) -> Snapshot:
+        git = load_project_config(self.storage.project_config_path).settings_for(
+            GIT_EXTENSION
+        )
+        worktrees = git.get("worktree_dir")
+        return take_snapshot(
+            directory,
+            self.storage.root,
+            plan.readonly_except,
+            (worktrees,) if isinstance(worktrees, str) and worktrees else (),
+        )
+
+    def _readonly_changes(
+        self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem
+    ) -> str | None:
+        """Why a readonly run may not go on: what changed in the repository
+        since its last accepted snapshot. ``None`` when nothing did, and for
+        a run without a baseline.
+
+        The baseline only moves when nothing changed, so a change made
+        between two items is never taken as the next one's starting point.
+        """
+        if not (plan.readonly and state.readonly_guarded):
+            return None
+        path = baseline_path(self.storage.root, state.task_id, state.run_id)
+        try:
+            baselines = read_baselines(path)
+            workspace = resolve_workspace(self.storage.root, state.working_directory)
+            directories = [workspace or self.storage.root]
+            directories.append(self._check_scope(state, plan, item).directory)
+            current = {
+                repository_of(directory): self._snapshot(plan, directory)
+                for directory in directories
+            }
+        except StateError as error:
+            return f"this run is readonly, but ww cannot verify it: {error}; fix that"
+        found = tuple(
+            change
+            for repository, snapshot in current.items()
+            if repository in baselines
+            for change in differences(baselines[repository], snapshot)
+        )
+        if found:
+            return (
+                "this run is readonly, but the repository changed before or during "
+                f"{item.name!r}: {described(found)}; restore it (ww restores "
+                "nothing), put findings in the artifact instead,"
+            )
+        if {**baselines, **current} != baselines:
+            write_baselines(path, {**baselines, **current})
+        return None
+
+    def _stop_readonly(
+        self,
+        state: ExecutionState,
+        snapshot: PlanSnapshot,
+        index: int,
+    ) -> ExecutionState | None:
+        """The run failed at item ``index`` if the repository changed."""
+        changed = self._readonly_changes(
+            state, snapshot.plan, snapshot.plan.items[index]
+        )
+        if changed is None:
+            return None
+        state = fail_readonly_item(
+            state, snapshot.plan, index, changed + " then retry", _now
+        )
+        self.commit(state, snapshot)
+        return state
 
     def _change_mark(
         self, state: ExecutionState, plan: WorkflowPlan, item: PlanItem

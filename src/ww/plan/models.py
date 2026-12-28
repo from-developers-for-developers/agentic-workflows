@@ -780,6 +780,8 @@ class WorkflowPlan:
     # The workflow's ``readonly``: the run changes nothing, and its rules
     # report failures instead of sending work back.
     readonly: bool = False
+    # The globs of ``readonly.except``: files the run may change.
+    readonly_except: tuple[str, ...] = ()
     # The ``before_abandon_workflow`` hooks, compiled with the plan and run
     # only when a later start abandons the run (see ``ww.abandonment``).
     abandon_items: tuple[PlanItem, ...] = ()
@@ -809,6 +811,8 @@ class WorkflowPlan:
             data["gotos"] = [goto.to_dict() for goto in self.gotos]
         if self.readonly:
             data["readonly"] = True
+        if self.readonly_except:
+            data["readonly_except"] = list(self.readonly_except)
         if self.abandon_items:
             data["abandon_items"] = [item.to_dict() for item in self.abandon_items]
         return data

@@ -469,7 +469,7 @@ Each item in `workflows` accepts:
 | `explicit` | boolean | no | Default `false`; every step inherits it unless it or an enclosing step sets its own; see the step key. |
 | `hooks_from` | string | no | The workflow whose global hooks this one runs with: a global hook filtered with `workflows` applies here when its filter admits this workflow's own name or the named workflow, so this workflow takes that lane's branch, worktree and commit handling. Extensions receive the lane as `ExtensionContext.lane` and key per-workflow settings by it: `ww/git` takes the lane's `branch_name_formats` and `base_branches` entries, while its records and `{{ww.task.workflow}}` keep the workflow's own name and `{{ww.task.lane}}` gives its formats and argv base-branch commands the lane. Rule groups and modes filtered with `workflows` keep matching the workflow's own name only: they are the lane's conventions, not its handling. Must name another workflow that has no `hooks_from` of its own. Set it in the workflow definition in `ww.yaml`. The plan freezes it, so a run keeps its lane. |
 | `needs_hooks_from` | boolean | no | The workflow refuses to run until `hooks_from` is set: `start` (before a bootstrap request is opened), a handoff to it, and a replan of a run whose recompiled workflow lacks it (a `plan_changed` refusal). The message names `hooks_from` in the workflow definition in `ww.yaml`. Defaults to `false`. |
-| `readonly` | boolean | no | The run changes nothing: it checks code against rules and reports what breaks them. Every page tells the manager and workers to read and run commands only; `complete` refuses a step whose tree changed; rules apply to the branch's change set or to files a rule selection names; failures are reported instead of repaired; hooks that write, such as `ww/git`'s branch, worktree and commit hooks, are left out. Inherited through `inherit` like any setting; the plan freezes it. See [Readonly workflows](#readonly-workflows). Defaults to `false`. |
+| `readonly` | boolean or `{except: [globs]}` | no | The run leaves the repository as it was, ignored files and git state included, but for the files matching `except`, which means `readonly` too. ww refuses a completion, and stops a command, that changed it; rules apply to the branch's change set or to files a rule selection names; failures are reported instead of repaired; hooks that write, such as `ww/git`'s branch, worktree and commit hooks, are left out. Inherited through `inherit` like any setting; the plan freezes it. See [Readonly workflows](#readonly-workflows). Defaults to `false`. |
 | `manual` | boolean | no | The workflow is started only when the operator names it; `discover` leaves it out (the `workflows` catalog still lists it, with `manual: true`), and `start` accepts it unchanged. Never inherited through `inherit`: a copy is listed unless it sets `manual` itself. Defaults to `false`. |
 | `inherit` | workflow name | no | Copy that workflow completely: steps, workflow hooks, and every setting. The workflow's own keys other than `steps` and `hooks`, which it may not declare, replace the copied values. A global hook filtered to the inherited workflow also runs for this one. Chains are allowed; a cycle or unknown name is an error. |
 | `recommended_next_workflow` | workflow name or null | no | Offered to the operator when a run completes: the page asks through the agent's choice menu and shows the `start` command for the same task, to run only on confirmation. Inherited like any setting; `null` clears an inherited one. Invalid in a handoff workflow (one with a `handoff_to` transition). |
@@ -522,8 +522,9 @@ requirements with a link to `ww requirements`.
 
 `builtins` can override the model and reasoning requested by the implicit
 `init` and workflow-summary actions. `workflows` switches bundled workflows
-off by name; a same-named workflow in a YAML configuration replaces the bundled
-one. `executable` selects the command printed for the project and run by the
+off by name (`{"enabled": false}`) or lets files change in a bundled
+[readonly workflow](#readonly-workflows) (`{"readonly": {"except": [...]}}`);
+a same-named workflow in a YAML configuration replaces the bundled one. `executable` selects the command printed for the project and run by the
 `./ww` launcher. `runtime` defaults `start` when neither the command nor the
 workflow sets one. `update_check` controls update notices. `debug.collect` and
 `feedback.collect` enable the optional local run reports: a debug report
@@ -633,8 +634,9 @@ name and description; `steps` and other workflow keys remain siblings.
 
 ### Readonly workflows
 
-`readonly: true` makes a workflow that checks code and changes nothing, such
-as a review with rule verification, a code-review agent step and a test
+`readonly: true` makes a workflow that leaves the repository as it was. It may
+act outside it, such as calling a CLI or an MCP server, when a step asks. It
+suits checking code, such as a review with rule verification, a code-review agent step and a test
 command:
 
 ```yaml
@@ -653,19 +655,53 @@ workflows:
         on_failure: fix
 ```
 
+To let some files change, give the long form instead, a mapping whose only
+key is `except`, a non-empty list of globs that match as a rule's `paths` do.
+An absolute path or `..` is refused:
+
+```yaml
+    readonly:
+      except:
+        - .pytest_cache/**
+        - "**/__pycache__/**"
+```
+
+A project adds exceptions to a shipped readonly workflow in `ww.json`,
+without copying it:
+`{"workflows": {"ww-check-rules": {"readonly": {"except": [".mypy_cache/**"]}}}}`.
+ww ships no default exceptions.
+
 In a readonly run:
 
 - **Instructions.** Every page, the manager's and each worker's, says the run
-  is readonly: read files and run commands, such as tests, but create,
-  change, delete or commit nothing and switch no branch; findings go into
-  the artifact.
-- **Enforcement.** Every agent item takes a tree mark when it begins, as a
-  step with rules does (see [Running checks](#running-checks)). `complete`
-  compares it with the working tree and refuses a completion whose tree
-  changed, listing the paths added, changed or deleted. Files git ignores,
-  such as caches and coverage output, and ww's own `.ww` state do not
-  count. A commit made during the step leaves the tree unchanged and is not
-  detected; the page forbids it.
+  is readonly: change nothing in the repository, ignored files included,
+  stage and commit nothing, create or switch no branch, and act outside it
+  only when a step asks; findings go into the artifact. It lists the
+  exceptions.
+- **What is compared.** When the run starts ww takes a snapshot of the
+  repository: the content of every tracked and untracked file; the type,
+  mode, size and modification time of every ignored file, never its content;
+  and the git state: `HEAD`, the current branch, local branches, tags, the
+  stash, the index, `.git/config` and the hooks. Not compared:
+  remote-tracking refs (a `git fetch` changes nothing), branches checked out
+  in another worktree, nested repositories and worktrees inside the project,
+  and ww's own files: `.ww/`, the rule-automation store, `ww.yaml`,
+  `ww.json` and their local variants, `ww-setup.local.yaml`, `./ww`,
+  `WW_AGENT_INSTRUCTIONS.md`, ww's installed skills and the `ww/git`
+  `worktree_dir`. `except` globs, relative to the top of the repository,
+  leave out files, never git state: staging or committing an excepted file
+  still counts.
+- **When.** At the start of each agent step, at its `complete`, before and
+  after each command or handler ww runs itself, and after the rule checks.
+  The snapshot is kept under `.ww/readonly/` and only moves when nothing
+  changed, so a change made between two steps is caught too.
+- **Enforcement.** `complete` is refused with the changed paths and git
+  state. A command ww ran that changed something stops the run for the
+  operator, whatever its `on_failure` says. ww restores nothing: restore the
+  repository, then complete again or run `next --retry`. A readonly workflow
+  does not start where a snapshot cannot be taken, for instance without git.
+  A run started by an earlier version of ww keeps its old check, of tracked
+  and untracked files at `complete` only.
 - **Rule subject.** Rules, checks and judged rules alike, apply to a subject
   instead of the step's own change set:
   - the **branch**, by default: the working tree compared with the tree of
@@ -714,8 +750,8 @@ In a readonly run:
   configured. A YAML command handler is not inspected: a readonly workflow
   should not run one that writes.
 
-`workflows --json` lists `readonly` for each workflow, and so does the
-visualizer's workflow data.
+`workflows --json` lists `readonly` and `readonly_except` for each workflow,
+and so does the visualizer's workflow data.
 
 ## Direct work
 

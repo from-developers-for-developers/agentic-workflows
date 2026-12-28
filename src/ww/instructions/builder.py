@@ -109,11 +109,11 @@ from .policy import (
 )
 from .text import (
     NO_SUBAGENTS,
-    READONLY,
     ContainerArtifact,
     _stage,
     _with_artifact_dependencies,
     action_text,
+    readonly_text,
 )
 
 TaskValues = Callable[[ExecutionState, WorkflowPlan], dict[str, str]]
@@ -319,7 +319,7 @@ class InstructionBuilder:
             ),
             run_id=state.run_id,
             notices=(
-                *((READONLY,) if plan.readonly else ()),
+                *((readonly_text(plan.readonly_except),) if plan.readonly else ()),
                 *built.notices,
                 *self._configuration_notices(state),
             ),
@@ -962,6 +962,7 @@ class InstructionBuilder:
             working_directory=str(workspace) if workspace is not None else None,
             modes=item.modes,
             readonly=plan.readonly,
+            readonly_except=plan.readonly_except,
             artifacts_command=artifacts_command(state.task_id, state.run_id),
         )
 

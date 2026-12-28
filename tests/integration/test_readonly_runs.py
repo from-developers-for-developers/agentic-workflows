@@ -133,7 +133,7 @@ def _verdict(rule_id: str, verdict: str) -> str:
 def test_readonly_must_be_a_boolean_and_is_frozen_with_the_plan(
     tmp_path: Path,
 ) -> None:
-    with pytest.raises(ConfigurationError, match="readonly must be true or false"):
+    with pytest.raises(ConfigurationError, match="readonly must be true, false"):
         parse_yaml_text(
             "workflows:\n  - name: r\n    readonly: yes please\n    steps: []\n",
             tmp_path / "ww.yaml",
@@ -162,7 +162,7 @@ def test_a_completion_that_changed_a_file_is_refused(tmp_path: Path) -> None:
     (root / "old.md").write_text("changed\n", encoding="utf-8")
     (root / "new.txt").write_text("new\n", encoding="utf-8")
 
-    with pytest.raises(StateError, match="readonly.*new.txt, old.md"):
+    with pytest.raises(StateError, match="readonly.*file new.txt, file old.md"):
         service.complete("R-1", artifact="Reviewed.", summary_for_next="Done.")
 
     _git("checkout", "--", "old.md", cwd=root)

@@ -128,6 +128,7 @@ def _workflow_header(
         "runtime": workflow.runtime,
         "manual": workflow.manual,
         "readonly": workflow.readonly,
+        "readonly_except": list(workflow.readonly_except),
         "modes": list(workflow.modes),
         "recommended_next": workflow.recommended_next_workflow,
         "source": provenance.source if provenance else None,

@@ -11,7 +11,7 @@ goes through ww; answer it directly, without these steps and without a task,
 even where ww is used by default. When a read-only conversation turns into a
 change, start from step 1 then. The exception is a `readonly` workflow, such
 as `ww-check-rules`, run only when the user asks ww to check code against its
-rules: in that run change, commit and switch nothing, and report every
+rules: in that run change, stage, commit and switch nothing, and report every
 failure as a finding; ww repairs nothing there. To apply named rule groups
 at once, without a task, run `./ww rules run <group>...` (`--files <glob>`
 for existing code): report the failed checks, judge the rules it lists for

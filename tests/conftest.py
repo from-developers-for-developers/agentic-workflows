@@ -42,6 +42,8 @@ def isolated_git_configuration(
     with patch.dict(os.environ, environment):
         for name in INHERITED_GIT_VARIABLES:
             os.environ.pop(name, None)
+        # A sandbox sets the side; tests that mean one set it themselves.
+        os.environ.pop("WW_SIDE", None)
         yield
 
 
