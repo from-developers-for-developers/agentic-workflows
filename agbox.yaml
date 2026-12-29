@@ -1,9 +1,11 @@
-# agbox: what the agent's sandbox gets. Only this folder is mounted into it.
-# Shared: commit it. Your own settings (agent.login, auth, git) and plain
-# Docker Compose additions (under `compose:`, e.g. a higher mem_limit) go in
-# agbox.local.yaml, kept out of git. Compose settings there that take a
-# protection away (privileged, cap_add, the Docker socket, …) are named when
-# you approve them.
+# agbox: what the agent's sandbox gets. The agent works in a clone of this
+# folder's git repository, its own, in a Docker volume: your commits go in at
+# each start (`agbox push` during a session), its commits come out as
+# agbox/<branch> branches with `agbox pull`, or through its pushes. Nothing
+# else it writes reaches this folder.
+# Shared: commit it. Your own settings (auth, git, your MCP servers and
+# variables) and this machine's (the sandbox's memory, folders it may read)
+# go in agbox.local.yaml, kept out of git.
 # Every change to these files is shown to you before the next start.
 
 agent:
@@ -19,7 +21,11 @@ agent:
   #       model: opus
   #       permissions:
   #         deny: ["Bash(git push:*)"]   # never push
-  settings: {}
+  settings:
+    claude:
+      model: claude-opus-5-6
+      permissions:
+        defaultMode: bypassPermissions
 
   # MCP servers, per agent, in the agent's own format (for Claude, the
   # entries of a .mcp.json). Once an agent is listed here these are its only
@@ -36,12 +42,28 @@ agent:
   #       browser: {command: npx, args: ["@playwright/mcp@latest"]}
   mcp: {}
 
+  # Environment variables for the agent (texts: quote a number), set in its
+  # managed settings: the agent and what it runs get them, the sandbox's
+  # set-up and proxy don't. The agent reads them: put no secret in one. Names
+  # agbox sets or that steer the proxy, git, credentials or how programs load
+  # code (AGBOX_*, *_PROXY, ANTHROPIC_*, CLAUDE_*, GIT_*, SSH_*, LD_*,
+  # PYTHON*, OPENSSL_*, NODE_OPTIONS, PATH, HOME, ...) are refused.
+  # agbox.local.yaml can add yours, or change one by its name. E.g.:
+  #   env:
+  #     APP_ENV: testing
+  env: {}
+
   # At the first start the agent checks the sandbox has what this project
   # needs and proposes what to add (tools, image, services, domains): agbox
   # shows it when the session ends and applies it only if you agree. After
   # a change here it checks what the change affects. `/agbox-setup` in the
   # agent proposes a fix whenever something is missing.
   self_analysis: true
+
+  # At a start, at most once a day, look for a newer version of the agent's
+  # CLI and rebuild the image with it. false: keep the version the image
+  # has; `agbox upgrade` gets the latest when you want it.
+  upgrade: true
 
 sandbox:
   # Base image. Empty: a small Debian image with the agent's CLI. Or:
@@ -53,7 +75,8 @@ sandbox:
   # Shell commands run as root while the image is built. The image is rebuilt
   # by itself when these, `image` or the base image change.
   install:
-    - apt-get update && apt-get install -y python3-venv python3-pip  # python3 -m venv fails (no ensurepip) and pip is missing; the project installs with pip install -e '.[dev]' (ruff, mypy, pytest)
+    - apt-get update && apt-get install -y python3-venv python3-pip  # scripts/test creates .venv and installs ruff, mypy and pytest in it; the image has no ensurepip or pip
+    - python3 -m venv /opt/ww && /opt/ww/bin/pip install "ww-agentic-workflows==${WW_VERSION:?}" && ln -sf /opt/ww/bin/ww-agentic-workflows /usr/local/bin/ww-agentic-workflows  # ./ww needs ww-agentic-workflows, at your machine's version; add WW_VERSION to sandbox.host_values first, or the build stops here
 
   # Values read on this machine at every start, usable in `install` as $NAME;
   # the image is rebuilt when one changes, e.g. to match a tool's version:
@@ -61,28 +84,35 @@ sandbox:
   #     NODE_VERSION: node --version
   # The commands run in ~/.config/agbox, not here: don't make them read or run
   # files from this folder, which the agent can change.
-  host_values: {}
+  host_values:
+    WW_VERSION: ww-agentic-workflows --version | cut -d' ' -f2
 
   # This folder's compose services the agent may reach by name (e.g. mysql),
   # over a private network. Each one listed becomes part of what the agent
   # can use: it should hold nothing hidden from the agent.
   services: []
 
-  # Or join a whole Docker network (all its containers).
-  network:
-
-  # What the agent works in:
-  #   shared: this folder itself, mounted (edits show here as they happen).
-  #   isolated: a clone of this repository of its own, in a Docker volume;
-  #     nothing it writes reaches this folder. Your commits go in at each
-  #     start (`agbox sync` during a session), its commits come out as
-  #     agbox/<branch> branches with `agbox fetch`, or through its pushes.
-  workspace: shared
-
-  # With an isolated workspace: files and folders of this folder git doesn't
-  # hold (a local config, test data) copied into the clone at each start and
-  # with `agbox sync files`; never a hidden one (`replace` shows a stand-in).
+  # Files and folders of this folder git doesn't hold (a local config, test
+  # data) copied into the clone at each start and with `agbox push`;
+  # never a hidden one (`replace` shows a stand-in). `agbox pull` shows what
+  # the agent changed in them and asks before storing it here.
   copy: []
+
+  # Other projects this sandbox holds too, each a clone of its own
+  # repository at its own path, with every protection this one gets; their
+  # branches come out as described in documentation/projects.md. Their own
+  # agbox.yaml, if any, adds its hidden, replace and copy, and the auth and
+  # git.access of its remotes; nothing else of it is used. Their compose
+  # services the sandbox reaches as NAME-SERVICE, or by the names you give.
+  # Beside this folder when it is a repository; inside it (./billing) when
+  # it is a folder of repositories, which is then not cloned itself.
+  # `agbox add-project PATH` adds one. E.g.:
+  #   projects:
+  #     - path: ../billing
+  #       services: [api, db]        # billing-api, billing-db
+  #     - path: ../auth
+  #       services: {web: auth-web}
+  projects: []
 
 security:
   # Where the sandbox may connect on the internet:
@@ -93,17 +123,23 @@ security:
   #   open: the whole internet.
   outbound: strict
 
-  # Let the sandbox reach this machine (host.docker.internal, published
-  # ports) and the local network.
-  host_access: false
+  # TCP ports of this machine the sandbox may reach, at host.docker.internal
+  # (e.g. a database you run here, not in a compose service): those alone.
+  # The rest of this machine and the local network stay closed. E.g.:
+  #   host_ports: [5432, 6379]
+  host_ports: []
 
-  # Hidden from the agent: matching files and folders look empty. Without "/"
-  # a pattern matches at any depth; with "/" from this folder; a trailing "/"
-  # matches folders only. On macOS patterns ignore case, and a hidden file
-  # with a long name (e.g. .env.production) stops the start: put it in a
-  # hidden folder.
+  # Hidden from the agent: matching files and folders of the clone look
+  # empty, and `copy` leaves them out. Without "/" a pattern matches at any
+  # depth; with "/" from this folder; a trailing "/" matches folders only.
+  # Letter case counts, as on the clone's disk. Only paths are covered: a
+  # file ever committed is in the clone's history.
   hidden:
     - .env
+    - "*.key"
+    - id_rsa
+    - id_ed25519
+    - secrets/
 
   # Shown to the agent in place of the real file (read-only), e.g. a .env
   # with local values only:
