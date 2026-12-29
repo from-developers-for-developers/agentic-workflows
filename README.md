@@ -263,8 +263,9 @@ usual way, and it runs ww for you:
 > Implement retry handling in the upload client. Use ww.
 
 `init` has already given the agent everything it needs to act on that:
-`WW_AGENT_INSTRUCTIONS.md` tells it to run `./ww discover` once, right before
-its first file change (never for questions or reviews), and tells a worker
+`WW_AGENT_INSTRUCTIONS.md` tells it to analyse the request briefly (your prompt,
+or the ticket it names) and then run `./ww discover` once, right before its
+first file change (never for questions or reviews), and tells a worker
 subagent to follow only the page its command prints; the installed `ww` skill
 lets you name the tool explicitly. From there the agent starts at
 `./ww discover`, which tells it whether to use ww in this project

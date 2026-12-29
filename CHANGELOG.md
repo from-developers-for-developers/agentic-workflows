@@ -8,6 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2026-12-28
 
+- Changed: the agent instructions and the `ww` skill have the agent analyse the request briefly, whether a prompt or a ticket it names, before it runs `ww discover`. `c2c0523`
 - Changed: `readonly` workflows now fail a run that changes anything, ignored files and git state included, and need git; list paths that may change under `readonly.except` (in `ww.json` for a shipped workflow). `1746566` The project root and every configured project's repository are compared.
 
 ## 2026-12-18
