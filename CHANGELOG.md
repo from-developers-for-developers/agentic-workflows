@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2026-12-30
+
+- Fixed: an `assess` nested in another assessment's outcome now pauses for its own outcome, and only the chosen branch runs; before, `next` ran its branches one after the other without asking. `7342bc7`
+
 ## 2026-12-28
 
 - Changed: the agent instructions and the `ww` skill have the agent analyse the request briefly, whether a prompt or a ticket it names, before it runs `ww discover`. `c2c0523`

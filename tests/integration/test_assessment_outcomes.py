@@ -605,3 +605,196 @@ def test_a_manager_choosing_the_agent_outcome_does_not_run_the_automatic_one(
 def _plan_and_records(service: WorkflowService):  # noqa: ANN202
     state, snapshot = service.load("TASK-1")
     return snapshot.plan.items, state.item_executions
+
+
+NESTED = """workflows:
+  - name: task
+    steps:
+      - assess:
+          question: How big is it?
+          outcomes:
+            large:
+              steps:
+                - analysis: ~
+                  steps:
+                    - assess:
+                        question: Is the analysis ready?
+                        positive:
+                          steps:
+                            - build: Build it.
+                        negative:
+                          steps:
+                            - rethink: Rethink it.
+                - wrap: Wrap it up.
+            small:
+              steps:
+                - quick: Do it quickly.
+      - tests: Run the tests.
+"""
+
+
+def _nested(tmp_path: Path, workflows: str) -> WorkflowService:
+    """A run waiting for the outcome of its outer assessment."""
+    (tmp_path / "ww.yaml").write_text(workflows, encoding="utf-8")
+    service = WorkflowService(Storage(tmp_path))
+    start_after_init(service, "task", "TASK-1", agent="codex")
+    assert service.next("TASK-1").item_name == "assess"
+    _done(service)
+    return service
+
+
+def _done(service: WorkflowService) -> None:
+    service.complete("TASK-1", artifact="Done.", summary_for_next="Go on.")
+
+
+def _steps_run(service: WorkflowService, page: Instruction) -> list[str]:
+    """Complete every step from ``page`` until the tests; return their names."""
+    names = []
+    while page.item_name != "tests":
+        assert page.item_name is not None
+        names.append(page.item_name)
+        _done(service)
+        page = service.next("TASK-1")
+    return names
+
+
+@pytest.mark.parametrize(
+    ("outcome", "expected"),
+    [
+        ("positive", ["build", "wrap"]),
+        ("negative", ["rethink", "wrap"]),
+        ("mixed", ["wrap"]),
+    ],
+)
+def test_a_nested_assessment_waits_for_its_own_outcome(
+    tmp_path: Path, outcome: str, expected: list[str]
+) -> None:
+    service = _nested(tmp_path, NESTED)
+    inner = service.next("TASK-1", outcome="large")
+    assert inner.item_name == "assess"
+    _done(service)
+
+    waiting = service.instruction("TASK-1")
+    assert waiting.choosing_outcome_of == "assess"
+    page = md.render_instruction(waiting)
+    assert "--outcome positive" in page
+    assert "--outcome negative" in page
+    assert "--outcome large" not in page
+    # A plain next runs nothing: it asks again.
+    assert service.next("TASK-1").choosing_outcome_of == "assess"
+
+    assert _steps_run(service, service.next("TASK-1", outcome=outcome)) == expected
+
+
+@pytest.mark.parametrize(("outcome", "expected"), [("small", ["quick"]), ("mixed", [])])
+def test_an_outer_outcome_skips_the_assessment_nested_in_another(
+    tmp_path: Path, outcome: str, expected: list[str]
+) -> None:
+    service = _nested(tmp_path, NESTED)
+
+    assert _steps_run(service, service.next("TASK-1", outcome=outcome)) == expected
+    skipped = {
+        item.name
+        for item, record in zip(*_plan_and_records(service), strict=True)
+        if (record.result or "").startswith("skipped: assessment selected")
+    }
+    assert {"build", "rethink", "wrap"} <= skipped
+
+
+def test_a_nested_assessment_ending_its_outcome_passes_over_the_others(
+    tmp_path: Path,
+) -> None:
+    service = _nested(
+        tmp_path, NESTED.replace("                - wrap: Wrap it up.\n", "")
+    )
+    service.next("TASK-1", outcome="large")
+    _done(service)
+
+    page = md.render_instruction(service.instruction("TASK-1"))
+    assert "quick" not in page
+    assert service.next("TASK-1", outcome="mixed").item_name == "tests"
+
+
+@pytest.mark.parametrize("after", ["                - wrap: Wrap it up.\n", ""])
+def test_a_short_nested_assessment_waits_for_its_outcome(
+    tmp_path: Path, after: str
+) -> None:
+    head, rest = NESTED.split("                - analysis: ~\n")
+    tail = rest.split("                - wrap: Wrap it up.\n")[1]
+    service = _nested(
+        tmp_path, f"{head}                - assess: Is it worth doing?\n{after}{tail}"
+    )
+    service.next("TASK-1", outcome="large")
+    _done(service)
+
+    waiting = service.next("TASK-1")
+    assert waiting.choosing_outcome_of == "assess"
+    assert "quick" not in md.render_instruction(waiting)
+    assert service.next("TASK-1", outcome="positive").item_name == (
+        "wrap" if after else "tests"
+    )
+
+
+def test_an_assessment_attached_inside_an_outcome_waits_for_its_outcome(
+    tmp_path: Path,
+) -> None:
+    service = _nested(
+        tmp_path,
+        """workflows:
+  - name: task
+    steps:
+      - assess:
+          question: How big is it?
+          positive:
+            steps:
+              - review: Review it.
+                assess:
+                  question: Are there issues?
+                  repeat_until: negative
+                  positive:
+                    steps:
+                      - fix: Fix them.
+          negative:
+            steps:
+              - quick: Do it quickly.
+      - tests: Run the tests.
+""",
+    )
+    assert service.next("TASK-1", outcome="positive").item_name == "review"
+    _done(service)
+    assert service.next("TASK-1").choosing_outcome_of == "review"
+
+    assert service.next("TASK-1", outcome="positive").item_name == "fix"
+    _done(service)
+    assert service.next("TASK-1").item_name == "review"
+    _done(service)
+    assert service.next("TASK-1", outcome="negative").item_name == "tests"
+
+
+def test_an_assessment_nested_twice_belongs_to_each_enclosing_outcome(
+    tmp_path: Path,
+) -> None:
+    service = _nested(
+        tmp_path,
+        NESTED.replace(
+            "                            - build: Build it.\n",
+            """                            - assess:
+                                question: In one go?
+                                positive:
+                                  steps:
+                                    - build: Build it.
+                                negative:
+                                  steps:
+                                    - split: Split it.
+""",
+        ),
+    )
+    service.next("TASK-1", outcome="large")
+    _done(service)
+    assert service.next("TASK-1", outcome="positive").item_name == "assess"
+    _done(service)
+    assert service.next("TASK-1").choosing_outcome_of == "assess"
+    assert _steps_run(service, service.next("TASK-1", outcome="negative")) == [
+        "split",
+        "wrap",
+    ]

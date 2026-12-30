@@ -1846,6 +1846,11 @@ after it offers one `next --outcome <label>` command per outcome. An outcome
 made of an automatic command runs only after the outcome is chosen: the run
 pauses at a pending assessment and no branch executes before then.
 
+An outcome's steps may hold another assessment, of any form and depth, which
+pauses for its own outcome in the same way. An outcome that is not chosen
+skips the assessments inside it with the rest of its work, and none of them
+asks for an outcome.
+
 ### Gotos
 
 A goto sends the flow from one step to another: back to a step already run,
