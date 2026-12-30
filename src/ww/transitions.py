@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Collection
 from dataclasses import replace
 
-from ww.assessments import outcome_region, pending_assessment
+from ww.assessments import outcome_of, outcome_region, pending_assessment
 from ww.children import ChildTask
 from ww.contracts import StepStatus
 from ww.errors import StateError
@@ -1304,16 +1304,17 @@ def select_assessment_outcome(
         return replace(state, cursor=len(records), item_executions=tuple(records))
     if not pending.declared:
         return replace(state, item_executions=tuple(records))
+    step = plan.items[pending.index].step
     group = outcome_region(plan, pending.index)
     for index in group:
-        if plan.items[index].assessment_outcome != outcome:
+        if outcome_of(plan, index, step) != outcome:
             records[index] = replace(
                 records[index], status="completed", completed_at=now(), result=skipped
             )
     # An undeclared standard outcome has no work of its own: continue after
     # every outcome's work, if any outcome has some.
     selected = next(
-        (index for index in group if plan.items[index].assessment_outcome == outcome),
+        (index for index in group if outcome_of(plan, index, step) == outcome),
         max(group) + 1 if group else state.cursor,
     )
     return replace(state, cursor=selected, item_executions=tuple(records))

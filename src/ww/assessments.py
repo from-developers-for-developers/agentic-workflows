@@ -60,13 +60,12 @@ def assessment_outcomes(
     """What each answer to the assessment at ``index`` does."""
     item = plan.items[index]
     if not item.assessment_outcomes:
-        following = plan.items[index + 1].name if index + 1 < len(plan.items) else None
         return (
-            AssessmentOutcome("positive", first_step=following),
+            AssessmentOutcome("positive", first_step=_following(plan, index, index)),
             AssessmentOutcome("negative", stops=True),
         )
     region = outcome_region(plan, index)
-    after = max(region, default=index) + 1
+    following = _following(plan, index, max(region, default=index))
     declared = tuple(
         AssessmentOutcome(
             label,
@@ -83,7 +82,7 @@ def assessment_outcomes(
                 (
                     plan.items[position].name
                     for position in region
-                    if plan.items[position].assessment_outcome == label
+                    if outcome_of(plan, position, item.step) == label
                 ),
                 None,
             ),
@@ -93,7 +92,7 @@ def assessment_outcomes(
     implied = tuple(
         AssessmentOutcome(
             label,
-            first_step=plan.items[after].name if after < len(plan.items) else None,
+            first_step=following,
             declared=False,
         )
         for label in STANDARD_OUTCOMES
@@ -103,13 +102,81 @@ def assessment_outcomes(
 
 
 def outcome_region(plan: WorkflowPlan, index: int) -> tuple[int, ...]:
-    """The plan positions of every declared outcome's work, in order."""
+    """The plan positions of every declared outcome's work, in order.
+
+    The work of an assessment nested in an outcome is part of that outcome.
+    """
     step = plan.items[index].step
     return tuple(
         position
-        for position, candidate in enumerate(plan.items)
-        if _assessment_parent(candidate) == step
+        for position in range(len(plan.items))
+        if outcome_of(plan, position, step) is not None
     )
+
+
+def outcome_of(plan: WorkflowPlan, position: int, assessment: str) -> str | None:
+    """The outcome of ``assessment`` the item at ``position`` works for, if any."""
+    return dict(_enclosing(plan, position)).get(assessment)
+
+
+def _enclosing(plan: WorkflowPlan, position: int) -> tuple[tuple[str, str | None], ...]:
+    """Each assessment the item is an outcome's work of, innermost first."""
+    found: list[tuple[str, str | None]] = []
+    item: PlanItem | None = plan.items[position]
+    while item is not None:
+        parent = _assessment_parent(item)
+        if parent is None:
+            break
+        found.append((parent, item.assessment_outcome))
+        owner = _assessment_index(plan, parent)
+        item = plan.items[owner] if owner is not None else None
+    return tuple(found)
+
+
+def _assessment_index(plan: WorkflowPlan, step: str) -> int | None:
+    return next(
+        (
+            index
+            for index, candidate in enumerate(plan.items)
+            if candidate.step == step and candidate.assessment_question is not None
+        ),
+        None,
+    )
+
+
+def _following(plan: WorkflowPlan, index: int, last: int) -> str | None:
+    """The step after ``last`` once the assessment at ``index`` is done.
+
+    Inside another assessment's outcome, that assessment's other outcomes do
+    not run, so their work is passed over.
+    """
+    chosen = dict(_enclosing(plan, index))
+    return next(
+        (
+            plan.items[position].name
+            for position in range(last + 1, len(plan.items))
+            if all(
+                chosen.get(step, label) == label
+                for step, label in _enclosing(plan, position)
+            )
+        ),
+        None,
+    )
+
+
+def _last_run(state: ExecutionState, plan: WorkflowPlan) -> int | None:
+    """The position before the cursor, past the work of outcomes not chosen."""
+    for position in range(state.cursor - 1, -1, -1):
+        for step, label in _enclosing(plan, position):
+            owner = _assessment_index(plan, step)
+            if (
+                owner is not None
+                and state.item_executions[owner].assessment_outcome != label
+            ):
+                break
+        else:
+            return position
+    return None
 
 
 def pending_assessment(
@@ -133,28 +200,21 @@ def pending_assessment(
             for index, candidate in enumerate(plan.items)
             if _assessment_parent(candidate) == parent
         ]
-        if state.cursor != min(group):
-            return None
-        index = next(
-            (
-                index
-                for index, candidate in enumerate(plan.items)
-                if candidate.step == parent
-                and candidate.assessment_question is not None
-            ),
-            None,
-        )
-        if index is None:
-            raise StateError(f"assessment outcome has no parent assessment: {parent}")
-        return _unanswered(state, plan, index, declared=True)
-    previous = plan.items[state.cursor - 1]
-    if previous.assessment_question is None:
+        if state.cursor == min(group):
+            index = _assessment_index(plan, parent)
+            if index is None:
+                raise StateError(
+                    f"assessment outcome has no parent assessment: {parent}"
+                )
+            return _unanswered(state, plan, index, declared=True)
+    last = _last_run(state, plan)
+    if last is None or plan.items[last].assessment_question is None:
         return None
-    if not previous.assessment_outcomes:
-        return _unanswered(state, plan, state.cursor - 1, declared=False)
-    if not outcome_region(plan, state.cursor - 1):
+    if not plan.items[last].assessment_outcomes:
+        return _unanswered(state, plan, last, declared=False)
+    if not outcome_region(plan, last):
         # Every declared outcome goes to a step: none has work of its own.
-        return _unanswered(state, plan, state.cursor - 1, declared=True)
+        return _unanswered(state, plan, last, declared=True)
     return None
 
 

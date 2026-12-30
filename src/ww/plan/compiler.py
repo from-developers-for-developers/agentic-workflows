@@ -2125,7 +2125,13 @@ def _merge_annotations(
 
 
 def _with_annotations(item: PlanItem, annotations: ItemAnnotations) -> PlanItem:
-    """``item`` with the assessment annotations of its scoped region."""
+    """``item`` with the assessment annotations of its scoped region.
+
+    An item of an assessment nested in the region keeps its own: it belongs to
+    that assessment's outcome, and through it to the region's.
+    """
+    if item.assessment_parent is not None:
+        return item
     return replace(
         item,
         assessment_parent=annotations.assessment_parent,
