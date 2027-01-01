@@ -8,9 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2027-01-01
 
-- Added: `ww usage`, `ww debug`, `ww workflow-feedback` and `ww documents` also show other sides' records, labelled and read-only, and `ww usage` adds a total per side and for all sides.
-- Added: with peers configured, ww keeps a checksum of every task file it acts on in the user's configuration directory and stops, before running anything, when one was changed outside ww; viewing commands warn, and `ww peer trust <task>` accepts the task as it is.
-- Changed: a task another side owns is refused with its owner and what to do instead, also when it is named without its side; nothing runs any more from a store another side created, which `ww peer isolate` takes over.
+- Added: with peers configured, `ww usage`, `ww debug`, `ww workflow-feedback` and `ww documents` also show other sides' records, read-only; ww refuses to act on another side's task or store, naming the owner, and on task state changed outside ww until `ww peer trust` accepts it. `589f494`
 
 ## 2026-12-30
 
