@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ww.errors import ConfigurationError
 from ww.locking import FileLocks
+from ww.state_directory import state_directory
 
 
 class ExtensionStore:
@@ -31,7 +32,7 @@ class ExtensionStore:
     def __init__(self, root: Path, identifier: str) -> None:
         self.root = Path(root)
         self.identifier = identifier
-        self.directory = self.root / ".ww" / "ext" / identifier
+        self.directory = state_directory(self.root) / "ext" / identifier
         self._locks = FileLocks(root)
 
     def path(self, name: str) -> Path:

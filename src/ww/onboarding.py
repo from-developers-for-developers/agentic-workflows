@@ -26,6 +26,7 @@ from pathlib import Path
 from ww.config_files import display_path, user_directory
 from ww.errors import StateError
 from ww.locking import FileLocks
+from ww.state_directory import state_directory
 from ww.storage_adapters.base import ProjectMetadata, ProjectMetadataStorage
 from ww.workflow_config import WW_METADATA_NAMESPACE
 
@@ -82,7 +83,7 @@ class Onboarding:
 
     @property
     def project_file(self) -> Path:
-        return self.root / ".ww" / "metadata.json"
+        return state_directory(self.root) / "metadata.json"
 
     def read(self) -> OnboardingState:
         user = self._read_user()

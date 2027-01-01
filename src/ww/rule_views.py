@@ -28,6 +28,7 @@ from ww.rule_disputes import DisputeEntry
 from ww.rule_stats import STATS_FILE, RuleStats
 from ww.rule_store import RuleAutomation, describe_command
 from ww.rule_verification import selection_candidates, verification_needs
+from ww.state_directory import reference_label
 from ww.workflow_config import (
     INIT_STEP_NAME,
     HandlerDefinition,
@@ -591,7 +592,10 @@ class RuleStatsListing:
     rules: tuple[ListedRuleStats, ...]
 
     def to_dict(self) -> dict[str, object]:
-        return {"path": STATS_FILE, "rules": [rule.to_dict() for rule in self.rules]}
+        return {
+            "path": reference_label(STATS_FILE),
+            "rules": [rule.to_dict() for rule in self.rules],
+        }
 
 
 def rule_stats_listing(

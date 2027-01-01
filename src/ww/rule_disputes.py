@@ -25,6 +25,7 @@ from typing import Any
 from ww.errors import StateError
 from ww.locking import FileLocks
 from ww.migrations.data import WRITTEN_BY, current_version, header, upgrade
+from ww.state_directory import resolve_reference
 from ww.validation import expect_optional_string, expect_positive_int, expect_string
 
 DISPUTES_FILE = ".ww/rule-disputes.json"
@@ -100,7 +101,7 @@ class DisputeLog:
     """
 
     def __init__(self, root: Path) -> None:
-        self.path = Path(root) / DISPUTES_FILE
+        self.path = resolve_reference(Path(root), DISPUTES_FILE)
         self.locks = FileLocks(Path(root))
 
     def load(self) -> tuple[DisputeEntry, ...]:

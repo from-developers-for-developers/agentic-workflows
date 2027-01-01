@@ -41,6 +41,7 @@ from ww.rule_checks import item_reports
 from ww.rule_verification import recorded_verdicts
 from ww.service import WorkflowService
 from ww.sides import Peer, configured_peers, split_peer_reference
+from ww.state_directory import resolve_reference, state_reference
 from ww.storage_adapters.base import TaskStorageAdapter
 from ww.storage_adapters.task_document import (
     TASK_STATE_FORMAT,
@@ -687,7 +688,7 @@ def _step_artifacts(
     """
     steps = directory / RUNS_DIRECTORY / run_id / STEPS_DIRECTORY
     return [
-        (path.as_posix(), (steps / path).relative_to(project.storage.root).as_posix())
+        (path.as_posix(), state_reference(project.storage.root, steps / path))
         for path in step_artifacts(directory, run_id)
     ]
 
@@ -748,7 +749,7 @@ def artifact_text(project: Project, task_id: str, run_id: str, reference: str) -
             raise StateError(
                 f"{reference!r} is not an artifact of {task_id} run {run_id}"
             )
-        listed[reference] = str(project.storage.root / reference)
+        listed[reference] = str(resolve_reference(project.storage.root, reference))
     return Path(listed[reference]).read_text(encoding="utf-8", errors="replace")
 
 

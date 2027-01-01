@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 import yaml
 
 from ww.config_files import RULE_AUTOMATION_FILE, SETTINGS_FILE, WORKFLOWS_FILE
+from ww.state_directory import state_directory
 
 # The files a scan starts from; everything else is found through them.
 ENTRY_FILES = (WORKFLOWS_FILE, SETTINGS_FILE, RULE_AUTOMATION_FILE)
@@ -56,7 +57,7 @@ _LISTED_KEYS = ("files", "config")
 # What a snapshot keeps of its scan, inside it.
 SNAPSHOT_RECORD = ".ww-reached-files.json"
 # What the checkout's scan is kept in, under its ``.ww``.
-CHECKOUT_RECORD = Path(".ww") / "reached-files.json"
+CHECKOUT_RECORD = "reached-files.json"
 _RECORD_VERSION = 1
 
 if TYPE_CHECKING:
@@ -300,7 +301,7 @@ def checkout_missing(directory: Path) -> tuple[Reach, ...]:
     The scan is kept in ``.ww`` with every path it looked at; while each
     still ``stat``\\ s the same, the kept result is returned unread.
     """
-    record = directory / CHECKOUT_RECORD
+    record = state_directory(directory) / CHECKOUT_RECORD
     kept = _read_record(record)
     if kept is not None and kept.get("directory") == str(directory):
         paths = kept.get("paths")

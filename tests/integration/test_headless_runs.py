@@ -1046,3 +1046,24 @@ def test_a_record_that_is_a_pipe_or_a_link_is_not_read(tmp_path: Path) -> None:
 
     assert read_record(pipe) is None
     assert read_record(link) is None
+
+
+def test_a_headless_worker_records_into_a_moved_state_folder(
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The agent's own ww, started elsewhere, finds the folder, and its
+    sandbox lets it write there."""
+    monkeypatch.setenv("WW_STATE_DIR", "shared/state")
+    _start(project, capsys)
+    code, page = _ww(project, capsys, "next", "TASK-1", "--role", "manager")
+    assert code == 0, page
+
+    code, page = _ww(project, capsys, "wait", "TASK-1")
+
+    assert code == 0, page
+    assert "perform `fix`" in page
+    (launch,) = _launches(project)
+    argv = launch["argv"]
+    assert isinstance(argv, list)
+    assert any(str(project / "shared/state") in each for each in argv)
+    assert not (project / ".ww").exists()

@@ -29,6 +29,7 @@ from ww.config_files import (
 )
 from ww.config_writes import atomic_write
 from ww.errors import StateError
+from ww.state_directory import state_directory
 
 _WW_FILES = frozenset(
     {
@@ -285,7 +286,7 @@ def _unavailable(workdir: Path, reason: str) -> StateError:
 
 def baseline_path(root: Path, task_id: str, run_id: str) -> Path:
     """Where ww keeps the snapshot a readonly run is compared with."""
-    return root / ".ww" / "readonly" / task_id / f"{run_id}.json"
+    return state_directory(root) / "readonly" / task_id / f"{run_id}.json"
 
 
 def write_baselines(path: Path, snapshots: dict[str, Snapshot]) -> None:

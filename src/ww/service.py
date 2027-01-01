@@ -250,6 +250,7 @@ from ww.run_reports import (
     workflow_shape,
 )
 from ww.runtimes import requested_setting, runtime_instruction
+from ww.state_directory import resolve_reference
 from ww.storage import Storage
 from ww.storage_adapters import (
     CommandOutputAddress,
@@ -3135,7 +3136,7 @@ class WorkflowService:
             task_id=task_id,
             step=item.step,
             branch=branch,
-            artifact=str((self.storage.root / reference).resolve()),
+            artifact=str(resolve_reference(self.storage.root, reference).resolve()),
             recorded=tuple(name for name, _ in record.branch_artifacts),
             missing=missing_branches(item, record),
         )
@@ -4087,7 +4088,7 @@ class WorkflowService:
                     "step": f"{item.step}/{name}",
                     "branch": name,
                     "artifact": reference,
-                    "path": str(self.storage.root / reference),
+                    "path": str(resolve_reference(self.storage.root, reference)),
                 }
                 for name, reference in record.branch_artifacts
             )
@@ -4096,7 +4097,7 @@ class WorkflowService:
             artifact = {
                 "step": item.step,
                 "artifact": record.artifact,
-                "path": str(self.storage.root / record.artifact),
+                "path": str(resolve_reference(self.storage.root, record.artifact)),
             }
             if item.phase != "step":
                 artifact["hook"] = item.name
@@ -4117,7 +4118,9 @@ class WorkflowService:
                         {
                             "step": recorded.step,
                             "repair_artifact": repair_reference,
-                            "path": str(self.storage.root / repair_reference),
+                            "path": str(
+                                resolve_reference(self.storage.root, repair_reference)
+                            ),
                         }
                     )
             for command in record.commands:
@@ -4131,7 +4134,9 @@ class WorkflowService:
                         {
                             "step": recorded.step,
                             "command_output": command_reference,
-                            "path": str(self.storage.root / command_reference),
+                            "path": str(
+                                resolve_reference(self.storage.root, command_reference)
+                            ),
                             "stream": stream,
                             "operation_id": command.operation_id or "unknown",
                             "attempt": str(command.attempts),
@@ -4151,7 +4156,11 @@ class WorkflowService:
                             {
                                 "step": recorded.step,
                                 "command_output": check_reference,
-                                "path": str(self.storage.root / check_reference),
+                                "path": str(
+                                    resolve_reference(
+                                        self.storage.root, check_reference
+                                    )
+                                ),
                                 "stream": stream,
                                 "check": result.id,
                                 "attempt": str(report.attempt),
@@ -5807,7 +5816,10 @@ class WorkflowService:
                 directory,
                 others,
                 plan.readonly_except,
-                tuple(base / name for base, name in worktrees if name),
+                (
+                    self.storage.runtime_path,
+                    *(base / name for base, name in worktrees if name),
+                ),
             )
             for repository, directory in directories.items()
         }

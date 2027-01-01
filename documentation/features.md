@@ -1893,6 +1893,47 @@ of that ID or codename. Each side can read the other: in the sandbox, `ww
 peer add host <path>` names the host's store, mounted there read-only, and
 the host's tasks are then view-only in the sandbox.
 
+### Where ww keeps its state
+
+ww keeps its state in `.ww` in the project root. Set `WW_STATE_DIR` to keep
+it in another folder, relative to the project root or absolute; `~` is your
+home. Use it when a sandbox should write its state into a folder that is
+copied to the host. In the sandbox's environment:
+
+```console
+WW_SIDE=sandbox
+WW_STATE_DIR=.agbox/shared/.ww
+```
+
+On the host, which keeps its own `.ww`, once:
+
+```console
+$ ./ww peer add sandbox .agbox/shared/.ww
+$ ./ww tasks
+```
+
+- It is a setting of one side, so only the environment can hold it: a
+  committed file would move the state of every side. Everything ww starts
+  from a command, such as a worker, a hook or a nested ww, inherits it.
+- Each project, and every worktree of it, uses a relative folder in its own
+  primary checkout. Don't set an absolute one for several projects: they
+  would share one store.
+- Everything ww writes under `.ww` moves. What the project commits there,
+  `.ww/project.md` and the feature maps in `.ww/features`, stays in the
+  repository.
+- Git never lists the folder: ww writes a `.gitignore` into it that ignores
+  everything there. If the project tracks files in it anyway, ww warns.
+- ww refuses the project root, a folder that holds it, anything in `.git`, a
+  file, a folder with other files in it, and a configured peer's store.
+- Nothing is moved for you. When `.ww` already holds tasks, ww says once that
+  they stay there unread. To take the state along, move the whole folder while
+  no ww command runs.
+
+Names such as `.ww/tasks/...` in artifact references, and `.ww/...` in this
+guide, mean the folder configured here.
+
+### What another side's store allows
+
 A store another side created is never run from either: when `.ww/side.json`
 names another side than this one, the commands that run handlers, hooks,
 checks or agents stop, and the viewing ones still work. `ww peer isolate`

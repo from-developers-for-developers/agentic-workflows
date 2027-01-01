@@ -247,7 +247,7 @@ class HeadlessRuns:
         self.config = config
         self.registry = registry
         self.store = LaunchStore(self.root)
-        self.cache = CatalogCache(self.root / ".ww" / "agents" / "catalogs")
+        self.cache = CatalogCache(storage.runtime_path / "agents" / "catalogs")
         self.environ = os.environ if environ is None else environ
 
     # -- the manager's page ------------------------------------------------
@@ -364,7 +364,7 @@ class HeadlessRuns:
         settings = self.config.headless_settings(agent.name)
         workspace = Path(instruction.working_directory or self.root)
         writable = [
-            self.root / ".ww",
+            self.storage.runtime_path,
             *self.storage.task_persistence.outside_directories(),
             *_commit_directories(workspace),
         ]
@@ -538,7 +538,7 @@ class HeadlessRuns:
     def _launching(self) -> Iterator[None]:
         """Hold the project's launch lock: one check-then-launch at a time, so
         no step is launched twice and no agent past its ``max_parallel``."""
-        path = self.root / ".ww" / "agents" / "launch.lock"
+        path = self.storage.runtime_path / "agents" / "launch.lock"
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
         try:

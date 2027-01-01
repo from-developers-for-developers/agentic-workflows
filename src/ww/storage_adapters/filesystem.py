@@ -21,6 +21,7 @@ from ww.items import WorkItem
 from ww.locking import FileLocks
 from ww.migrations.data import FORMATS, WRITTEN_BY
 from ww.migrations.removals import RemovedConstructError
+from ww.state_directory import resolve_reference, state_directory, state_reference
 from ww.state_seals import StateSeals
 from ww.storage_adapters.base import (
     ArtifactAddress,
@@ -81,7 +82,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
     def __init__(self, root: Path) -> None:
         super().__init__()
         self.root = root
-        self.tasks_path = root / ".ww" / "tasks"
+        self.tasks_path = state_directory(root) / "tasks"
         self.locks = FileLocks(root)
         self.seals = StateSeals(root, self.tasks_path, self.locks)
 
@@ -398,13 +399,13 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             "command-output", *address.segments()
         )
         self.locks.atomic_write(path, content)
-        return str(path.relative_to(self.root))
+        return state_reference(self.root, path)
 
     def read_command_output(self, reference: str) -> str:
         return self._read_task_file(reference, "command output")
 
     def _read_task_file(self, reference: str, kind: str) -> str:
-        path = (self.root / reference).resolve()
+        path = resolve_reference(self.root, reference).resolve()
         task_root = self.tasks_path.resolve()
         if not path.is_relative_to(task_root):
             raise StateError(f"invalid {kind} reference: {reference!r}")
@@ -615,7 +616,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             "steps", *address.segments()
         )
         self.locks.atomic_write(path, content)
-        return str(path.relative_to(self.root))
+        return state_reference(self.root, path)
 
     def _run_path(self, task_id: str, run_id: str) -> Path:
         return self.tasks_path / task_id / "runs" / run_id

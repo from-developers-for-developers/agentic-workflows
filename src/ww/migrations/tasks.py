@@ -30,9 +30,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ww.errors import WwError
+from ww.state_directory import reference_label, state_directory, state_reference
 from ww.storage_adapters.filesystem import FileTaskStorageAdapter
 
-BACKUP_DIRECTORY = Path(".ww") / "backups"
+BACKUP_NAME = "backups"
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,10 @@ def _inspect(adapter: FileTaskStorageAdapter, task_id: str) -> TaskRewrite:
     except (WwError, ValueError, OSError) as error:
         return TaskRewrite(task_id, error=str(error))
     return TaskRewrite(
-        task_id, tuple(str(path.relative_to(adapter.root)) for path in outdated)
+        task_id,
+        tuple(
+            reference_label(state_reference(adapter.root, path)) for path in outdated
+        ),
     )
 
 
@@ -127,9 +131,9 @@ def _back_up(adapter: FileTaskStorageAdapter, task_id: str, backup: Path) -> Non
 def _backup_directory(root: Path) -> Path:
     """A backup directory for this rewrite, named by the time, not yet there."""
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    directory = root / BACKUP_DIRECTORY / f"tasks-{stamp}"
+    directory = state_directory(root) / BACKUP_NAME / f"tasks-{stamp}"
     suffix = 1
     while directory.exists():
         suffix += 1
-        directory = root / BACKUP_DIRECTORY / f"tasks-{stamp}-{suffix}"
+        directory = state_directory(root) / BACKUP_NAME / f"tasks-{stamp}-{suffix}"
     return directory

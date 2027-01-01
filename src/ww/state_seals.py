@@ -38,6 +38,7 @@ from ww.config_files import user_directory
 from ww.errors import StateError
 from ww.locking import FileLocks
 from ww.sides import configured_peers
+from ww.state_directory import STATE_NAME
 
 SEALS_DIRECTORY = "state-seals"
 BASELINE_FILE = "baseline.json"
@@ -62,7 +63,12 @@ class StateSeals:
 
     @property
     def directory(self) -> Path:
-        key = hashlib.sha256(str(self.root.resolve()).encode("utf-8")).hexdigest()
+        # A moved state folder is another store, with a baseline of its own.
+        store = self.tasks_path.parent
+        name = str(self.root.resolve())
+        if store != self.root / STATE_NAME:
+            name += f"\0{store.resolve()}"
+        key = hashlib.sha256(name.encode("utf-8")).hexdigest()
         return user_directory() / SEALS_DIRECTORY / key[:16]
 
     @property

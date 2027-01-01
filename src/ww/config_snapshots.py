@@ -45,7 +45,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from ww.config_files import SETTINGS_FILE, SNAPSHOT_DIRECTORY, WORKFLOWS_FILE
+from ww.config_files import SETTINGS_FILE, SNAPSHOT_NAME, WORKFLOWS_FILE
 from ww.errors import ConfigurationError, StateError
 from ww.git_refs import branch_ref, strict_branch_error
 from ww.project_config import load_project_config
@@ -58,6 +58,7 @@ from ww.reached_files import (
     snapshot_record,
 )
 from ww.sides import configured_peers
+from ww.state_directory import state_directory
 
 GIT_EXTENSION = "ww/git"
 
@@ -118,7 +119,7 @@ class ConfigSnapshots:
 
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
-        self.directory = self.root / SNAPSHOT_DIRECTORY
+        self.directory = state_directory(self.root) / SNAPSHOT_NAME
         self._prefix: str | None | bool = False
 
     # ----- where configuration comes from -------------------------------

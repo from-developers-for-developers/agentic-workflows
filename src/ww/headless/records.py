@@ -37,6 +37,7 @@ from typing import Any, Literal
 
 from ww.agents import TokenCounts
 from ww.errors import StateError
+from ww.state_directory import state_directory
 from ww.task_ids import validate_task_id
 
 LaunchStatus = Literal[
@@ -138,7 +139,7 @@ class LaunchStore:
     """The launch records of one task's runs, under ``root/.ww/tasks``."""
 
     def __init__(self, root: Path) -> None:
-        self.tasks = root / ".ww" / "tasks"
+        self.tasks = state_directory(root) / "tasks"
 
     def directory(self, task_id: str, run_id: str) -> Path:
         validate_task_id(task_id)

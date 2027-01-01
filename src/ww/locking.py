@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ww.errors import LockError
+from ww.state_directory import state_directory
 
 TIMEOUT_VARIABLE = "WW_LOCK_TIMEOUT"
 DEFAULT_TIMEOUT_SECONDS = 30.0
@@ -58,7 +59,7 @@ class FileLocks:
 
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
-        self.directory = self.root / ".ww" / "locks"
+        self.directory = state_directory(self.root) / "locks"
 
     def lock_path(self, target: Path) -> Path:
         """Return the sidecar lock file that guards ``target``.

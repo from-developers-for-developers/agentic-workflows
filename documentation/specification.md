@@ -218,6 +218,30 @@ name resolves to `refs/heads/<name>` only, and a bare `config_ref` that names
 no local branch but another ref, such as a tag, is an error. ww/git starts a
 task branch from, and merges, the ref so resolved.
 
+### The state folder
+
+ww's state lies in `<project root>/.ww`, or in the folder the environment
+variable `WW_STATE_DIR` names: relative to the project root, or absolute, with
+`~` expanded. Empty counts as unset, and no configuration file can set it. In
+this document `.ww/...` means that folder, except for the committed files
+`.ww/project.md` and `.ww/features/`, which always lie in the project root's
+`.ww`.
+
+Every command refuses a configured folder that is the project root or holds
+it, lies in a `.git` directory, is a file or lies below one, is, holds or lies
+inside a peer's store, or has content and no sign of being a state folder
+(`side.json`, `locks/` or ww's own `.gitignore`). A command writes a
+`.gitignore` with `*` into a moved folder that has none, and warns when git
+lists files there all the same. Apart from files the project tracks there, the
+folder never counts as a change of the project, for a `readonly` run or a
+step's changed files.
+
+Artifact references are stored as `.ww/tasks/...` wherever the folder is and
+are resolved against the folder configured when they are read. When the
+default `.ww` holds tasks that a moved folder leaves unread, ww says so once
+per folder, on stderr, and changes nothing. State checksums are kept per
+folder: a moved store starts from a baseline of its own.
+
 ### Sides and peers
 
 A side is one place ww runs for a project: `host`, or the id in `WW_SIDE` (up

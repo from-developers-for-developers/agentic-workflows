@@ -54,6 +54,7 @@ from ww.config_files import (
 )
 from ww.config_writes import atomic_write
 from ww.errors import ConfigurationError
+from ww.state_directory import state_directory
 
 SIDE_VARIABLE = "WW_SIDE"
 SANDBOX_KEY = "sandbox"
@@ -280,7 +281,7 @@ def configured_peers(root: Path) -> tuple[Peer, ...]:
     raw = _local_settings(root)
     peers = parse_peers(raw.get(PEERS_KEY), LOCAL_SETTINGS_FILE)
     own = current_side()
-    store = (root / ".ww").resolve()
+    store = state_directory(root).resolve()
     for peer in peers:
         if peer.side == own:
             raise ConfigurationError(

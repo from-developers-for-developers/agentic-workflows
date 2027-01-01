@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ww.errors import StateError
 from ww.locking import FileLocks
+from ww.state_directory import state_directory
 from ww.storage_adapters.base import (
     ProjectMetadata,
     ProjectMetadataStorage,
@@ -26,7 +27,7 @@ class FileProjectMetadataStorageAdapter(ProjectMetadataStorage):
     """Store project metadata in ``.ww/metadata.json``."""
 
     def __init__(self, root: Path) -> None:
-        self.path = root / ".ww" / "metadata.json"
+        self.path = state_directory(root) / "metadata.json"
         self.locks = FileLocks(root)
 
     def lock_project_metadata(self) -> AbstractContextManager[None]:

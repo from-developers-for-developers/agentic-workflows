@@ -46,6 +46,7 @@ from ww.run_reports import (
     task_digest,
     workflow_shape,
 )
+from ww.state_directory import state_label
 from ww.variables import task_slug
 from ww.workflow_config import HandlerDefinition, ProvidedVariable
 
@@ -54,7 +55,6 @@ if TYPE_CHECKING:
     from ww.storage import Storage
 
 DIRECTORY = "debug"
-PATH = f".ww/{DIRECTORY}/"
 REPORT_SCHEMA = 1
 # The value the agent supplies: ``none``, or the report as a JSON object.
 REPORT_VARIABLE = "debug_report"
@@ -106,7 +106,7 @@ PROMPT = (
     "the host's choice tool when there is one). Only a yes writes a report: "
     "after a no, a dismissal or no answer, supply `debug_report=none`.\n"
     "- On a yes, supply `debug_report` as the JSON object described below. "
-    "ww keeps it on this machine under `.ww/debug/`; the operator hands it "
+    "ww keeps it on this machine, in its state folder; the operator hands it "
     "on themselves, if they want, with `ww debug show`.\n\n" + NO_PROJECT_DATA_RULE
 )
 
@@ -119,6 +119,11 @@ VARIABLE_DESCRIPTION = (
     "`details` (anything else that helps reproduce it). Placeholders only: "
     "never a name or text from the project."
 )
+
+
+def reports_path() -> str:
+    """The folder of the reports, as text names it."""
+    return f"{state_label()}/{DIRECTORY}/"
 
 
 def report_id(task_id: str, run_id: str) -> str:

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ww.config_files import RULE_AUTOMATION_FILE
+from ww.state_directory import moved_state_root
 
 # Directories never part of the files a rule may check, and ww's own
 # rule-automation store at the root, which verification itself writes.
@@ -154,13 +155,17 @@ def branch_base(workdir: Path, base: str | None) -> str | None:
 def all_files(workdir: Path) -> tuple[str, ...]:
     """Every file under ``workdir``, relative and sorted, for a run without git.
 
-    ``.git``, ``.ww`` and the rule-automation store are skipped. Git
+    ``.git``, ww's state folder and the rule-automation store are skipped. Git
     worktrees need git, so a directory without git has none to skip.
     """
     found: list[str] = []
     for directory, names, files in os.walk(workdir):
         relative = Path(directory).relative_to(workdir).as_posix()
-        names[:] = sorted(name for name in names if name not in _EXCLUDED)
+        names[:] = sorted(
+            name
+            for name in names
+            if name not in _EXCLUDED and moved_state_root(Path(directory, name)) is None
+        )
         found.extend(
             _join(relative, name)
             for name in files

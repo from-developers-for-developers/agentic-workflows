@@ -36,6 +36,7 @@ from ww.extensions import ExtensionRegistry
 from ww.migrations.config import ConfigMigration, Finding, write_files
 from ww.migrations.config.project import ProjectMigration, migrate_project
 from ww.migrations.tasks import TaskRewrites, outdated_tasks, rewrite_tasks
+from ww.state_directory import reference_label, state_label, state_reference
 from ww.storage import Storage
 
 
@@ -392,7 +393,7 @@ def _tasks(storage: Storage, args: argparse.Namespace) -> tuple[str, int]:
         rewrite_tasks(storage.root) if args.apply else outdated_tasks(storage.root)
     )
     backup = (
-        str(rewrites.backup.relative_to(storage.root))
+        reference_label(state_reference(storage.root, rewrites.backup))
         if rewrites.backup is not None
         else None
     )
@@ -420,7 +421,8 @@ def _tasks_text(rewrites: TaskRewrites, backup: str | None) -> str:
             f"{len(outdated)} task{'s hold' if several else ' holds'} state in "
             "an older format. ww migrate --tasks --apply rewrites "
             f"{'them' if several else 'it'}, after copying "
-            f"{'their' if several else 'its'} state to .ww/backups/:\n" + listing
+            f"{'their' if several else 'its'} state to {state_label()}/backups/:\n"
+            + listing
         )
     unreadable = rewrites.unreadable
     if unreadable:

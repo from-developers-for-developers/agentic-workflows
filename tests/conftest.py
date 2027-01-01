@@ -44,6 +44,7 @@ def isolated_git_configuration(
             os.environ.pop(name, None)
         # A sandbox sets the side; tests that mean one set it themselves.
         os.environ.pop("WW_SIDE", None)
+        os.environ.pop("WW_STATE_DIR", None)
         yield
 
 

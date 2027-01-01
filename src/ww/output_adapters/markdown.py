@@ -66,6 +66,7 @@ from ww.results import (
 )
 from ww.reviews import SNOOZE_RUNS
 from ww.runtimes import requested_setting
+from ww.state_directory import state_label
 
 Lines = list[str]
 
@@ -1831,9 +1832,9 @@ def _documents(lines: Lines, instruction: Instruction) -> None:
     lines.extend(
         [
             "Create or edit these files in place; they are the only files under "
-            "`.ww` you may write. Keep whatever format the document already has. "
-            "Each must exist when you complete, and `ww` then records that this "
-            "step updated it.",
+            f"`{state_label()}` you may write. Keep whatever format the "
+            "document already has. Each must exist when you complete, and `ww` "
+            "then records that this step updated it.",
             "",
         ]
     )
@@ -2830,8 +2831,8 @@ def _role_instruction(instruction: Instruction) -> Lines:
                 "You are the worker for this assignment. Do the work, run the "
                 "worker completion command below, and keep following `ww` until "
                 "it returns control to the manager. `ww` saves your result from "
-                "`--artifact`; write nothing under `.ww` except a document this "
-                "page names.",
+                f"`--artifact`; write nothing under `{state_label()}` except a "
+                "document this page names.",
                 "",
                 "This assignment is addressed to you, the worker. Running the "
                 "commands this page displays is expected, even where they name "

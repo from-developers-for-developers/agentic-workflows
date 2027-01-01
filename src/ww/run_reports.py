@@ -27,6 +27,7 @@ from ww.actions import DefinedAction, Prompt
 from ww.errors import StateError
 from ww.migrations.data import current_version, header, upgrade
 from ww.project_config import ProjectConfig
+from ww.state_directory import state_label
 from ww.variables import task_slug
 from ww.workflow_config import (
     FIX_RULE_VIOLATIONS,
@@ -78,7 +79,7 @@ class ReportKind:
 
     @property
     def path(self) -> str:
-        return f".ww/{self.directory}/"
+        return f"{state_label()}/{self.directory}/"
 
 
 FEEDBACK = ReportKind(
@@ -176,8 +177,8 @@ def start_notice(config: ProjectConfig) -> str | None:
     if config.debug.collect:
         parts.append(
             "that at the end of this run it will be asked whether anything about "
-            "ww itself is worth a local debug report (kept under `.ww/debug/`, "
-            "written only if they say yes)"
+            "ww itself is worth a local debug report (kept under "
+            f"`{state_label()}/debug/`, written only if they say yes)"
         )
     if config.feedback.collect:
         parts.append(

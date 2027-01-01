@@ -12,7 +12,7 @@ three levels, applied top to bottom so a lower level wins:
    kept out of version control.
 
 In a Git project the repo level is usually read from a snapshot of a commit
-under :data:`SNAPSHOT_DIRECTORY` (see :mod:`ww.config_snapshots`); the local
+under :data:`SNAPSHOT_NAME` (see :mod:`ww.config_snapshots`); the local
 level, which no commit holds, is then still read from the checkout.
 """
 
@@ -25,6 +25,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
+
+from ww.state_directory import STATE_NAME, moved_state_root
 
 FILE_STEM = "ww"
 WORKFLOWS_FILE = f"{FILE_STEM}.yaml"
@@ -42,8 +44,8 @@ RULES_IMPORT_FILE = "ww-rules.yaml"
 SETUP_IMPORT_FILE = "ww-setup.yaml"
 LOCAL_SETUP_IMPORT_FILE = "ww-setup.local.yaml"
 # Where ww keeps the read-only copies of committed configuration, one
-# directory per commit, inside the checkout's ignored ``.ww``.
-SNAPSHOT_DIRECTORY = Path(".ww") / "config"
+# directory per commit, inside the checkout's ignored state folder.
+SNAPSHOT_NAME = "config"
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # The .gitignore patterns ``init`` adds; they also cover local files a local
 # configuration imports, such as ``git.ww.local.yaml``.
@@ -176,16 +178,17 @@ def display_path(file: Path, base: Path) -> str:
 def checkout_directory(directory: Path) -> Path:
     """The checkout a configuration directory belongs to.
 
-    A snapshot of a commit, ``<root>/.ww/config/<sha>``, belongs to ``<root>``;
-    any other directory is its own checkout.
+    A snapshot of a commit, ``<root>/.ww/config/<sha>`` or the same in a
+    moved state folder, belongs to ``<root>``; any other directory is its own
+    checkout.
     """
     parent = directory.parent
-    if (
-        _COMMIT.fullmatch(directory.name)
-        and parent.name == SNAPSHOT_DIRECTORY.name
-        and parent.parent.name == SNAPSHOT_DIRECTORY.parent.name
-    ):
-        return parent.parent.parent
+    if _COMMIT.fullmatch(directory.name) and parent.name == SNAPSHOT_NAME:
+        state = parent.parent
+        if (root := moved_state_root(state)) is not None:
+            return root
+        if state.name == STATE_NAME:
+            return state.parent
     return directory
 
 

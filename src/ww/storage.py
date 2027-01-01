@@ -30,6 +30,7 @@ from ww.errors import ConfigurationError, StateError
 from ww.locking import FileLocks
 from ww.project_config import load_project_config
 from ww.results import MAP_FEATURES_ACTION, NO_WORKFLOWS_ACTION, InitializationResult
+from ww.state_directory import state_directory, state_label
 from ww.storage_adapters import (
     FileProjectMetadataStorageAdapter,
     FileTaskStorageAdapter,
@@ -79,7 +80,7 @@ class Storage:
 
     @property
     def runtime_path(self) -> Path:
-        return self.root / ".ww"
+        return state_directory(self.root)
 
     @property
     def project_config_path(self) -> Path:
@@ -180,10 +181,10 @@ class Storage:
         self.runtime_path.mkdir(parents=True, exist_ok=True)
         tasks = self.runtime_path / "tasks"
         if tasks.exists():
-            preserved.append(".ww/tasks")
+            preserved.append(f"{state_label()}/tasks")
         else:
             tasks.mkdir(parents=True)
-            created.append(".ww/tasks")
+            created.append(f"{state_label()}/tasks")
 
         feature_maps = self._feature_maps_on()
         if ignore_runtime:

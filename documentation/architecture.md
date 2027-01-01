@@ -1745,6 +1745,24 @@ Documents named in step text are read in the worktree. Tools come from
 that Git ignores (`rule_conversion.require_committable`).
 
 
+## The state folder
+
+`../src/ww/state_directory.py` is the one owner of where state lies:
+`state_directory(root)` is `root/.ww`, or the folder `WW_STATE_DIR` names, and
+`Storage.runtime_path` is the same for code that has a `Storage`. Nothing else
+spells the path, but for the committed files under `.ww` (`config_files`:
+`SHARED_RUNTIME_FILES`, `FEATURES_DIRECTORY`), which never move. It reads only
+the environment, so child processes resolve the same folder.
+
+References are stored in one form, `.ww/...` (`state_reference`), and read
+through `resolve_reference`, never as `root / reference`; text names them
+through `reference_label` and `state_label`. `state_directory` remembers every
+moved folder it resolved: `config_files.checkout_directory` finds the checkout
+of a configuration snapshot there, since its path no longer tells, and
+`changes.all_files` skips it without git. With git, the ignore file
+`prepare_state_directory` writes keeps the folder out of every listing. The
+CLI calls `check_state_directory` before it reads anything in the folder.
+
 ## Sides and peers
 
 `../src/ww/sides.py` names the side a process runs on (`current_side`:

@@ -33,6 +33,7 @@ from ww.rule_views import (
     RuleStatsListing,
     RuleView,
 )
+from ww.state_directory import reference_label
 from ww.workflow_config import RuleDefinition
 
 
@@ -342,8 +343,8 @@ def render_rule_stats(listing: RuleStatsListing) -> str:
     lines.extend(
         [
             "Counted from every settled completion of a step, accepted or "
-            f"rejected, and kept locally in `{STATS_FILE}`. A rule never "
-            "applied was waived or left out, by the change set or a rule "
+            f"rejected, and kept locally in `{reference_label(STATS_FILE)}`. A "
+            "rule never applied was waived or left out, by the change set or a rule "
             "selection, every time, or "
             "never reached by a completed step.",
             "",

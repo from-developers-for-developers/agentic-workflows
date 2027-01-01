@@ -35,8 +35,7 @@ from ww.config_files import (
 )
 from ww.config_snapshots import GIT_EXTENSION, ConfigSnapshots, ConfigSource
 from ww.config_writes import FileWrite
-from ww.debug_reports import PATH as DEBUG_PATH
-from ww.debug_reports import DebugReport
+from ww.debug_reports import DebugReport, reports_path
 from ww.defaults import PROJECT_LAUNCHER
 from ww.design_docs import read_design_document
 from ww.direct_work import SHORT_SHA
@@ -156,6 +155,15 @@ from ww.skill_export import (
     ExportedWorkflow,
     SkillDirectory,
     export_skills,
+)
+from ww.state_directory import (
+    STATE_VARIABLE,
+    check_state_directory,
+    holds_state,
+    left_behind,
+    listed_by_git,
+    prepare_state_directory,
+    state_directory,
 )
 from ww.storage import Storage
 from ww.storage_adapters import FileTaskStorageAdapter
@@ -1789,7 +1797,7 @@ def _debug(context: _Context) -> _Outcome:
             return _Outcome(
                 _json(
                     {
-                        "path": DEBUG_PATH,
+                        "path": reports_path(),
                         "total": len(reports),
                         "reports": [report.to_dict(body=False) for report in reports],
                         **_peers_json(
@@ -1874,12 +1882,12 @@ def _peers_text(found: list[PeerRecords], line: Callable[[str, Any], str]) -> st
 def _render_debug_list(reports: list[DebugReport]) -> str:
     lines = ["# Debug reports", ""]
     if not reports:
-        lines.append(f"No reports under `{DEBUG_PATH}`.")
+        lines.append(f"No reports under `{reports_path()}`.")
         return "\n".join(lines) + "\n"
     lines.extend(
         [
-            f"Kept under `{DEBUG_PATH}`, oldest first; `debug show <id>` prints one "
-            "as Markdown to hand to ww's developers yourself.",
+            f"Kept under `{reports_path()}`, oldest first; `debug show <id>` "
+            "prints one as Markdown to hand to ww's developers yourself.",
             "",
         ]
     )
@@ -2743,6 +2751,11 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init"
         else _resolve_project_root(args.root)
     )
+    try:
+        check_state_directory(root)
+    except WwError as error:
+        print(f"ww error: {error}", file=sys.stderr)
+        return 1
     if args.command != "init":
         split_store = _split_store_primary(args, root)
         if args.command in {"run", "start"} and split_store is not None:
@@ -2788,8 +2801,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         # Before the configuration and its extensions load: whose store this is
         # decides whether anything in it may say what runs.
-        if _runs_actions(args) and (foreign := store_refusal(root / ".ww")):
+        if _runs_actions(args) and (foreign := store_refusal(state_directory(root))):
             raise StateError(foreign)
+        _prepare_state(root, required=_runs_actions(args))
         storage = Storage(root, config=_config_source(args, root))
     except WwError as error:
         print(f"ww error: {error}", file=sys.stderr)
@@ -3421,6 +3435,34 @@ def _checkout_of(directory: Path) -> Path | None:
     return Path(result.stdout.strip()).resolve()
 
 
+def _prepare_state(root: Path, *, required: bool) -> None:
+    """Make a moved state folder ready, and say what the operator should know.
+
+    A command that only reads goes on without one it cannot create.
+    """
+    try:
+        prepare_state_directory(root)
+    except StateError:
+        if required:
+            raise
+        return
+    if listed_by_git(root):
+        print(
+            f"ww warning: git does not ignore every file in the state folder "
+            f"{state_directory(root)} ({STATE_VARIABLE}), so ww's state can count "
+            "as a change of the project and be committed; stop tracking it "
+            "(`git rm -r --cached`) and ignore it in .gitignore",
+            file=sys.stderr,
+        )
+    if (earlier := left_behind(root)) is not None:
+        print(
+            f"ww warning: ww now keeps its state in {state_directory(root)} "
+            f"({STATE_VARIABLE}); the tasks in {earlier} stay there unread. "
+            f"Unset {STATE_VARIABLE} to use them. This is said once.",
+            file=sys.stderr,
+        )
+
+
 def _worktree_root_hint(args: argparse.Namespace, root: Path) -> str:
     """Why a task command failed when its state is in another checkout's store.
 
@@ -3432,20 +3474,28 @@ def _worktree_root_hint(args: argparse.Namespace, root: Path) -> str:
     task_id = getattr(args, "task_id", None)
     if not isinstance(task_id, str) or not task_id:
         return ""
-    task = Path(".ww/tasks") / bare_request_id(task_id)
-    if (root / task).exists():
+    task = Path("tasks") / bare_request_id(task_id)
+    state = state_directory(root)
+    if (state / task).exists():
         return ""
     if args.root is None:
         checkout = _checkout_of(Path.cwd())
-        if checkout is None or checkout == root or not (checkout / task).exists():
+        if checkout is None or checkout == root:
+            return ""
+        separate = state_directory(checkout)
+        if not (separate / task).exists():
             return ""
         return (
-            f"\nThe task's state is in {checkout}/.ww, a separate store that "
-            f"this git worktree got under --root; ww reads {root}/.ww without "
+            f"\nThe task's state is in {separate}, a separate store that "
+            f"this git worktree got under --root; ww reads {state} without "
             f"it. Pass --root {checkout} to reach the task there."
         )
     primary = _primary_checkout(root)
-    if primary is None or primary == root or not (primary / task).exists():
+    if (
+        primary is None
+        or primary == root
+        or not (state_directory(primary) / task).exists()
+    ):
         return ""
     return (
         f"\n--root {root} is a git worktree; the task's state lives in the "
@@ -3482,8 +3532,8 @@ def _split_store_warning(args: argparse.Namespace, root: Path) -> str:
         return ""
     return (
         f"ww warning: --root {root} is a git worktree of the ww project at "
-        f"{primary}; its tasks go to a separate store in {root}/.ww, which "
-        "ww without --root does not read. Omit --root to use the primary "
+        f"{primary}; its tasks go to a separate store in {state_directory(root)}, "
+        "which ww without --root does not read. Omit --root to use the primary "
         "checkout's store.\n"
     )
 
@@ -3504,6 +3554,6 @@ def _resolve_project_root(explicit_root: Path | None) -> Path:
     if primary is not None:
         return primary
     for candidate in (current, *current.parents):
-        if (candidate / WORKFLOWS_FILE).is_file() or (candidate / ".ww").exists():
+        if (candidate / WORKFLOWS_FILE).is_file() or holds_state(candidate):
             return candidate
     return current

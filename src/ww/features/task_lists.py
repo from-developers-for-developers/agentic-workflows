@@ -18,6 +18,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from ww.state_directory import state_directory
+
 from .maps import FEATURES_DIRECTORY
 
 SUFFIX = ".tasks"
@@ -74,7 +76,7 @@ def record_task(root: Path, name: str, task_id: str, description: str) -> bool:
 @contextmanager
 def _locked(root: Path) -> Iterator[None]:
     """One task-list write at a time: each reads, adds and replaces its file."""
-    path = root / ".ww" / "locks" / "feature-task-lists.lock"
+    path = state_directory(root) / "locks" / "feature-task-lists.lock"
     path.parent.mkdir(parents=True, exist_ok=True)
     descriptor = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:

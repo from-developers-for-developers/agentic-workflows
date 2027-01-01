@@ -17,6 +17,7 @@ from ww.execution_models import (
 )
 from ww.plan import PlanItem, WorkflowPlan, number_step_paths
 from ww.rule_verification import index_of
+from ww.state_directory import resolve_reference
 from ww.transitions import Clock
 from ww.workflow_config import FIX_RULE_VIOLATIONS, FIX_RULE_VIOLATIONS_PROMPT
 
@@ -404,7 +405,7 @@ def communication(
         # carries what only it holds, so its size does not grow with every
         # rule a project has.
         "findings_artifact": (
-            str((root / findings.artifact).resolve())
+            str(resolve_reference(root, findings.artifact).resolve())
             if findings and findings.artifact
             else None
         ),

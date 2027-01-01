@@ -53,6 +53,7 @@ from ww.plan.gotos import step_span
 from ww.project_config import load_project_config
 from ww.reviews import ReviewSuggestion
 from ww.runtimes import requested_setting, runtime_instruction
+from ww.state_directory import resolve_reference
 from ww.step_values import StepValues, no_step_values
 from ww.storage_adapters import TaskStorageAdapter
 from ww.transitions import (
@@ -529,7 +530,8 @@ class InstructionBuilder:
         )
         if references:
             text += "\n\nFull command output:\n" + "\n".join(
-                f"- `{self.root / reference}`" for reference in references
+                f"- `{resolve_reference(self.root, reference)}`"
+                for reference in references
             )
         page = self._requirements_page(state, plan, item)
         return replace(
@@ -594,7 +596,9 @@ class InstructionBuilder:
         )
         input_context = tuple(
             StepHandover(
-                found.step, str((self.root / found.artifact).resolve()), found.summary
+                found.step,
+                str(resolve_reference(self.root, found.artifact).resolve()),
+                found.summary,
             )
             for found in self._handovers(state, plan)
             if (found.completed_at, found.position) > last_run
@@ -669,7 +673,9 @@ class InstructionBuilder:
             goto.target,
             goto.round,
             goto.text,
-            str((self.root / goto.artifact).resolve()) if goto.artifact else None,
+            str(resolve_reference(self.root, goto.artifact).resolve())
+            if goto.artifact
+            else None,
         )
 
     def _previous_step_result(
@@ -821,7 +827,7 @@ class InstructionBuilder:
         if latest is not None and latest.artifact is not None:
             return ContainerArtifact(
                 inside[latest.plan_item_id].step,
-                str((self.root / latest.artifact).resolve()),
+                str(resolve_reference(self.root, latest.artifact).resolve()),
             )
         if own is not None:
             # The outcome saved nothing: the assessment's own artifact, as
@@ -838,7 +844,8 @@ class InstructionBuilder:
             )
             if assessed is not None and assessed.artifact is not None:
                 return ContainerArtifact(
-                    own.step, str((self.root / assessed.artifact).resolve())
+                    own.step,
+                    str(resolve_reference(self.root, assessed.artifact).resolve()),
                 )
         return ContainerArtifact()
 
@@ -885,9 +892,14 @@ class InstructionBuilder:
         recorded = dict(record.branch_artifacts)
         return ContainerArtifact(
             group.step,
-            str((self.root / record.artifact).resolve()) if record.artifact else None,
+            str(resolve_reference(self.root, record.artifact).resolve())
+            if record.artifact
+            else None,
             tuple(
-                (branch.name, str((self.root / recorded[branch.name]).resolve()))
+                (
+                    branch.name,
+                    str(resolve_reference(self.root, recorded[branch.name]).resolve()),
+                )
                 for branch in group.parallel_branches
                 if branch.name in recorded
             ),
@@ -912,7 +924,7 @@ class InstructionBuilder:
                 profile_instruction=_branch_profile(branch, self.root),
                 requested_run=branch.requested_run,
                 artifact=(
-                    str((self.root / recorded[branch.name]).resolve())
+                    str(resolve_reference(self.root, recorded[branch.name]).resolve())
                     if branch.name in recorded
                     else None
                 ),
@@ -1170,7 +1182,7 @@ class InstructionBuilder:
                 else None
             ),
             draft_artifact=(
-                str((self.root / held.draft_ref).resolve())
+                str(resolve_reference(self.root, held.draft_ref).resolve())
                 if held is not None and held.draft_ref
                 else None
             ),
@@ -1350,7 +1362,9 @@ class InstructionBuilder:
             task_amendments=requirements.amendments,
             previous_step=previous.step if previous else None,
             previous_step_artifact=(
-                str((self.root / previous.artifact).resolve()) if previous else None
+                str(resolve_reference(self.root, previous.artifact).resolve())
+                if previous
+                else None
             ),
             previous_step_summary=previous.summary if previous else None,
             previous_step_adjustments=previous.adjustments if previous else None,
@@ -1397,7 +1411,7 @@ class InstructionBuilder:
                 tuple(
                     StepHandover(
                         found.step,
-                        str((self.root / found.artifact).resolve()),
+                        str(resolve_reference(self.root, found.artifact).resolve()),
                         found.summary,
                     )
                     for found in self._handovers(state, plan)
