@@ -8,7 +8,7 @@ change between two releases, and what ww does not promise yet, is in
 
 ## 2027-01-01
 
-- Added: `WW_STATE_DIR` in the environment keeps ww's state in another folder than `.ww`, such as one a sandbox shares with the host; git ignores it by itself, and committed files under `.ww` stay where they are.
+- Added: `WW_STATE_DIR` in the environment keeps ww's state in another folder than `.ww`, such as one a sandbox shares with the host; committed files under `.ww` stay where they are. `fe32ddc`
 - Added: with peers configured, `ww usage`, `ww debug`, `ww workflow-feedback` and `ww documents` also show other sides' records, read-only; ww refuses to act on another side's task or store, naming the owner, and on task state changed outside ww until `ww peer trust` accepts it. `589f494`
 
 ## 2026-12-30
