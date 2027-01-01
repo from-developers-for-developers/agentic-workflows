@@ -509,9 +509,7 @@ class RunReportStore:
 def read_record(path: Path, arrays: Iterable[ReportArray]) -> dict[str, Any]:
     """One JSON run record, upgraded to the current format; ``ValueError``
     when it is not one."""
-    return parse_record(
-        json.loads(path.read_text(encoding="utf-8")), path.stem, arrays
-    )
+    return parse_record(json.loads(path.read_text(encoding="utf-8")), path.stem, arrays)
 
 
 def parse_record(

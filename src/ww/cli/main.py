@@ -1802,9 +1802,11 @@ def _debug(context: _Context) -> _Outcome:
             _render_debug_list(reports)
             + _peers_text(
                 others,
-                lambda side, report: f"- `{side}/{report.id}` — "
-                f"{report.recorded_at[:10] or 'unknown date'} — {report.title} "
-                f"({report.check_label()})",
+                lambda side, report: (
+                    f"- `{side}/{report.id}` — "
+                    f"{report.recorded_at[:10] or 'unknown date'} — {report.title} "
+                    f"({report.check_label()})"
+                ),
             )
         )
     if args.debug_action in {"show", "flag"} and not args.record_id:
@@ -1903,11 +1905,13 @@ def _workflow_feedback(context: _Context) -> _Outcome:
             render_listing(store)
             + _peers_text(
                 others,
-                lambda side, record: f"- `{side}/{record['id']}` — "
-                f"`{record['workflow']}` at {record['recorded_at']}: "
-                + ", ".join(
-                    f"{array.field}: {len(record[array.field])}"
-                    for array in FEEDBACK.arrays
+                lambda side, record: (
+                    f"- `{side}/{record['id']}` — "
+                    f"`{record['workflow']}` at {record['recorded_at']}: "
+                    + ", ".join(
+                        f"{array.field}: {len(record[array.field])}"
+                        for array in FEEDBACK.arrays
+                    )
                 ),
             )
         )
