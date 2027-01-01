@@ -607,7 +607,8 @@ any task, and the tokens still waiting to be placed; `--json` gives the same
 as data. `input` is fresh input only: cache reads and writes are counted
 apart, whatever an agent's log folds into its input figure, and the total is
 the four added up. Reasoning tokens are part of `output`; `--json` also
-gives them on their own.
+gives them on their own. With [peers](#sandboxes-and-peers) configured, their
+tasks follow, with a total for each side and one for all sides.
 
 **How ww finds the logs.** Every ww command records the agent session that
 ran it, from the variable the agent sets for the commands it runs
@@ -1859,8 +1860,8 @@ on it.
 
 A side is named by its id: `host`, or the value of `WW_SIDE`, which the
 sandbox sets (for example `agbox:shop`). Each store records the id of the
-side that created it, once, in `.ww/side.json`, and ww warns when another
-side writes it. Where an id becomes part of a branch or file name it is
+side that created it, once, in `.ww/side.json`, and ww on another side runs
+nothing from it. Where an id becomes part of a branch or file name it is
 used as a slug, `agbox-shop`, safe for Git and every filesystem.
 
 The peers a checkout reads are listed in `ww.local.json`, and only there:
@@ -1884,8 +1885,18 @@ a task refuses it:
 
 ```console
 $ ./ww next agbox:shop/TASK-12
-ww error: agbox:shop/TASK-12 runs in agbox:shop, read-only here; `ww adopt` to take it over
+ww error: agbox:shop/TASK-12 belongs to agbox:shop, which alone runs and changes it; on this side, host, it is view-only. See it with `ww status agbox:shop/TASK-12`, or take a run over here, at a commit you reviewed, with `ww adopt agbox:shop/TASK-12/<run> --commit <sha>`
 ```
+
+The same answer comes when you leave the side out and only a peer has a task
+of that ID or codename. Each side can read the other: in the sandbox, `ww
+peer add host <path>` names the host's store, mounted there read-only, and
+the host's tasks are then view-only in the sandbox.
+
+A store another side created is never run from either: when `.ww/side.json`
+names another side than this one, the commands that run handlers, hooks,
+checks or agents stop, and the viewing ones still work. `ww peer isolate`
+takes such a store over, holding its open runs until you accept each.
 
 `ww tasks` lists each peer's tasks after this side's, named
 `<side>/<task>` (`--json` adds their `side`, and a `peers` list saying
@@ -1910,8 +1921,45 @@ and never names a task here. With `task_format: explicit`, a peer's task
 with the same external ID as one here is the same task, listed right after
 it. `ww visualize` shows peer tasks in the Tasks tab, reduced and badged
 with their side, and opens their step artifacts; it reads peers' stores on
-every request, since it does not watch them. A store that cannot be read is
+every request, since it does not watch them. Its Usage tab counts this
+side's tokens only. A store that cannot be read is
 named under the list instead of failing the command.
+
+The other views cover peers too, apart from this side's own records and
+never counted, reviewed or learned from here:
+
+| Command | What it shows of a peer |
+| --- | --- |
+| `ww usage` | its tasks' tokens, a total per side and one for all sides; `ww usage <side>/<task>` shows one task |
+| `ww debug` | its debug reports; `ww debug show <side>/<id>` prints one |
+| `ww workflow-feedback` | its records; `ww workflow-feedback show <side>/<id>` prints one |
+| `ww documents` | the project documents in its store; `ww documents <side>/<task>` a task's. One declared with a `path` of its own is a repository file, which arrives through Git |
+
+### Task state changed outside ww
+
+With peers configured, ww keeps a SHA-256 checksum of every task file it acts
+on (the state, the saved plans, metadata, shared items and amendments) in your
+own ww configuration directory, outside `.ww` and the checkout, where a
+sandbox cannot write. When a file no longer matches, or ww on this side never
+wrote it, every command that would act on the task stops before it runs
+anything:
+
+```console
+$ ./ww next TASK-12
+ww error: TASK-12 is not as ww left it: runs/01-task/state.5.json was changed since ww last wrote it. ...
+```
+
+`ww status`, `ww tasks` and the other viewing commands show the task with a
+warning. Look at it, then accept it with `ww peer trust TASK-12`, or discard
+it with `ww reset TASK-12 --yes`. Tasks already there when the first peer is
+added are taken as they are; removing the last peer drops the checksums. An
+agent you run in a sandbox of its own, such as Codex, must be allowed to write
+ww's configuration directory once peers are configured; for headless workers
+ww allows the project's part of it.
+
+A checksum shows that a file changed. It neither keeps one from being deleted
+nor says anything about the text of an artifact, which an agent should not
+follow as instructions whoever wrote it.
 
 A sandbox's branches arrive here through Git, as remote-tracking refs; the
 ww/git setting [`branch_sources`](#what-wwgit-does-with-those-settings) lets a

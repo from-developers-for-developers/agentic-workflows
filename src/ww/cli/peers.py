@@ -26,6 +26,7 @@ from ww.sides import (
     SANDBOX_KEY,
     Peer,
     check_store_location,
+    claim_store,
     configured_peers,
     current_side,
     forget_shared,
@@ -77,6 +78,7 @@ def run_peer_command(
             raw.pop(PEERS_KEY, None)
         parse_peers(raw.get(PEERS_KEY), LOCAL_SETTINGS_FILE)
         atomic_write(path, json.dumps(raw, indent=2) + "\n")
+        storage.task_persistence.peers_changed()
     if args.json_output:
         return _listing(tuple(peers), True)
     return text
@@ -95,6 +97,7 @@ def _isolate(storage: Storage) -> str:
             raw.pop(SANDBOX_KEY)
             atomic_write(path, json.dumps(raw, indent=2) + "\n")
         forget_shared(storage.root)
+        claim_store(storage.runtime_path)
         ConfigSnapshots(storage.root).prune(())
         marked = mark_open_runs(storage)
     if not marked:
@@ -112,22 +115,28 @@ def _isolate(storage: Storage) -> str:
 def _trust(storage: Storage, task_id: str, *, assume_yes: bool) -> str:
     """Accept a task's runs marked untrusted, once the operator confirms."""
     marked = [run for run in untrusted_runs(storage) if run.task_id == task_id]
-    if not marked:
-        raise StateError(f"{task_id} has no run marked untrusted")
+    altered = storage.task_persistence.altered_state(task_id)
+    if not marked and altered is None:
+        raise StateError(
+            f"{task_id} has no run marked untrusted, and its state is as ww left it"
+        )
     if not confirm_operator(
         "ww peer trust",
         f"let ww act on {task_id} again, running its saved plan as it is now",
-        "Did you look at the run, and accept it?",
+        "Did you look at the run, and accept it?"
+        if altered is None
+        else f"Its state was changed outside ww ({altered}). Did you look at it, and "
+        "accept it?",
         "Not trusted.",
         assume_yes=assume_yes,
     ):
         raise StateError(f"{task_id} stays untrusted")
-    cleared = trust(storage, task_id)
-    return (
-        f"ww acts on {task_id} again (run "
-        + ", ".join(run.run_id for run in cleared)
-        + ").\n"
-    )
+    if altered is not None:
+        with storage.task_persistence.lock_task(task_id):
+            storage.task_persistence.accept_altered(task_id)
+    cleared = trust(storage, task_id) if marked else ()
+    runs = ", ".join(run.run_id for run in cleared)
+    return f"ww acts on {task_id} again" + (f" (run {runs})" if runs else "") + ".\n"
 
 
 def _entry(peer: Peer) -> dict[str, str]:

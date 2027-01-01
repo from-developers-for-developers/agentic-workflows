@@ -137,7 +137,7 @@ def test_status_shows_a_peer_task_read_only_and_acts_on_nothing(
 
     code = main(["--root", str(host), "next", f"{SIDE}/T1"])
     assert code == 1
-    assert "read-only here" in capsys.readouterr().err
+    assert "view-only" in capsys.readouterr().err
 
 
 def test_a_peer_headless_launch_is_shown_as_recorded_never_probed(

@@ -114,7 +114,7 @@ def test_only_a_configured_side_makes_a_peer_reference() -> None:
     assert peer_reference("TASK-77/slice-1", peers) is None
     assert peer_reference("TASK-1", peers) is None
     assert peer_reference("agbox:shop/", peers) is None
-    assert "runs in agbox:shop, read-only here" in peer_refusal(
+    assert "belongs to agbox:shop, which alone runs" in peer_refusal(
         "agbox:shop/TASK-1", peers[0]
     )
 

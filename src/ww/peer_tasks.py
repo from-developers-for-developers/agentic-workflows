@@ -37,6 +37,7 @@ from ww.task_envelope import (
     envelope_from,
 )
 from ww.task_ids import natural_order
+from ww.usage.store import USAGE_DIRECTORY, Stretch
 
 TASKS_DIRECTORY = "tasks"
 # How deep child tasks nest under a peer's task, at most.
@@ -80,6 +81,8 @@ class PeerTask:
     task_id: str
     envelope: TaskEnvelope
     codename: str | None = None
+    # The tokens its side recorded for it (``ww usage``).
+    tokens: int = 0
 
     @property
     def side(self) -> str:
@@ -140,6 +143,19 @@ def read_peer_task(peer: Peer, task_id: str) -> PeerTask:
     if not names & set(_MARKERS):
         raise StateError(f"{peer.side} has no task {task_id!r}")
     return _task(store, task_id)
+
+
+def find_peer_task(peers: tuple[Peer, ...], name: str) -> PeerTask | None:
+    """The peer task ``name`` would mean there, by ID or codename, if any.
+
+    Only to tell the operator whose task it is: it never resolves to one.
+    """
+    folded = name.strip().casefold()
+    for peer in peers:
+        for task in read_peer_tasks(peer).tasks:
+            if folded in {task.task_id.casefold(), (task.codename or "").casefold()}:
+                return task
+    return None
 
 
 def peer_step_artifacts(peer: Peer, task_id: str, run_id: str) -> tuple[str, ...]:
@@ -232,7 +248,19 @@ def _task(store: PeerStore, task_id: str) -> PeerTask:
         task_id,
         TaskEnvelope(task_id) if direct_only else envelope_from(load, task_id),
         named if isinstance(named, str) and named else None,
+        _tokens(store, parts),
     )
+
+
+def _tokens(store: PeerStore, parts: tuple[str, ...]) -> int:
+    *parents, name = parts
+    try:
+        records = store.read_json_lines(
+            USAGE_DIRECTORY, TASKS_DIRECTORY, *parents, f"{name}.jsonl"
+        )
+    except PeerUnreadableError:
+        return 0
+    return sum(Stretch.from_dict(record).counts.total for record in records)
 
 
 def _with_children(store: PeerStore, task_id: str) -> tuple[str, ...]:

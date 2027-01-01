@@ -28,6 +28,7 @@ import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Literal
 
 from ww.errors import WwError
@@ -104,8 +105,27 @@ class PeerStore:
         """The JSON value the file at ``parts`` holds, its strings printable."""
         try:
             return _printable_values(json.loads(self.read_text(*parts)))
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             raise PeerUnreadableError(f"{_shown(parts)} is not valid JSON") from error
+
+    def read_json_lines(self, *parts: str) -> list[dict[str, Any]]:
+        """The JSON objects of a file holding one a line, strings printable.
+
+        A line that is not a JSON object is skipped, as in this side's files.
+        """
+        found = []
+        for line in self.read_text(*parts).splitlines():
+            try:
+                value = json.loads(line)
+            except (ValueError, RecursionError):
+                continue
+            if isinstance(value, dict):
+                found.append(_printable_values(value))
+        return found
+
+    def location(self, *parts: str) -> Path:
+        """Where the entry at ``parts`` is, to name it to the operator only."""
+        return self.peer.store_path.joinpath(*_names(parts))
 
     def load_json(self, *parts: str) -> Any:
         """The JSON value at ``parts``, or :class:`Unreadable` with why."""
@@ -226,6 +246,11 @@ def _checked(parts: tuple[str, ...]) -> tuple[str, ...]:
 # newline, DEL and C1 controls. A peer's text could otherwise move the
 # cursor, hide ww's own lines or set the clipboard.
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def printable(text: str) -> str:
+    """``text`` without control characters, for what was decoded after reading."""
+    return _printable(text)
 
 
 def _printable(text: str) -> str:

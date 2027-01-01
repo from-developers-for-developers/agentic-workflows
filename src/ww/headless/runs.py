@@ -363,7 +363,11 @@ class HeadlessRuns:
             raise StateError(f"ww cannot run agent {target.agent!r} headless")
         settings = self.config.headless_settings(agent.name)
         workspace = Path(instruction.working_directory or self.root)
-        writable = [self.root / ".ww", *_commit_directories(workspace)]
+        writable = [
+            self.root / ".ww",
+            *self.storage.task_persistence.outside_directories(),
+            *_commit_directories(workspace),
+        ]
         request = LaunchRequest(
             task_id=instruction.task_id,
             prompt=worker_prompt(
@@ -656,6 +660,11 @@ class HeadlessRuns:
             return (
                 "the run was open while this checkout was shared with a sandbox, "
                 "which could write its launch record"
+            )
+        if self.storage.task_persistence.altered_state(task_id) is not None:
+            return (
+                "the task's state is not as ww left it, so its launch record may "
+                "not be either"
             )
         return None
 
