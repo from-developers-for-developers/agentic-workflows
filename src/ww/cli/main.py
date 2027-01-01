@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from ww import rule_conversion, rule_writes, setup_apply, workflow_update
 from ww.actions import PlannedAction, actions
@@ -42,6 +42,7 @@ from ww.design_docs import read_design_document
 from ww.direct_work import SHORT_SHA
 from ww.errors import (
     UNREADABLE_TASK_ADVICE,
+    AlteredTaskError,
     StateError,
     UnreadableTaskError,
     WwError,
@@ -91,7 +92,24 @@ from ww.output_adapters.rule_pages import (
     render_rule_view,
     render_rules_listing,
 )
-from ww.peer_tasks import read_peer_task, read_peer_tasks, render_peer_status
+from ww.peer_records import (
+    PeerRecords,
+    notes,
+    peer_debug_report,
+    peer_debug_reports,
+    peer_documents,
+    peer_feedback,
+    peer_feedback_record,
+    read_peer_task_usage,
+    read_peer_usage,
+    records_json,
+)
+from ww.peer_tasks import (
+    find_peer_task,
+    read_peer_task,
+    read_peer_tasks,
+    render_peer_status,
+)
 from ww.plan import (
     PlanCompilationOptions,
     WorkflowPlan,
@@ -125,12 +143,14 @@ from ww.session_work import begin_session, register_session_commits
 from ww.sides import (
     Peer,
     configured_peers,
+    foreign_refusal,
     peer_reference,
     peer_refusal,
     record_side,
     shared_mode,
     shared_warning,
     split_peer_reference,
+    store_refusal,
 )
 from ww.skill_export import (
     ExportedWorkflow,
@@ -150,7 +170,7 @@ from ww.task_list import (
     task_rows,
     with_peer_rows,
 )
-from ww.untrusted_runs import clear_marks, untrusted_refusal
+from ww.untrusted_runs import ALLOWED_COMMANDS, clear_marks, untrusted_refusal
 from ww.upgrade import upgrade
 from ww.usage import (
     UsageStore,
@@ -893,11 +913,29 @@ def _usage(context: _Context) -> _Outcome:
     if args.rescan and not collecting:
         raise StateError("--rescan applies to `usage collect` only")
     config = context.extensions.config
-    task_id = (
-        resolve_task(context.storage.task_persistence, words[0]) if words else None
-    )
-    collector = project_collector(context.storage, context.extensions)
+    target = split_peer_reference(words[0], context.peers) if words else None
+    if target is not None:
+        peer, peer_task = target
+        if collecting:
+            raise StateError(peer_refusal(words[0], peer))
+        found = read_peer_task_usage(peer, peer_task, config.usage.prices)
+        return _Outcome(
+            _json({"side": peer.side, "read_only": True, **found.to_dict()})
+            if args.json_output
+            else render_task_usage(found)
+        )
+    tasks = context.storage.task_persistence
+    task_id = resolve_task(tasks, words[0]) if words else None
     store = UsageStore(context.storage)
+    if (
+        task_id is not None
+        and not tasks.task_exists(task_id)
+        # Usage outlives its task, so a reset task's is still shown.
+        and not store.task_path(task_id).exists()
+        and (owner := _peer_owner(task_id, context.peers)) is not None
+    ):
+        raise StateError(f"{owner}. `ww usage <side>/<task>` shows what it spent")
+    collector = project_collector(context.storage, context.extensions)
     if collecting:
         if not config.usage.enabled:
             return _Outcome(
@@ -941,7 +979,12 @@ def _usage(context: _Context) -> _Outcome:
     _collect_usage(context.storage, context.extensions)
     prices = config.usage.prices
     if task_id is None:
-        overview = usage_overview(store, task_ids_in_order(context.storage), prices)
+        overview = usage_overview(
+            store,
+            task_ids_in_order(context.storage),
+            prices,
+            tuple(read_peer_usage(peer, prices) for peer in context.peers),
+        )
         return _Outcome(
             _json(overview.to_dict()) if args.json_output else render_overview(overview)
         )
@@ -1725,8 +1768,23 @@ def _debug(context: _Context) -> _Outcome:
     """The local debug reports about ww itself: list, show, note or flag."""
     args = context.args
     store = context.service.debug_reports
+    target = (
+        split_peer_reference(args.record_id, context.peers) if args.record_id else None
+    )
+    if target is not None:
+        peer, identifier = target
+        if args.debug_action != "show":
+            raise StateError(
+                f"{args.record_id} belongs to {peer.side}, which alone changes it; "
+                f"here it is view-only: `ww debug show {args.record_id}`"
+            )
+        report = peer_debug_report(peer, identifier)
+        if args.json_output:
+            return _Outcome(_json({"side": peer.side, **report.to_dict()}))
+        return _Outcome(f"{report.path}\n" if args.path else report.markdown())
     if args.debug_action == "list":
         reports = store.reports()
+        others = [peer_debug_reports(peer) for peer in context.peers]
         if args.json_output:
             return _Outcome(
                 _json(
@@ -1734,10 +1792,21 @@ def _debug(context: _Context) -> _Outcome:
                         "path": DEBUG_PATH,
                         "total": len(reports),
                         "reports": [report.to_dict(body=False) for report in reports],
+                        **_peers_json(
+                            others, lambda report: report.to_dict(body=False)
+                        ),
                     }
                 )
             )
-        return _Outcome(_render_debug_list(reports))
+        return _Outcome(
+            _render_debug_list(reports)
+            + _peers_text(
+                others,
+                lambda side, report: f"- `{side}/{report.id}` — "
+                f"{report.recorded_at[:10] or 'unknown date'} — {report.title} "
+                f"({report.check_label()})",
+            )
+        )
     if args.debug_action in {"show", "flag"} and not args.record_id:
         raise StateError(
             f"debug {args.debug_action} needs a report ID; debug list names them"
@@ -1773,6 +1842,33 @@ def _debug(context: _Context) -> _Outcome:
     return _Outcome(_json(noted) if args.json_output else f"Note {where}.\n")
 
 
+def _peers_json(
+    found: list[PeerRecords], show: Callable[[Any], object]
+) -> dict[str, object]:
+    """Other sides' records for ``--json``, apart from this side's; none
+    without peers."""
+    return {"peers": records_json(found, show)} if found else {}
+
+
+def _peers_text(found: list[PeerRecords], line: Callable[[str, Any], str]) -> str:
+    """Other sides' records under this side's listing, labelled as theirs."""
+    if not found:
+        return ""
+    lines = [
+        "",
+        "## Other sides, read-only",
+        "",
+        "Written by another side and shown as it recorded them; they are not "
+        "this side's to review, change or learn from.",
+        "",
+    ]
+    listed = [line(each.side, record) for each in found for record in each.records]
+    lines.extend(listed or ["None."])
+    if note := notes(found):
+        lines.extend(["", note])
+    return "\n".join(lines) + "\n"
+
+
 def _render_debug_list(reports: list[DebugReport]) -> str:
     lines = ["# Debug reports", ""]
     if not reports:
@@ -1798,15 +1894,34 @@ def _workflow_feedback(context: _Context) -> _Outcome:
     args = context.args
     store = context.service.workflow_feedback
     if args.workflow_feedback_action == "list":
+        others = [peer_feedback(peer, FEEDBACK) for peer in context.peers]
+        if args.json_output:
+            return _Outcome(
+                _json({**listing(store), **_peers_json(others, lambda record: record)})
+            )
         return _Outcome(
-            _json(listing(store)) if args.json_output else render_listing(store)
+            render_listing(store)
+            + _peers_text(
+                others,
+                lambda side, record: f"- `{side}/{record['id']}` — "
+                f"`{record['workflow']}` at {record['recorded_at']}: "
+                + ", ".join(
+                    f"{array.field}: {len(record[array.field])}"
+                    for array in FEEDBACK.arrays
+                ),
+            )
         )
     if not args.record_id:
         raise StateError(
             "workflow-feedback show needs a record ID; "
             "workflow-feedback list names them"
         )
-    record = store.get(args.record_id)
+    target = split_peer_reference(args.record_id, context.peers)
+    record = (
+        store.get(args.record_id)
+        if target is None
+        else peer_feedback_record(target[0], FEEDBACK, target[1])
+    )
     return _Outcome(
         _json(record) if args.json_output else render_record(record, FEEDBACK)
     )
@@ -2185,7 +2300,14 @@ def _setup_update(context: _Context) -> _Outcome:
 
 def _documents(context: _Context) -> _Outcome:
     task_id = context.args.task_id
-    return _Outcome(_json(context.service.documents_listing(task_id)), None, task_id)
+    target = split_peer_reference(task_id, context.peers) if task_id else None
+    if target is not None:
+        return _Outcome(_json(peer_documents(*target)))
+    found = context.service.documents_listing(task_id)
+    if task_id is None:
+        for peer in context.peers:
+            found.extend(peer_documents(peer))
+    return _Outcome(_json(found), None, task_id)
 
 
 def _items(context: _Context) -> _Outcome:
@@ -2660,10 +2782,15 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 1
     try:
+        # Before the configuration and its extensions load: whose store this is
+        # decides whether anything in it may say what runs.
+        if _runs_actions(args) and (foreign := store_refusal(root / ".ww")):
+            raise StateError(foreign)
         storage = Storage(root, config=_config_source(args, root))
     except WwError as error:
         print(f"ww error: {error}", file=sys.stderr)
         return 1
+    storage.task_persistence.refuse_altered = not _views_altered(args)
     if args.command == "upgrade":
         try:
             sys.stdout.write(upgrade(pre=args.pre, force=args.force, storage=storage))
@@ -2684,8 +2811,14 @@ def main(argv: list[str] | None = None) -> int:
         and peer_reference(args.task_id, peers) is None
     ):
         args.task_id = resolve_task(storage.task_persistence, args.task_id)
+        owned = _peer_owned_refusal(args, storage, peers)
+        if owned is not None:
+            print(f"ww error: {owned}", file=sys.stderr)
+            return 1
         try:
-            untrusted = untrusted_refusal(storage, args.command, args.task_id)
+            untrusted = untrusted_refusal(
+                storage, args.command, args.task_id
+            ) or _altered_refusal(args, storage)
         except WwError as error:
             untrusted = str(error)
         if untrusted is not None:
@@ -2830,9 +2963,11 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.suppress(OSError, WwError):
                 log("error", str(error))
         _warn_extension_notices(args, extensions)
+        _warn_altered(args, storage)
         advice = (
             f"\n{UNREADABLE_TASK_ADVICE}"
             if isinstance(error, UnreadableTaskError)
+            and not isinstance(error, AlteredTaskError)
             else ""
         )
         print(
@@ -2841,6 +2976,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     _warn_extension_notices(args, extensions)
+    _warn_altered(args, storage)
     if logged:
         log(
             "error" if result.error is not None else "ok",
@@ -3002,9 +3138,10 @@ _SHARED_REFUSED_COMMANDS = frozenset(
         "extension",
     }
 )
-# The commands that accept another side's task: ``status`` shows it
-# read-only, ``adopt`` starts a run of it here.
-_PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt"})
+# The commands that accept another side's task: ``status`` and ``documents``
+# show it read-only, ``adopt`` starts a run of it here. ``usage`` and the
+# reports take their references apart from a task argument.
+_PEER_REFERENCE_COMMANDS = frozenset({"status", "adopt", "documents"})
 
 
 def _runs_actions(args: argparse.Namespace) -> bool:
@@ -3033,15 +3170,83 @@ def _peer_reference_refusal(
     return None
 
 
+# Commands whose task argument may name what is no task here yet, or is not a
+# task at all, so another side's task of that name is no mistake.
+_OPEN_TASK_ARGUMENTS = frozenset({"start", "plan", "record", "lookup", "feedback"})
+
+
+def _peer_owned_refusal(
+    args: argparse.Namespace, storage: Storage, peers: tuple[Peer, ...]
+) -> str | None:
+    """Why the command is refused, when only another side has the task named.
+
+    ``TASK-3`` typed without its side names no task here; saying whose it is
+    helps more than saying it is unknown.
+    """
+    if args.command in _OPEN_TASK_ARGUMENTS or storage.task_persistence.task_exists(
+        args.task_id
+    ):
+        return None
+    return _peer_owner(args.task_id, peers)
+
+
+def _peer_owner(reference: str, peers: tuple[Peer, ...]) -> str | None:
+    found = find_peer_task(peers, reference)
+    return foreign_refusal(found.reference, found.peer) if found else None
+
+
+# Commands that only show a task, or discard or accept it: on a task whose
+# state is not as ww left it they warn, and every other command stops.
+# ``instruction`` is not one: its page has an agent act on the plan.
+_VIEWING_COMMANDS = (ALLOWED_COMMANDS - {"instruction"}) | {
+    "debug",
+    "discover",
+    "features",
+    "interactions",
+    "lint",
+    "plan",
+    "tasks",
+    "usage",
+    "visualize",
+    "workflow-feedback",
+}
+
+
+def _views_altered(args: argparse.Namespace) -> bool:
+    return args.command in _VIEWING_COMMANDS
+
+
+def _altered_refusal(args: argparse.Namespace, storage: Storage) -> str | None:
+    """Why the command may not act on its task: its state was changed."""
+    if _views_altered(args):
+        return None
+    return storage.task_persistence.altered_state(args.task_id)
+
+
+def _warn_altered(args: argparse.Namespace, storage: Storage) -> None:
+    """Warn about each task shown whose state is not as ww left it."""
+    if args.command in {"reset", "peer"}:
+        return
+    for task_id, problem in storage.task_persistence.altered.items():
+        print(
+            f"ww warning: {task_id} is not as ww left it: {problem}. It is shown "
+            "as found, and ww acts on none of it until you accept it with `ww "
+            f"peer trust {task_id} --yes`",
+            file=sys.stderr,
+        )
+
+
 def _pinned_state(root: Path, task_id: str) -> ExecutionState | None:
     """The run a task command addresses, when its state can be read.
 
-    Anything unreadable is left to the command, which reports it.
+    Anything unreadable is left to the command, which reports it. So is a
+    state ww did not write: it would choose the configuration, and with it the
+    extensions, this process loads.
     """
+    tasks = FileTaskStorageAdapter(root)
+    tasks.refuse_altered = True
     try:
-        return FileTaskStorageAdapter(root).read_execution_state(
-            bare_request_id(task_id)
-        )
+        return tasks.read_execution_state(bare_request_id(task_id))
     except (WwError, ValueError, OSError):
         return None
 

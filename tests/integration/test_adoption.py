@@ -274,9 +274,13 @@ def test_a_task_card_carries_a_task_to_the_sandbox(
 
 
 def test_a_linked_card_is_refused(
-    sides: tuple[Path, Path, str], capsys: pytest.CaptureFixture[str], tmp_path: Path
+    sides: tuple[Path, Path, str],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     _, sandbox, _ = sides
+    monkeypatch.setenv("WW_SIDE", SIDE)
     secret = tmp_path / "secret.json"
     secret.write_text("{}", encoding="utf-8")
     link = tmp_path / "linked.json"

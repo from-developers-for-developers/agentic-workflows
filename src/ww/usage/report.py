@@ -71,13 +71,90 @@ class UsageOverview:
     outside: UsageRow
     waiting: TokenCounts
     priced: bool
+    peers: tuple[PeerUsage, ...] = ()
+
+    @property
+    def total(self) -> UsageRow:
+        """This side's tokens, in tasks and outside them."""
+        return _sum((*self.tasks, self.outside))
+
+    @property
+    def combined(self) -> UsageRow:
+        """Every side's tokens together."""
+        return _sum((self.total, *(peer.total for peer in self.peers)))
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data: dict[str, Any] = {
             "tasks": [row.to_dict() for row in self.tasks],
             "outside": self.outside.to_dict(),
             "waiting": {**self.waiting.to_dict(), "total": self.waiting.total},
         }
+        if self.peers:
+            data["total"] = self.total.to_dict()
+            data["peers"] = [peer.to_dict() for peer in self.peers]
+            data["combined"] = self.combined.to_dict()
+        return data
+
+
+@dataclass(frozen=True)
+class PeerUsage:
+    """Another side's tokens as its store records them, shown read-only."""
+
+    side: str
+    tasks: tuple[UsageRow, ...]
+    outside: UsageRow
+    total: UsageRow
+    # Why the side's store could not be read, if it could not.
+    unreadable: str | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "side": self.side,
+            "read_only": True,
+            "unreadable": self.unreadable,
+            "tasks": [row.to_dict() for row in self.tasks],
+            "outside": self.outside.to_dict(),
+            "total": self.total.to_dict(),
+        }
+
+
+def peer_usage(
+    side: str,
+    tasks: Mapping[str, list[Stretch]],
+    outside: list[Stretch],
+    prices: Mapping[str, UsagePrice],
+    *,
+    unreadable: str | None = None,
+) -> PeerUsage:
+    """``side``'s tokens from the stretches read of its store."""
+    return PeerUsage(
+        side,
+        tuple(
+            _row({"task": f"{side}/{task_id}"}, stretches, prices)
+            for task_id, stretches in tasks.items()
+            if stretches
+        ),
+        _row({"task": None}, outside, prices),
+        _row(
+            {},
+            [*(each for some in tasks.values() for each in some), *outside],
+            prices,
+        ),
+        unreadable,
+    )
+
+
+def summed_usage(
+    task_id: str, stretches: list[Stretch], prices: Mapping[str, UsagePrice]
+) -> TaskUsage:
+    """One task's usage from its stretches alone."""
+    return TaskUsage(
+        task_id,
+        _grouped(stretches, ("run", "step", "role", "model"), prices),
+        _row({}, stretches, prices),
+        (),
+        bool(prices),
+    )
 
 
 def task_usage(
@@ -110,7 +187,10 @@ def task_usage(
 
 
 def usage_overview(
-    store: UsageStore, task_ids: Iterable[str], prices: Mapping[str, UsagePrice]
+    store: UsageStore,
+    task_ids: Iterable[str],
+    prices: Mapping[str, UsagePrice],
+    peers: tuple[PeerUsage, ...] = (),
 ) -> UsageOverview:
     rows = []
     for task_id in task_ids:
@@ -126,6 +206,7 @@ def usage_overview(
         _row({"task": None}, store.outside_records(), prices),
         waiting,
         bool(prices),
+        peers,
     )
 
 
@@ -162,6 +243,13 @@ def render_overview(overview: UsageOverview) -> str:
         *overview.tasks,
         _labelled(overview.outside, "outside any task"),
     ]
+    if overview.peers:
+        rows.append(_labelled(overview.total, "total on this side"))
+        for peer in overview.peers:
+            rows.extend(peer.tasks)
+            rows.append(_labelled(peer.outside, f"outside any task ({peer.side})"))
+            rows.append(_labelled(peer.total, f"total on {peer.side}"))
+        rows.append(_labelled(overview.combined, "total on all sides"))
     lines.extend(_table(("task",), rows, overview.priced))
     if overview.waiting.total:
         lines.extend(
@@ -170,6 +258,14 @@ def render_overview(overview: UsageOverview) -> str:
                 f"{_number(overview.waiting.total)} tokens wait for their "
                 "session's next ww command to place them.",
             ]
+        )
+    unreadable = [peer for peer in overview.peers if peer.unreadable]
+    if unreadable:
+        lines.append("")
+        lines.extend(
+            f"{peer.side}: its store cannot be read, so its tokens are not "
+            f"counted: {peer.unreadable}"
+            for peer in unreadable
         )
     return "\n".join(lines) + "\n"
 
@@ -212,6 +308,15 @@ def _row(
         if cost is not None:
             cost = None if price is None else cost + _cost(stretch.counts, price)
     return UsageRow(labels, counts, cost)
+
+
+def _sum(rows: Iterable[UsageRow]) -> UsageRow:
+    counts = TokenCounts()
+    cost: float | None = 0.0
+    for row in rows:
+        counts = counts + row.counts
+        cost = None if cost is None or row.cost is None else cost + row.cost
+    return UsageRow({}, counts, cost)
 
 
 def _cost(counts: TokenCounts, price: UsagePrice) -> float:

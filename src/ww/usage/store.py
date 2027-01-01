@@ -36,6 +36,8 @@ from ww.task_ids import is_task_id, validate_task_id
 # Where a record's tokens came from.
 TRANSCRIPT = "transcript"
 HOOK = "hook"
+# Where a store keeps its usage, below ``.ww``.
+USAGE_DIRECTORY = "usage"
 
 
 @dataclass(frozen=True)
@@ -219,7 +221,7 @@ class UsageStore:
 
     def __init__(self, storage: Storage) -> None:
         self.storage = storage
-        self.directory = storage.runtime_path / "usage"
+        self.directory = storage.runtime_path / USAGE_DIRECTORY
         self.state_path = self.directory / "files.json"
         self.outside_path = self.directory / "outside.jsonl"
         self.runs_path = self.directory / "runs.jsonl"

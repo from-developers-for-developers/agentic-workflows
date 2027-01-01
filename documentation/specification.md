@@ -225,7 +225,8 @@ to 64 letters, digits, dots, dashes, underscores or colons, starting with a
 letter or digit, no slash). Each side writes only its own store. A store
 records the side that created it in `.ww/side.json` (`{"side",
 "recorded_at"}`), written once with an exclusive create by the first command
-that writes the store; a later command from another side warns on stderr.
+that writes the store; a later command from another side stops if it would
+run anything (below), and otherwise warns on stderr when it writes the store.
 A side's slug lowercases its id and turns every character other than a
 letter, digit, dot, dash or underscore into a dash.
 
@@ -238,8 +239,10 @@ configured:
 
 - a task argument (`task_id`, `lookup`'s reference, `features changed`'s
   task) whose part before the first `/` is a peer's id or slug is refused
-  before anything reads task state: ``<reference> runs in <side>, read-only
-  here; `ww adopt` to take it over``;
+  before anything reads task state, naming the side that owns it, this side,
+  `ww status` and `ww adopt`. A reference no task here answers to, which is a
+  peer's task ID or codename (letter case ignored), is refused the same way,
+  but by `start`, `plan`, `record`, `lookup` and `feedback`;
 - printed commands start with the installed ww: the project's configured
   binary found on `PATH` or named by path, else the running program, else
   `ww-agentic-workflows` on `PATH`, each by absolute path and never one
@@ -259,10 +262,44 @@ RUN] [--json]` prints the task read-only: `side`, `task_id`, `reference`,
 `reference`, `workflow`, `status`, `created_at`, `updated_at`,
 `written_by`, `description`, `artifacts`, the Markdown files under the
 run's `steps`, at most 500, and `headless`, the run's launch records as
-written, never probed). `status` is the only command a peer reference does
-not refuse. `ww visualize` adds peer tasks to `/api/tasks` (with
-`unreadable_peers`), serves `/api/task` and `/api/artifact` for them, and
-marks them `reduced.kind: "peer"`.
+written, never probed). `status`, `documents` and `adopt` are the commands
+whose task argument may be a peer reference; `usage <side>/<task>`, `debug
+show <side>/<id>` and `workflow-feedback show <side>/<id>` take one too.
+`ww visualize` adds peer tasks to `/api/tasks` (with `unreadable_peers`),
+serves `/api/task` and `/api/artifact` for them, and marks them
+`reduced.kind: "peer"`.
+
+With peers, `ww usage --json` adds `total` (this side), `peers` (`side`,
+`read_only`, `unreadable`, `tasks`, `outside`, `total`) and `combined`; `ww
+debug --json` and `ww workflow-feedback --json` add `peers` (`side`,
+`read_only`, `unreadable`, `skipped`, `records`), leaving their other keys to
+this side; `ww documents` appends entries carrying `side` and `read_only`, for
+the `.md` files in the peer's `documents/` folder, or one entry with `side`
+and `unreadable`. Peer rows of `ww tasks` carry their `tokens`.
+
+When `.ww/side.json` names another side, the commands `refuse_actions` would
+refuse (below) exit 1 before the configuration loads; `ww peer isolate`
+rewrites the record for this side.
+
+With peers configured, every write of a task's `state.json`, run documents,
+`metadata.json`, `items.json` or `amendments.json` records the file's SHA-256
+in `state-seals/<first 16 hex digits of SHA-256 of the checkout's resolved
+path>/` in the user configuration directory: one file per task (`{"task_id",
+"files": {path: [digest, ...]}}`) and `baseline.json` (`{"root",
+"sealed_at"}`), written once the tasks found when sealing began were sealed
+as they were. A write records the new digest beside the old before replacing
+the file and drops the old after, so either content matches if it is
+interrupted; a write whose digest cannot be recorded does not happen. Each
+read checks the bytes it uses, reading a file that does not match again to
+allow for a concurrent write. A mismatch, or no digest at all, refuses every
+write of the task and every command but `status`, `requirements`, `handoff`,
+`artifacts`, `items`, `item`, `documents`, `metadata`, `codename`, `lookup`,
+`reset`, `peer`, `debug`, `discover`, `features`, `interactions`, `lint`,
+`plan`, `tasks`, `usage`, `visualize` and `workflow-feedback`, which warn on
+stderr; the task's pinned configuration is then not used, and no process its
+launch records name is signalled. `ww peer trust <task> [--yes]` records the
+files as they are. Without peers nothing is checked, and the checkout's
+digests are removed.
 
 With peers configured, `ConfigSnapshots.pinned` first checks that the run's
 pinned commit is in the repository (`git cat-file -e <sha>^{commit}`) and
@@ -295,8 +332,7 @@ requirements and codename unless given; `--requirements` and
 records `card_from`.
 
 `ww adopt <side>/<task>/<run> --commit <sha> --agent A [--branch B] [--from
-REMOTE] [--workflow W] [--yes]` is the second command a peer reference
-passes. It refuses unless the configuration is read from a commit, the run
+REMOTE] [--workflow W] [--yes]` starts a run here from a peer's. It refuses unless the configuration is read from a commit, the run
 exists, this side has no open run of the task, the workflow exists here, and
 ww/git's `import-branch check` finds the branch (given, else the sandbox's
 latest ww/git record of that task and run) under `refs/remotes/<remote>/` at

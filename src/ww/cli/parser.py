@@ -1533,7 +1533,10 @@ def _peer_parser(
     trust = actions.add_parser(
         "trust",
         parents=[after],
-        help="Accept a run that was open while the checkout was shared.",
+        help=(
+            "Accept a task whose state was changed outside ww, or that was open "
+            "while the checkout was shared."
+        ),
     )
     trust.add_argument("task_id", metavar="TASK")
     trust.add_argument(

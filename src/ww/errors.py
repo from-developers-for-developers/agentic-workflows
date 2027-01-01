@@ -18,6 +18,10 @@ class UnreadableTaskError(StateError):
     """A task's stored state that this build of ww cannot read."""
 
 
+class AlteredTaskError(UnreadableTaskError):
+    """A task's state is not what this side's ww last wrote (``state_seals``)."""
+
+
 # Printed after an ``UnreadableTaskError``: what an agent that hits one does.
 UNREADABLE_TASK_ADVICE = (
     "ww cannot read this task; other tasks and new work are unaffected. Ask "

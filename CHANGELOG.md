@@ -6,6 +6,10 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2027-01-01
+
+- Added: with peers configured, `ww usage`, `ww debug`, `ww workflow-feedback` and `ww documents` also show other sides' records, read-only; ww refuses to act on another side's task or store, naming the owner, and on task state changed outside ww until `ww peer trust` accepts it. `589f494`
+
 ## 2026-12-30
 
 - Fixed: an `assess` nested in another assessment's outcome now pauses for its own outcome, and only the chosen branch runs; before, `next` ran its branches one after the other without asking. `7342bc7`

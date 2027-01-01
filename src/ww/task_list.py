@@ -168,6 +168,7 @@ def peer_rows(peer: PeerTasks) -> tuple[TaskRow, ...]:
                 max(times, default=None),
                 envelope.problem,
                 task.shown_codename,
+                task.tokens,
                 side=task.side,
                 schema_version=envelope.schema_version,
                 written_by=envelope.written_by,
