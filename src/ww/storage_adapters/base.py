@@ -9,12 +9,13 @@ from abc import ABC, abstractmethod
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 
 from ww.amendments import Amendment
 from ww.children import ChildTask
 from ww.contracts import RunStatus, run_is_open
 from ww.direct_work import DirectWork
-from ww.errors import StateError
+from ww.errors import AlteredTaskError, StateError
 from ww.execution_models import (
     ExecutionState,
     PlanSnapshot,
@@ -562,7 +563,44 @@ class TaskStorageAdapter(
 
     Removal covers the aggregate, artifacts, metadata, and all projections for
     exactly one task. It returns ``False`` only when no task-owned data existed.
+
+    An adapter that checks its state against checksums (``state_seals``)
+    raises ``AlteredTaskError`` for a task that does not match while
+    ``refuse_altered`` is set, and otherwise notes why in ``altered``. Writing
+    such a task is refused either way.
     """
+
+    def __init__(self) -> None:
+        self.refuse_altered = False
+        # Task ID to why its state does not match, for the tasks read so far.
+        self.altered: dict[str, str] = {}
+
+    def outside_directories(self) -> tuple[Path, ...]:
+        """What a write of task state touches outside the project's ``.ww``."""
+        return ()
+
+    def peers_changed(self) -> None:  # noqa: B027 - nothing to do by default
+        """The configured peers changed, which decides whether state is checked."""
+
+    def altered_state(self, task_id: str) -> str | None:
+        """Why the task's state is not as this side's ww left it, if so."""
+        for read in (
+            self.read_task_record,
+            self.read_task_metadata,
+            self.read_shared_items,
+            self.read_amendments,
+        ):
+            try:
+                read(task_id)
+            except AlteredTaskError as error:
+                return str(error)
+            except StateError:
+                continue  # unreadable, which the command itself reports
+        return self.altered.get(task_id)
+
+    def accept_altered(self, task_id: str) -> None:
+        """Take the task's state as it is now for this side's own."""
+        self.altered.pop(task_id, None)
 
     def task_exists(self, task_id: str) -> bool:
         """Return whether any task-owned data claims ``task_id``.

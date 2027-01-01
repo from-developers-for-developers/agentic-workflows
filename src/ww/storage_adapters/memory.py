@@ -30,6 +30,7 @@ class MemoryTaskStorageAdapter(TaskStorageAdapter):
     """
 
     def __init__(self) -> None:
+        super().__init__()
         self.artifacts: dict[str, str] = {}
         self._artifact_owners: dict[str, str] = {}
         self.metadata: dict[str, TaskMetadata] = {}

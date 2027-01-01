@@ -1753,7 +1753,8 @@ that Git ignores (`rule_conversion.require_committable`).
 alone; `project_config` accepts `peers` only at the local level through
 `LOCAL_ONLY_SETTINGS`). `record_side` writes `.ww/side.json` once with
 `O_EXCL`; the CLI calls it before any command that writes the store and
-warns when another side created it. Before `_config_source` reads any task
+warns when another side created it (`store_refusal`, below, has already
+stopped the commands that run anything). Before `_config_source` reads any task
 state, `cli.main._peer_reference_refusal` refuses a task argument whose
 first segment is a peer's side or slug (`peer_reference`), so no command
 reads a peer's state to act on it. With peers, `executable.project_command(
@@ -1777,8 +1778,8 @@ same plain-JSON envelope reader the reduced view of an unreadable task
 uses, and never a schema decoder, storage adapter or service; step
 artifacts and headless launch records are listed from the files as
 written. `task_list.with_peer_rows` places them in `ww tasks`,
-`render_peer_status` prints `ww status <side>/<task>` (the one command
-`_peer_reference_refusal` lets through, via `_PEER_READING_COMMANDS`), and
+`render_peer_status` prints `ww status <side>/<task>` (the commands
+`_peer_reference_refusal` lets through are `_PEER_REFERENCE_COMMANDS`), and
 `visualize.tasks.peer_task_list`, `task_detail` and `artifact_text` serve
 them to the page, which the server reads on every request since the watcher
 follows only this side's store.
@@ -1793,6 +1794,27 @@ and the task lock in one, `FileTaskStorageAdapter.lock_task`. `branch_sources`
 and `import_branch` take branches from remote-tracking refs without ever
 resetting a local branch; `ConfigSnapshots.pinned` refuses, with peers, a
 pinned commit the repository lacks.
+
+`../src/ww/peer_records.py` reads what the other views show of a peer: usage
+(`read_peer_usage`, `read_peer_task_usage`, summed by `usage.report`), debug
+reports, workflow feedback and documents, through `PeerStore` and the parsers
+this side's stores use (`debug_reports.parse_report`,
+`run_reports.parse_record`), which take text or data and open nothing. They
+stay out of this side's stores, so reviews, learning and sensitivity checks
+never see them.
+
+`../src/ww/state_seals.py` holds `StateSeals`, the checksums of this side's
+task files in the user configuration directory, active only with peers.
+`FileTaskStorageAdapter` reads every file ww acts on through `_read_sealed`
+and writes it inside `StateSeals.writing`; `refuse_altered`, which `cli.main`
+sets for every command outside `_VIEWING_COMMANDS`, decides whether a
+mismatch raises `AlteredTaskError` or is noted in `altered` for a warning. A
+write always refuses, so nothing reseals a changed file but
+`accept_altered` (`ww peer trust`). `_pinned_state` refuses as well: the
+commit a changed state names would choose the configuration and extensions
+that load. `sides.store_refusal` stops the commands `_runs_actions` names in a
+store another side created, and `_peer_owned_refusal` names the owner of a
+task only a peer has.
 
 `../src/ww/task_cards.py` writes and reads task cards (`send_card` into a
 peer's `cards` folder, `read_card` refusing links and large or malformed

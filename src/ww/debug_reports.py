@@ -561,36 +561,7 @@ class DebugReportStore:
             text = path.read_text(encoding="utf-8")
         except OSError as error:
             raise StateError(f"invalid debug report {path}: {error}") from error
-        metadata: dict[str, Any] = {}
-        match = _METADATA.match(text)
-        if match is not None:
-            try:
-                loaded = json.loads(match.group(1))
-            except json.JSONDecodeError:
-                loaded = {}
-            metadata = loaded if isinstance(loaded, dict) else {}
-            text = text[match.end() :]
-        title = metadata.get("title")
-        if not isinstance(title, str) or not title:
-            heading = next(
-                (
-                    line[2:].strip()
-                    for line in text.splitlines()
-                    if line.startswith("# ")
-                ),
-                path.stem,
-            )
-            title = heading
-        warning = metadata.get("warning")
-        return DebugReport(
-            id=path.stem,
-            recorded_at=str(metadata.get("recorded_at") or ""),
-            title=title,
-            check=str(metadata.get("check") or CHECK_NOT_RUN),
-            warning=warning if isinstance(warning, str) and warning else None,
-            body=text,
-            path=path,
-        )
+        return parse_report(text, path)
 
     def _save(self, report: DebugReport) -> None:
         metadata = {
@@ -712,6 +683,35 @@ class DebugReportStore:
         for owner in owners:
             self._pending_path(owner).unlink(missing_ok=True)
         return events
+
+
+def parse_report(text: str, path: Path) -> DebugReport:
+    """The report a file at ``path`` holds as ``text``; nothing is read."""
+    metadata: dict[str, Any] = {}
+    match = _METADATA.match(text)
+    if match is not None:
+        try:
+            loaded = json.loads(match.group(1))
+        except json.JSONDecodeError:
+            loaded = {}
+        metadata = loaded if isinstance(loaded, dict) else {}
+        text = text[match.end() :]
+    title = metadata.get("title")
+    if not isinstance(title, str) or not title:
+        title = next(
+            (line[2:].strip() for line in text.splitlines() if line.startswith("# ")),
+            path.stem,
+        )
+    warning = metadata.get("warning")
+    return DebugReport(
+        id=path.stem,
+        recorded_at=str(metadata.get("recorded_at") or ""),
+        title=title,
+        check=str(metadata.get("check") or CHECK_NOT_RUN),
+        warning=warning if isinstance(warning, str) and warning else None,
+        body=text,
+        path=path,
+    )
 
 
 def _schemas() -> dict[str, str]:

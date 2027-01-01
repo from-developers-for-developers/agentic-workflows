@@ -174,7 +174,8 @@ def test_every_task_command_refuses_a_peer_task(
 
     error = _fails(root, capsys, *command)
 
-    assert f"runs in {SIDE}, read-only here; `ww adopt` to take it over" in error
+    assert f"belongs to {SIDE}, which alone runs and changes it" in error
+    assert "`ww adopt " in error
     assert sorted(path.name for path in store.iterdir()) == before
     assert not (root / ".ww" / "tasks").exists()
 
@@ -186,7 +187,7 @@ def test_without_peers_a_side_prefix_is_an_ordinary_reference(
 
     error = _fails(root, capsys, "next", f"{SIDE}/T1")
 
-    assert "read-only here" not in error
+    assert "belongs to" not in error
 
 
 def test_a_store_records_the_side_that_writes_it(
@@ -211,7 +212,7 @@ def test_a_store_records_the_side_that_writes_it(
     assert json.loads((root / ".ww" / SIDE_RECORD).read_text())["side"] == SIDE
 
     monkeypatch.delenv("WW_SIDE")
-    code = main(["--root", str(root), "next", "T1"])
+    code = main(["--root", str(root), "record", "T2", "--summary", "x"])
     captured = capsys.readouterr()
 
     assert code == 0, captured.err

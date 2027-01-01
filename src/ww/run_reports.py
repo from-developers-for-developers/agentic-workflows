@@ -509,14 +509,22 @@ class RunReportStore:
 def read_record(path: Path, arrays: Iterable[ReportArray]) -> dict[str, Any]:
     """One JSON run record, upgraded to the current format; ``ValueError``
     when it is not one."""
-    data = json.loads(path.read_text(encoding="utf-8"))
+    return parse_record(
+        json.loads(path.read_text(encoding="utf-8")), path.stem, arrays
+    )
+
+
+def parse_record(
+    data: object, identifier: str, arrays: Iterable[ReportArray]
+) -> dict[str, Any]:
+    """``data`` as a run record, upgraded; ``ValueError`` when it is not one."""
     if not isinstance(data, dict):
         raise ValueError("a run record must be an object")
     data = upgrade("run report", data)
     for array in arrays:
         if not isinstance(data.get(array.field), list):
             raise ValueError(f"{array.field} must be a list")
-    data.setdefault("id", path.stem)
+    data.setdefault("id", identifier)
     return data
 
 

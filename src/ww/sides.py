@@ -334,10 +334,40 @@ def split_peer_reference(
 
 def peer_refusal(reference: str, peer: Peer) -> str:
     """Why a command here does not act on another side's task."""
+    task = reference.strip().partition("/")[2]
+    return foreign_refusal(f"{peer.side}/{task}", peer)
+
+
+def foreign_refusal(reference: str, peer: Peer) -> str:
+    """Why this side acts on nothing ``peer`` owns, and what it may do."""
     return (
-        f"{reference.strip()} runs in {peer.side}, read-only here; "
-        "`ww adopt` to take it over"
+        f"{reference} belongs to {peer.side}, which alone runs and changes it; on "
+        f"this side, {current_side()}, it is view-only. See it with `ww status "
+        f"{reference}`, or take a run over here, at a commit you reviewed, with "
+        f"`ww adopt {reference}/<run> --commit <sha>`"
     )
+
+
+def store_refusal(runtime: Path) -> str | None:
+    """Why nothing may run from the store at ``runtime``, when another side's."""
+    recorded, side = recorded_side(runtime), current_side()
+    if recorded is None or recorded == side:
+        return None
+    return (
+        f"the store {runtime} belongs to side {recorded!r}, and this is side "
+        f"{side!r}: its tasks say which commands ww runs, so this side only "
+        "views them. Give each side its own store and read the other as a peer "
+        "(`ww peer add`), or, when this store is now this side's, take it with "
+        "`ww peer isolate`, which holds its open runs until you accept each"
+    )
+
+
+def claim_store(runtime: Path) -> None:
+    """Record this side as the owner of the store: ``ww peer isolate``."""
+    if recorded_side(runtime) in {None, current_side()}:
+        return
+    (runtime / SIDE_RECORD).unlink(missing_ok=True)
+    record_side(runtime)
 
 
 def recorded_side(runtime: Path) -> str | None:

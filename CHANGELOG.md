@@ -6,6 +6,12 @@ change landed, newest first. Pulled a week ago? Read down to that date and stop.
 change between two releases, and what ww does not promise yet, is in
 [documentation/limitations.md](documentation/limitations.md).
 
+## 2027-01-01
+
+- Added: `ww usage`, `ww debug`, `ww workflow-feedback` and `ww documents` also show other sides' records, labelled and read-only, and `ww usage` adds a total per side and for all sides.
+- Added: with peers configured, ww keeps a checksum of every task file it acts on in the user's configuration directory and stops, before running anything, when one was changed outside ww; viewing commands warn, and `ww peer trust <task>` accepts the task as it is.
+- Changed: a task another side owns is refused with its owner and what to do instead, also when it is named without its side; nothing runs any more from a store another side created, which `ww peer isolate` takes over.
+
 ## 2026-12-30
 
 - Fixed: an `assess` nested in another assessment's outcome now pauses for its own outcome, and only the chosen branch runs; before, `next` ran its branches one after the other without asking. `7342bc7`

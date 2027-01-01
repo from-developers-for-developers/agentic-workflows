@@ -15,12 +15,13 @@ from pathlib import Path
 from ww.amendments import Amendment
 from ww.contracts import BOOTSTRAP_REQUEST_PREFIX
 from ww.direct_work import DirectWork
-from ww.errors import StateError, UnreadableTaskError
+from ww.errors import AlteredTaskError, StateError, UnreadableTaskError
 from ww.execution_models import TaskRunAggregate, validate_task_runs
 from ww.items import WorkItem
 from ww.locking import FileLocks
 from ww.migrations.data import FORMATS, WRITTEN_BY
 from ww.migrations.removals import RemovedConstructError
+from ww.state_seals import StateSeals
 from ww.storage_adapters.base import (
     ArtifactAddress,
     CommandOutputAddress,
@@ -78,9 +79,46 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
     """
 
     def __init__(self, root: Path) -> None:
+        super().__init__()
         self.root = root
         self.tasks_path = root / ".ww" / "tasks"
         self.locks = FileLocks(root)
+        self.seals = StateSeals(root, self.tasks_path, self.locks)
+
+    def outside_directories(self) -> tuple[Path, ...]:
+        if not self.seals.active:
+            return ()
+        self.seals.ensure_baseline()
+        return (self.seals.directory,)
+
+    def peers_changed(self) -> None:
+        self.seals.follow_peers()
+
+    def accept_altered(self, task_id: str) -> None:
+        self.seals.accept(task_id)
+        super().accept_altered(task_id)
+
+    def _read_sealed(self, task_id: str, path: Path, *, refuse: bool = False) -> str:
+        """The file's text, checked against the checksum ww kept of it."""
+        content, problem = self.seals.read(task_id, path)
+        if problem is not None:
+            if refuse or self.refuse_altered:
+                raise AlteredTaskError(
+                    f"{task_id} is not as ww left it: {problem}. Something else "
+                    "wrote it, and it says which commands ww runs, so ww acts on "
+                    f"none of it. Look at it (`ww status {task_id}`), then accept "
+                    f"it as it is with `ww peer trust {task_id} --yes`, or discard "
+                    f"it with `ww reset {task_id} --yes`"
+                )
+            self.altered.setdefault(task_id, problem)
+        return content.decode("utf-8")
+
+    def _write_sealed(self, task_id: str, path: Path, content: str) -> None:
+        """Replace a task file, never one that is not as ww left it."""
+        if path.is_file():
+            self._read_sealed(task_id, path, refuse=True)
+        with self.seals.writing(task_id, {path: content}):
+            self.locks.atomic_write(path, content)
 
     @contextmanager
     def lock_task(self, task_id: str) -> Iterator[None]:
@@ -113,7 +151,9 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             return None
         return datetime.fromtimestamp(modified, timezone.utc)
 
-    def _read_task_document(self, task_id: str) -> _StoredTask:
+    def _read_task_document(
+        self, task_id: str, *, refuse_altered: bool = False
+    ) -> _StoredTask:
         """Read the index and the run documents it names.
 
         A commit publishes run documents under revision-named files and then
@@ -124,7 +164,10 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         path = self._state_path(task_id)
         self._refuse_links(path)
         try:
-            index = decode_task_index(self._load_json(path), task_id)
+            index = decode_task_index(
+                json.loads(self._read_sealed(task_id, path, refuse=refuse_altered)),
+                task_id,
+            )
         except (OSError, json.JSONDecodeError, ValueError) as error:
             raise UnreadableTaskError(f"invalid task state {path}: {error}") from error
         runs: list[TaskRunAggregate] = []
@@ -133,11 +176,13 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             run_path = self._run_state_path(task_id, run_id, revision)
             self._refuse_links(run_path)
             try:
-                document = self._load_json(run_path)
+                document = json.loads(
+                    self._read_sealed(task_id, run_path, refuse=refuse_altered)
+                )
                 if not isinstance(document, dict):
                     raise ValueError("run state must be a mapping")
                 runs.append(decode_run_document(document, task_id, run_id, revision))
-            except RemovedConstructError:
+            except (AlteredTaskError, RemovedConstructError):
                 # Its message names the task, the run and how to finish it.
                 raise
             except (OSError, json.JSONDecodeError, StateError, ValueError) as error:
@@ -249,7 +294,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         handoff: str | None = None,
         expected_revision: int | None = None,
     ) -> int:
-        stored = self._read_task_document(task_id)
+        stored = self._read_task_document(task_id, refuse_altered=True)
         previous, revision, ledger = stored.runs, stored.revision, stored.ledger
         if revision and expected_revision is None:
             raise StateError("existing task aggregate requires expected_revision")
@@ -319,14 +364,17 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             self._write_task_metadata_payload(TaskMetadata(task_id))
         # Run documents go to revision-named files and the index last, so a
         # crash before the index leaves the previous revision fully readable.
-        for run_id, document in changed_documents.items():
-            self.locks.atomic_write(
-                self._run_state_path(task_id, run_id, new_revision),
-                json.dumps(document, indent=2) + "\n",
+        contents = {
+            self._run_state_path(task_id, run_id, new_revision): json.dumps(
+                document, indent=2
             )
-        self.locks.atomic_write(
-            self._state_path(task_id), json.dumps(index, indent=2) + "\n"
-        )
+            + "\n"
+            for run_id, document in changed_documents.items()
+        }
+        contents[self._state_path(task_id)] = json.dumps(index, indent=2) + "\n"
+        with self.seals.writing(task_id, contents):
+            for path, content in contents.items():
+                self.locks.atomic_write(path, content)
         self._remove_unnamed_run_documents(task_id, run_revisions)
         return new_revision
 
@@ -337,10 +385,13 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         runs_path = self.tasks_path / task_id / "runs"
         if not runs_path.is_dir():
             return
+        removed = []
         for path in runs_path.glob("*/state.*.json"):
             revision = path.name.removeprefix("state.").removesuffix(".json")
             if named.get(path.parent.name) != _revision_number(revision):
                 path.unlink(missing_ok=True)
+                removed.append(path)
+        self.seals.forget(task_id, removed)
 
     def write_command_output(self, address: CommandOutputAddress, content: str) -> str:
         path = self._run_path(address.task_id, address.run_id).joinpath(
@@ -388,7 +439,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
 
     def _read_task_metadata_path(self, path: Path, task_id: str) -> TaskMetadata:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(self._read_sealed(task_id, path))
             if not isinstance(raw, dict) or raw.get("task_id") != task_id:
                 raise ValueError("task metadata has a mismatched task ID")
             values = flatten_metadata(raw.get("metadata", {}), "task metadata")
@@ -404,7 +455,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         if not path.exists():
             return ()
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(self._read_sealed(task_id, path))
             if not isinstance(raw, dict) or raw.get("task_id") != task_id:
                 raise ValueError("shared items have a mismatched task ID")
             entries = raw.get("items", [])
@@ -418,8 +469,10 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
 
     def write_shared_items(self, task_id: str, items: tuple[WorkItem, ...]) -> None:
         payload = {"task_id": task_id, "items": [item.to_dict() for item in items]}
-        self.locks.atomic_write(
-            self._shared_items_path(task_id), json.dumps(payload, indent=2) + "\n"
+        self._write_sealed(
+            task_id,
+            self._shared_items_path(task_id),
+            json.dumps(payload, indent=2) + "\n",
         )
 
     def read_amendments(self, task_id: str) -> tuple[Amendment, ...]:
@@ -427,7 +480,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         if not path.exists():
             return ()
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(self._read_sealed(task_id, path))
             if not isinstance(raw, dict) or raw.get("task_id") != task_id:
                 raise ValueError("amendments have a mismatched task ID")
             entries = raw.get("amendments", [])
@@ -445,8 +498,10 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
             "task_id": task_id,
             "amendments": [entry.to_dict() for entry in amendments],
         }
-        self.locks.atomic_write(
-            self._amendments_path(task_id), json.dumps(payload, indent=2) + "\n"
+        self._write_sealed(
+            task_id,
+            self._amendments_path(task_id),
+            json.dumps(payload, indent=2) + "\n",
         )
 
     def read_direct_work(self, task_id: str) -> tuple[DirectWork, ...]:
@@ -501,7 +556,8 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         payload: dict[str, object] = {"task_id": metadata.task_id}
         if metadata.values:
             payload["metadata"] = metadata.to_dict()
-        self.locks.atomic_write(
+        self._write_sealed(
+            metadata.task_id,
             self._metadata_path(metadata.task_id),
             json.dumps(payload, indent=2) + "\n",
         )
@@ -531,6 +587,7 @@ class FileTaskStorageAdapter(TaskStorageAdapter):
         # A child task or unrecognized file may remain; it stays intact.
         with contextlib.suppress(OSError):
             path.rmdir()
+        self.seals.forget_task(task_id)
         return True
 
     def child_task_ids(self, task_id: str) -> tuple[str, ...]:
